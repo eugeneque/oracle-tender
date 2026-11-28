@@ -56,6 +56,81 @@ P1 – протокол DLMS/COSEM
 """
 
 
+FOBOS3_DESCRIPTION = """Счетчики электрической энергии статические трехфазные ФОБОС 3
+Структура обозначения исполнений счетчиков
+S(n) - счетчик исполнения «Сплит»
+М(n) - шкафного исполнения с возможностью установки сменного модуля связи
+нет символа М - счетчик без возможности установки сменного модуля связи
+W - модификация без радиомодема
+нет символа W - счетчик c радиомодемом
+Наличие дополнительных интерфейсов(1), (2), (3):
+– модификация R – RS-485, скорость, бит/с, не менее 9600
+– модификация E – Ethernet, скорость, Мбит/с, не менее 10
+– модификация G(1) – G(5), G(6): GSM (GPRS, 2G, 3G, 4G, 5G),
+NB-IoT соответственно -
+Поддерживаемые протоколы обмена:
+– по радиоинтерфейсу NB-Fi, СПОДЭС
+"""
+
+MIR_DESCRIPTION = """Счетчики электрической энергии типа МИР С-04, МИР С-05, МИР С-07
+Счетчики МИР С-04 предназначены для непосредственного подключения к трехфазным цепям
+Счетчики МИР С-05 предназначены для непосредственного подключения к однофазным цепям
+Счетчики МИР С-07 предназначены для непосредственного подключения к трехфазным цепям
+Протокол обмена
+D – протокол DLMS/COSEM/СПОДЭС
+Дополнительные функции
+E – счетчик наружной установки
+S – счетчик внутренней установки на DIN-рейку
+Gn – интерфейс GSM
+Rn – интерфейс RS-485
+Pn – интерфейс PLC
+En – интерфейс Ethernet
+Zn – интерфейс ZigBee
+Bn – интерфейс Bluetooth
+Fn – радиоинтерфейс
+"""
+
+# Все 21 замечание из «27.11.26. Телематические решения и МиР.docx».
+COLLEAGUE_CASES = [
+    (1, "ФОБОС 1 230В 5(80)А IQORL(1)-C", "1ф", "cabinet", {"RS", "NB-Fi"}),
+    (2, "ФОБОС 1 230В 5(80)А IQOG(2)LM(1)-C", "1ф", "cabinet", {"GSM", "NB-Fi"}),
+    (3, "ФОБОС 3 T 230В 5(10)А IQORG(4)-A", "3ф", "cabinet", {"GSM", "RS", "NB-Fi"}),
+    (4, "ФОБОС 3 230В 5(100)А IQORT(16)LM-D", "3ф", "cabinet", {"RS", "NB-Fi"}),
+    (5, "ФОБОС 3 T 230В 5(10)А IQORLM-A", "3ф", "cabinet", {"RS", "NB-Fi"}),
+    (6, "ФОБОС 3", "3ф", "nd", set()),
+    (7, "ФОБОС 3 T 230В 5(10)А IQORT(16)L-A", "3ф", "cabinet", {"RS", "NB-Fi"}),
+    (8, "МИР С-04.10-230-5(100)-GZ1B-KNQ-E-D", "3ф", "split", {"GSM", "ZigBee", "Bluetooth"}),
+    (9, "МИР С-04.10-230-5(100)-PF-KNQ-E-D", "3ф", "split", {"RF", "PLC"}),
+    (10, "МИР С-04.10-230-5(100)-G2R-KNQ-S-D", "3ф", "din", {"RS", "GSM"}),
+    (11, "МИР С-05.10-230-5(100)-G5Z1B-KNQ-E-D", "1ф", "split", {"NB-IoT", "ZigBee", "Bluetooth"}),
+    (12, "МИР С-05.10-230-5(100)-P2Z1B-KNQW-E-D", "1ф", "split", {"PLC", "ZigBee", "Bluetooth"}),
+    (13, "МИР С-05.10-230-5(80)-PZF-KNQ-E-D", "1ф", "split", {"RF", "PLC", "ZigBee"}),
+    (14, "МИР С-05.10-230-5(80)-Z1B-KNQ-E-D", "1ф", "split", {"ZigBee", "Bluetooth"}),
+    (15, "МИР С-05.10-230-5(80)-GP-KNQ-D", "1ф", "cabinet", {"PLC", "GSM"}),
+    (16, "МИР С-07.05S-230-5(10)-G2R-HQ-G-D", "3ф", "cabinet", {"RS", "GSM"}),
+    (17, "МИР С-07.05S-230-5(10)-RR-S2T2HQ-D", "3ф", "din", {"RS"}),
+    (18, "МИР С-07.05S-230-5(10)-R-Q-D", "3ф", "cabinet", {"RS"}),
+    (19, "МИР С-07.05S-230-5(10)-RPZ1B-HQ-D", "3ф", "cabinet", {"RS", "PLC", "ZigBee", "Bluetooth"}),
+    (20, "МИР С-07.05S-230-5(10)-G2RPZ1B-S2T2Q-SZG-D", "3ф", "din", {"RS", "PLC", "GSM", "ZigBee", "Bluetooth"}),
+    (21, "МИР С-07.05S-230-5(10)-RZ1B-Q-S-D", "3ф", "din", {"RS", "ZigBee", "Bluetooth"}),
+]
+
+
+def test_all_colleague_examples_are_decoded_from_type_descriptions():
+    for number, raw, phase, design, channels in COLLEAGUE_CASES:
+        description = FOBOS_DESCRIPTION if raw.startswith("ФОБОС 1") else FOBOS3_DESCRIPTION if raw.startswith("ФОБОС 3") else MIR_DESCRIPTION
+        attributes = characteristics.script_attributes(raw, description)
+        assert attributes["phase"].value == phase, (number, raw, attributes)
+        if design is None:
+            assert "design" not in attributes, (number, raw, attributes)
+        else:
+            assert attributes["design"].value == design, (number, raw, attributes)
+        actual = set(interface_rules.split_label(attributes["interface"].value)) if "interface" in attributes else set()
+        assert actual == channels, (number, raw, attributes)
+        if raw.startswith("МИР С-05"):
+            assert attributes["smart_890"].value is True, (number, raw, attributes)
+
+
 def _modification(db_session, raw=FOBOS_RAW, description=FOBOS_DESCRIPTION):
     code = f"9{uuid.uuid4().int % 10000:04d}-17"
     meter_type = MeterMarketType(mit_number=code, notation="ФОБОС 1", description_type_text=description)
@@ -129,6 +204,20 @@ def test_script_wins_over_pending_ai_and_manual_is_protected(db_session):
     assert modification.design == "din"
 
 
+def test_full_recheck_corrects_old_automatic_value_but_not_manual(db_session):
+    meter_type, modification = _modification(db_session)
+    characteristics.apply_attribute(
+        db_session, modification, "design", "din", source="ai", status="confirmed", reason="Старая догадка"
+    )
+    assert characteristics.apply_script_to_type(db_session, meter_type, recheck=True) > 0
+    assert modification.design == "cabinet"
+    characteristics.apply_attribute(
+        db_session, modification, "design", "din", source="manual", status="confirmed", reason="Решение аналитика"
+    )
+    characteristics.apply_script_to_type(db_session, meter_type, recheck=True)
+    assert modification.design == "din"
+
+
 def test_reject_leaves_unresolved_and_blocks_repeated_automation(db_session):
     _, modification = _modification(db_session)
     characteristics.apply_attribute(
@@ -198,6 +287,20 @@ def test_refresh_description_uses_meter_type_document(db_session):
     assert extracted == FOBOS_DESCRIPTION
     assert meter_type.description_type_text == FOBOS_DESCRIPTION
     assert meter_type.description_type_fetched_at is not None
+
+
+class _RegistryAdapter(_DescriptionAdapter):
+    def find_by_code(self, code):
+        return SiSearchResult(si_code=code, description_type_url="https://example.test/description.pdf")
+
+
+def test_refresh_description_restores_missing_url_by_mit_number(db_session):
+    meter_type, _ = _modification(db_session)
+    meter_type.description_type_url = None
+    meter_type.description_type_text = None
+    extracted = characteristics.refresh_description(db_session, meter_type, adapter=_RegistryAdapter())
+    assert extracted == FOBOS_DESCRIPTION
+    assert meter_type.description_type_url == "https://example.test/description.pdf"
 
 
 class _FakeAdapter:
@@ -406,6 +509,94 @@ def test_full_markup_only_selects_types_with_missing_attributes(client, admin_to
                 _delete_type(session, type_id)
 
 
+def test_batch_markup_is_scoped_to_selected_manufacturer(client, admin_token, monkeypatch):
+    from app.db.session import SessionLocal
+    from app.services import meter_market_markup
+
+    with SessionLocal() as session:
+        selected = MeterMarketManufacturer(name="МИРТЕК — тест области")
+        other = MeterMarketManufacturer(name="Другой производитель — тест области")
+        session.add_all([selected, other])
+        session.flush()
+        first, _ = _modification(session)
+        second, _ = _modification(session)
+        foreign, _ = _modification(session)
+        first.manufacturer_id = selected.id
+        second.manufacturer_id = selected.id
+        foreign.manufacturer_id = other.id
+        session.commit()
+        ids = [first.id, second.id, foreign.id]
+        expected = {first.mit_number, second.mit_number}
+        manufacturer_id = selected.id
+        manufacturer_ids = [selected.id, other.id]
+    called = []
+
+    def fake_markup(session, meter_type, **kwargs):
+        called.append(meter_type.mit_number)
+        return {"script": 0, "mapped": 0, "created": 0, "corrected": 0, "failed": 0}
+
+    monkeypatch.setattr(meter_market_markup, "markup_type", fake_markup)
+    try:
+        response = client.post(
+            "/meter-market/types/markup",
+            json={"type_ids": None, "manufacturer_id": manufacturer_id, "only_missing": False},
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["types"] == 2
+        key = response.json()["job"]
+        for _ in range(50):
+            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
+            job = next(item for item in jobs if item["key"] == key)
+            if job["state"] != "running":
+                break
+        assert job["state"] == "done", job
+        assert set(called) == expected
+    finally:
+        with SessionLocal() as session:
+            for type_id in ids:
+                _delete_type(session, type_id)
+            for item_id in manufacturer_ids:
+                manufacturer = session.get(MeterMarketManufacturer, item_id)
+                if manufacturer is not None:
+                    session.delete(manufacturer)
+            session.commit()
+
+
+def test_missing_description_is_data_gap_not_ai_error(client, admin_token, monkeypatch):
+    from app.db.session import SessionLocal
+    from app.services import meter_market_markup
+
+    with SessionLocal() as session:
+        meter_type, _ = _modification(session, description="")
+        session.commit()
+        type_id = meter_type.id
+
+    def no_description(*args, **kwargs):
+        raise characteristics.DescriptionNotFoundError("В карточке ФГИС нет описания")
+
+    monkeypatch.setattr(characteristics, "refresh_description", no_description)
+    monkeypatch.setattr(meter_market_markup, "markup_type", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("ИИ не нужен")))
+    try:
+        response = client.post(
+            "/meter-market/types/markup",
+            json={"type_ids": [type_id]},
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        key = response.json()["job"]
+        for _ in range(50):
+            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
+            job = next(item for item in jobs if item["key"] == key)
+            if job["state"] != "running":
+                break
+        assert job["state"] == "done", job
+        assert job["result"]["without_description"] == 1
+        assert job["result"]["failed"] == 0 and job["result"]["errors"] == []
+    finally:
+        with SessionLocal() as session:
+            _delete_type(session, type_id)
+
+
 def test_cancel_batch_markup_stops_with_partial_result(client, admin_token, monkeypatch):
     import time
 
@@ -590,3 +781,17 @@ def test_cell_mode_commits_successful_batch_before_next_output_limit(db_session,
     assert stats["corrected"] == 2 and stats["failed"] == 1
     assert (modification.phase, modification.design) == ("1ф", "cabinet")
     assert len(calls) == 2
+
+
+def test_full_recheck_remaps_variant_and_preserves_localization(db_session):
+    meter_type, current = _modification(db_session, raw="ФОБОС1")
+    current.in_rpp = True
+    current.score = 115.0
+    variant = _variant_with_count(db_session, meter_type, current)
+    characteristics.apply_script_to_type(db_session, meter_type, recheck=True)
+    db_session.refresh(variant)
+    target = db_session.get(MeterMarketModification, variant.modification_id)
+    assert target.id != current.id
+    assert (target.design, target.interface) == ("cabinet", "GSM, NB-Fi")
+    assert target.in_rpp is True and target.score == 115.0
+    assert variant.interface == "GSM, NB-Fi" and variant.interface_source == "rule"

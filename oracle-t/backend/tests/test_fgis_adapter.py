@@ -185,6 +185,14 @@ CARD_DOC = {
 }
 
 
+def test_find_by_code_restores_description_for_legacy_type(monkeypatch):
+    _patch_get(monkeypatch, [_list_response([MIRTEK_DOC]), _list_response([CARD_DOC])])
+    result = FgisAdapter().find_by_code("61891-15")
+    assert result is not None and result.mit_uuid == MIRTEK_DOC["mit_uuid"]
+    assert result.description_type_url and result.description_type_url.endswith("/new")
+    assert result.mpi_months == 192
+
+
 def test_enrich_from_card_reads_modifications_mpi_and_latest_description(monkeypatch):
     _patch_get(monkeypatch, [_list_response([MIRTEK_DOC]), _list_response([CARD_DOC])])
 

@@ -667,10 +667,11 @@ def markup_type(
     cell_mode: bool = False,
 ) -> dict[str, int]:
     stats = {"mapped": 0, "created": 0, "skipped": 0, "corrected": 0, "failed": 0, "script": 0}
+    script_recheck = recheck and not cell_mode
     stats["mapped"] += remap_auto(db, meter_type.id)
     db.commit()
     full_description = characteristics.description_text(db, meter_type)
-    stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description)
+    stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
     db.commit()
     spellings = _pending(db, meter_type.id, min_count, since, recheck=recheck)
     if include_modifications:
@@ -719,7 +720,7 @@ def markup_type(
                     for key, value in _apply_mapping_answer(db, meter_type, unmapped, mapping_answer, recheck=recheck).items():
                         stats[key] += value
                     db.commit()
-                    stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description)
+                    stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
                     mods = db.scalars(
                         select(MeterMarketModification)
                         .where(MeterMarketModification.type_id == meter_type.id)
@@ -752,7 +753,7 @@ def markup_type(
                 )
                 for key, value in apply_answer(db, meter_type, chunk, answer, recheck=recheck).items():
                     stats[key] += value
-            stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description)
+            stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
             db.commit()
             output_limit_failures = 0
         except (AiNotConfiguredError, AiQuotaExceededError):

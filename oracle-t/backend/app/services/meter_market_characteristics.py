@@ -18,14 +18,24 @@ from app.adapters.fgis import FgisAdapter
 from app.models.meter_market import (
     AttributeReviewStatus,
     AttributeSource,
+    MappedBy,
     MeterMarketAttributeReview,
     MeterMarketModification,
     MeterMarketType,
+    MeterMarketVariant,
 )
 from app.services import meter_market_interface as interface_rules
 
 TRACKED_FIELDS = ("phase", "design", "interface", "mpi_years", "smart_890")
 UNKNOWN_VALUES = {None, "", "nd", "н/д", "нет данных"}
+
+
+class DescriptionUnavailableError(ValueError):
+    """Описание не получено: это пробел источника, а не неудачный запрос к модели."""
+
+
+class DescriptionNotFoundError(DescriptionUnavailableError):
+    """Даже после точного поиска по ГРСИ в карточке нет файла «Описание типа»."""
 
 
 @dataclass(frozen=True)
@@ -223,12 +233,20 @@ def refresh_description(db: Session, meter_type: MeterMarketType, *, adapter: Fg
     ).first()
     url = meter_type.description_type_url or (row[0] if row else None) or ""
     mirror = meter_type.description_type_mirror_url or (row[1] if row else None)
-    if not url and not mirror:
-        raise ValueError(f"У типа {meter_type.mit_number} нет ссылки на «Описание типа»")
     adapter = adapter or FgisAdapter()
+    if not url and not mirror:
+        found = adapter.find_by_code(meter_type.mit_number)
+        if found is not None:
+            url = found.description_type_url or ""
+            mirror = found.description_type_mirror_url
+            meter_type.description_type_version = found.description_type_version or meter_type.description_type_version
+            meter_type.title = found.type_name or meter_type.title
+            meter_type.notation = found.notation or meter_type.notation
+    if not url and not mirror:
+        raise DescriptionNotFoundError(f"У типа {meter_type.mit_number} нет «Описания типа» в карточке ФГИС")
     extracted = adapter.fetch_description_type_text(url, mirror_url=mirror)
     if not extracted:
-        raise ValueError(f"«Описание типа» {meter_type.mit_number} не загрузилось ни из ФГИС, ни из зеркала")
+        raise DescriptionUnavailableError(f"«Описание типа» {meter_type.mit_number} не загрузилось ни из ФГИС, ни из зеркала")
     meter_type.description_type_url = url or None
     meter_type.description_type_mirror_url = mirror
     meter_type.description_type_version = meter_type.description_type_version or (row[2] if row else None)
@@ -240,7 +258,7 @@ def refresh_description(db: Session, meter_type: MeterMarketType, *, adapter: Fg
 
 _STRUCTURE = re.compile(r"структур\w*\s+(?:условного\s+)?обозначени|условн\w*\s+обозначени\w*\s+счетчик", re.I)
 _RELEVANT = re.compile(
-    r"основной\s+интерфейс|дополнительные\s+интерфейсы|наличие\s+(?:дополнительных\s+)?интерфейсов\s+связи|"
+    r"основной\s+интерфейс|дополнительные\s+интерфейсы|наличие\s+(?:дополнительных\s+)?интерфейсов(?:\s+связи)?|"
     r"технические\s+характеристики|тип\s+корпуса",
     re.I,
 )
@@ -287,6 +305,95 @@ def _evidence(description: str, *, code: str, quote: str, anchor: str | None = N
 
 
 # ── Детерминированная расшифровка ──────────────────────────────────────────────────────────
+
+
+def _mir_family(raw: str, description: str) -> str | None:
+    if "МИР С-04" not in description or "МИР С-05" not in description or "МИР С-07" not in description:
+        return None
+    match = re.search(r"МИР\s+С-0([457])(?:\.|\s)", raw, re.I)
+    return match.group(1) if match else None
+
+
+def _mir_design(raw: str, description: str) -> AttributeProposal | None:
+    parts = raw.upper().translate(interface_rules._CYR_TO_LAT).split("-")
+    if len(parts) < 4 or parts[-1] not in ("D", "M"):
+        return None
+    functions = parts[-3] if parts[-2] in ("D", "M", "G") else parts[-2]
+    if "E" in functions:
+        kind, code, quote = "split", "E", "E – счетчик наружной установки"
+        reason = "E в дополнительных функциях — наружная установка"
+    elif "S" in functions:
+        kind, code, quote = "din", "S", "S – счетчик внутренней установки на DIN-рейку"
+        reason = "S в дополнительных функциях — внутренняя установка на DIN-рейку"
+    else:
+        kind, code, quote = "cabinet", "нет S/E", "S – счетчик внутренней установки на DIN-рейку"
+        reason = "В дополнительных функциях нет S (DIN) и E (наружная установка) — исполнение на щит"
+    return AttributeProposal(kind, reason, _evidence(description, code=code, quote=quote))
+
+
+def _mir_interface(raw: str, description: str) -> AttributeProposal | None:
+    parts = raw.upper().translate(interface_rules._CYR_TO_LAT).split("-")
+    if len(parts) < 4 or parts[-1] not in ("D", "M"):
+        return None
+    current = next((index for index, part in enumerate(parts) if part.startswith("5(")), None)
+    if current is None or current + 1 >= len(parts):
+        return None
+    codes = parts[current + 1]
+    labels: list[str] = []
+    explanations: list[str] = []
+    evidence: list[dict[str, Any]] = []
+    rules = (
+        ("G", "GSM", "Gn – интерфейс GSM"),
+        ("R", "RS", "Rn – интерфейс RS-485"),
+        ("P", "PLC", "Pn – интерфейс PLC"),
+        ("E", "Ethernet", "En – интерфейс Ethernet"),
+        ("Z", "ZigBee", "Zn – интерфейс ZigBee"),
+        ("B", "Bluetooth", "Bn – интерфейс Bluetooth"),
+        ("F", "RF", "Fn – радиоинтерфейс"),
+    )
+    for letter, label, quote in rules:
+        if letter not in codes:
+            continue
+        actual = "NB-IoT" if letter == "G" and codes.startswith("G5") else label
+        if actual not in labels:
+            labels.append(actual)
+            explanations.append(f"{'G5' if actual == 'NB-IoT' else letter} — {actual}")
+            evidence.extend(_evidence(description, code=letter, quote=quote))
+    if not labels:
+        return None
+    return AttributeProposal(interface_rules.join_label(labels), "; ".join(explanations), evidence)
+
+
+def _mir_attributes(raw: str, description: str, family: str) -> dict[str, AttributeProposal]:
+    phase = "1ф" if family == "5" else "3ф"
+    phase_quote = next(
+        (line.strip() for line in description.splitlines() if f"Счетчики МИР С-0{family} предназначены" in line),
+        f"Счетчики МИР С-0{family}",
+    )
+    result = {"phase": AttributeProposal(phase, f"Фазность по семейству МИР С-0{family}", _evidence(description, code=phase, quote=phase_quote))}
+    if design := _mir_design(raw, description):
+        result["design"] = design
+    if interface := _mir_interface(raw, description):
+        result["interface"] = interface
+    if family == "5":
+        result["smart_890"] = AttributeProposal(
+            True,
+            "Все МИР С-05 соответствуют ПП 890 по уточнению аналитика от 27.11.2026",
+            confidence="high",
+        )
+    return result
+
+
+def _fobos_base_design(raw: str, description: str) -> AttributeProposal | None:
+    normalized = raw.upper().translate(interface_rules._CYR_TO_LAT)
+    if "IQO" not in normalized or re.search(r"SМ?\(\d+\)", normalized):
+        return None
+    quote = "S(n) - счетчик исполнения «Сплит»"
+    return AttributeProposal(
+        "cabinet",
+        "В обозначении нет S(n)/SM(n) — шкафное исполнение; отсутствие M(n) означает только отсутствие сменного модуля",
+        _evidence(description, code="нет S(n)", quote=quote),
+    )
 
 
 def _phase(description: str) -> AttributeProposal | None:
@@ -340,11 +447,21 @@ def _design(raw: str, description: str) -> AttributeProposal | None:
 
 
 def script_attributes(raw: str, description: str) -> dict[str, AttributeProposal]:
+    if family := _mir_family(raw, description):
+        return _mir_attributes(raw, description, family)
     result: dict[str, AttributeProposal] = {}
     if phase := _phase(description):
         result["phase"] = phase
     if design := _design(raw, description):
         result["design"] = design
+    elif "ФОБОС" in raw.upper() and "ФОБОС" in description.upper():
+        if base_design := _fobos_base_design(raw, description):
+            result["design"] = base_design
+        elif "IQO" not in raw.upper().translate(interface_rules._CYR_TO_LAT):
+            result["design"] = AttributeProposal(
+                "nd",
+                "В обозначении нет структуры исполнения — н/д; корпус другой модификации не подставляется",
+            )
     table = interface_rules.parse_table(interface_rules.codes_from_description(description))
     if table:
         decision = interface_rules.decode(raw, table)
@@ -372,11 +489,42 @@ def script_attributes(raw: str, description: str) -> dict[str, AttributeProposal
             if not evidence:
                 evidence = _evidence(description, code=", ".join(decision.codes), quote=reason, anchor="интерфейс")
             result["interface"] = AttributeProposal(label, reason, evidence)
+    if "interface" not in result and "ФОБОС" in raw.upper() and "ФОБОС" in description.upper():
+        result["interface"] = AttributeProposal(
+            interface_rules.NO_INTERFACE,
+            "В обозначении нет кода интерфейса — н/д; интерфейс другой модификации не подставляется",
+        )
     return result
 
 
-def apply_script_to_type(db: Session, meter_type: MeterMarketType, description: str | None = None) -> int:
-    """Заполнить модификации типа доказанными скриптом значениями, не трогая прежние решения."""
+def _matches_attributes(modification: MeterMarketModification, attributes: dict[str, AttributeProposal]) -> bool:
+    for field_name, proposal in attributes.items():
+        current = getattr(modification, field_name)
+        if field_name == "interface":
+            if not interface_rules.same_interface(current, proposal.value):
+                return False
+        elif current != proposal.value:
+            return False
+    return True
+
+
+def _clone_modification(db: Session, source: MeterMarketModification, name: str) -> MeterMarketModification:
+    target = MeterMarketModification(type_id=source.type_id, name=name[:500])
+    for column in source.__table__.columns:
+        if column.name not in {"id", "name", "created_at", "updated_at"}:
+            setattr(target, column.name, getattr(source, column.name))
+    db.add(target)
+    db.flush()
+    return target
+
+
+def apply_script_to_type(
+    db: Session, meter_type: MeterMarketType, description: str | None = None, *, recheck: bool = False
+) -> int:
+    """Заполнить модификации типа доказанными скриптом значениями, не трогая ручные решения.
+
+    Полный опрос (`recheck`) может исправить старое значение скрипта/ИИ; опрос пустых — нет.
+    """
 
     description = description or description_text(db, meter_type)
     if not description:
@@ -397,7 +545,59 @@ def apply_script_to_type(db: Session, meter_type: MeterMarketType, description: 
                 reason=proposal.reason,
                 evidence=proposal.evidence,
                 confidence=proposal.confidence,
-                only_if_unknown=True,
+                only_if_unknown=not recheck,
             )
+    if recheck:
+        variants = db.scalars(
+            select(MeterMarketVariant).where(MeterMarketVariant.type_id == meter_type.id)
+        ).all()
+        current_mods = {mod.id: mod for mod in modifications}
+        for variant in variants:
+            if variant.mapped_by == MappedBy.MANUAL.value or variant.modification_id not in current_mods:
+                continue
+            attributes = script_attributes(variant.raw, description)
+            if not attributes:
+                continue
+            current = current_mods[variant.modification_id]
+            target = current if _matches_attributes(current, attributes) else next(
+                (
+                    mod
+                    for mod in modifications
+                    if mod.in_rpp == current.in_rpp and mod.score == current.score and _matches_attributes(mod, attributes)
+                ),
+                None,
+            )
+            if target is None:
+                target = _clone_modification(db, current, variant.raw)
+                for field_name, proposal in attributes.items():
+                    changed += apply_attribute(
+                        db,
+                        target,
+                        field_name,
+                        proposal.value,
+                        source=AttributeSource.SCRIPT.value,
+                        status=AttributeReviewStatus.CONFIRMED.value,
+                        reason=proposal.reason,
+                        evidence=proposal.evidence,
+                        confidence=proposal.confidence,
+                        force=True,
+                    )
+                modifications.append(target)
+                current_mods[target.id] = target
+            if target.id != current.id:
+                variant.modification_id = target.id
+                variant.mapped_by = MappedBy.AUTO.value
+                changed += 1
+            if (proposal := attributes.get("interface")) and variant.interface_source != "manual":
+                variant.interface = proposal.value
+                variant.interface_source = "rule"
+                variant.interface_note = proposal.reason[:1000]
+                variant.interface_review = None
+                variant.interface_suggested = None
+            if (proposal := attributes.get("smart_890")) and variant.smart_890_source != "manual":
+                variant.smart_890 = proposal.value
+                variant.smart_890_source = "rule"
+                variant.smart_890_note = proposal.reason[:1000]
+                variant.smart_890_at = datetime.now(timezone.utc)
     db.flush()
     return changed

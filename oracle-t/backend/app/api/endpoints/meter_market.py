@@ -478,6 +478,7 @@ def _job_start(key: str, label: str, *, total: int | None = None) -> None:
         "result": None,
         "error": None,
         "progress": {"current": 0, "total": total, "mit_number": None, "failed": 0},
+        "started_at": datetime.now(timezone.utc).isoformat(),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -491,6 +492,8 @@ def _job_progress(key: str, *, current: int, total: int, mit_number: str | None,
 
 
 def _job_finish(key: str, *, result: Any = None, error: str | None = None) -> None:
+    if isinstance(result, dict) and isinstance(result.get("errors"), list):
+        result = {**result, "errors_total": len(result["errors"]), "errors": result["errors"][:50]}
     previous = _catalog_jobs.get(key, {"key": key})
     if previous.get("cancel_requested"):
         error = "Остановлено пользователем"
@@ -519,7 +522,7 @@ def cancel_catalog_job(job_key: str, db: Session = Depends(get_db), _: User = De
     if job["state"] != "running":
         raise HTTPException(status_code=409, detail="Задача уже завершена")
     job["cancel_requested"] = True
-    result = job.get("result") or {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "failed": 0, "errors": []}
+    result = job.get("result") or {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "without_description": 0, "failed": 0, "errors": []}
     _job_finish(job_key, result=result, error="Остановлено пользователем")
     return _catalog_jobs[job_key]
 
@@ -536,19 +539,25 @@ def post_types_markup(
     from app.services import meter_market_markup
 
     if payload.type_ids is None:
+        manufacturer = db.get(MeterMarketManufacturer, payload.manufacturer_id) if payload.manufacturer_id is not None else None
+        if payload.manufacturer_id is not None and manufacturer is None:
+            raise HTTPException(status_code=404, detail="Производитель не найден")
+        manufacturer_sql = "t.manufacturer_id = :manufacturer_id" if manufacturer is not None else "TRUE"
         missing_sql = (
-            "SELECT id FROM meter_market_types t WHERE "
+            f"SELECT id FROM meter_market_types t WHERE {manufacturer_sql} AND ("
             + ("EXISTS (SELECT 1 FROM meter_market_variants v WHERE v.type_id = t.id AND v.modification_id IS NULL) "
                "OR EXISTS (SELECT 1 FROM meter_market_modifications m WHERE m.type_id = t.id AND "
                "(m.phase IS NULL OR m.design = 'nd' OR m.interface IS NULL OR m.interface = 'н/д')) "
                "OR EXISTS (SELECT 1 FROM meter_market_modifications m JOIN meter_market_modification_attribute_reviews r "
-               "ON r.modification_id = m.id AND r.status = 'unresolved' WHERE m.type_id = t.id) "
+               "ON r.modification_id = m.id AND r.status = 'unresolved' WHERE m.type_id = t.id)) "
                "ORDER BY mit_number")
             if payload.only_missing
-            else "SELECT id FROM meter_market_types ORDER BY mit_number"
+            else f"SELECT id FROM meter_market_types t WHERE {manufacturer_sql} ORDER BY mit_number"
         )
-        type_ids = [row[0] for row in db.execute(text(missing_sql)).all()]
+        type_ids = [row[0] for row in db.execute(text(missing_sql), {"manufacturer_id": payload.manufacturer_id}).all()]
         scope = "весь справочник с незаполненными характеристиками" if payload.only_missing else "весь справочник"
+        if manufacturer is not None:
+            scope = f"{manufacturer.name}: " + ("незаполненные характеристики" if payload.only_missing else "полный опрос")
     else:
         type_ids = [row[0] for row in db.execute(
             text("SELECT id FROM meter_market_types WHERE id = ANY(:ids) ORDER BY mit_number"), {"ids": payload.type_ids}
@@ -567,7 +576,7 @@ def post_types_markup(
     def work() -> None:
         from app.services.ai_provider_service import AiNotConfiguredError, AiQuotaExceededError
 
-        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "failed": 0, "errors": []}
+        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "without_description": 0, "failed": 0, "errors": []}
         try:
             with SessionLocal() as session:
                 for index, type_id in enumerate(type_ids, start=1):
@@ -594,6 +603,11 @@ def post_types_markup(
                             total["errors"].append(f"{meter_type.mit_number}: ответ модели оборван по лимиту токенов")
                             _job_finish(key, result=total, error="ИИ обрывает ответ по лимиту токенов. Разметка остановлена, обработанные типы сохранены.")
                             return
+                    except characteristics.DescriptionUnavailableError as exc:
+                        session.rollback()
+                        total["without_description"] += 1
+                        logger.info(f"Рынок ПУ, описание {meter_type.mit_number} пропущено: {exc}")
+                        _job_progress(key, current=index, total=len(type_ids), mit_number=meter_type.mit_number, failed=total["failed"])
                     except (AiNotConfiguredError, AiQuotaExceededError) as exc:
                         session.rollback()
                         _job_finish(key, result=total, error=str(exc))
@@ -716,7 +730,7 @@ def post_manufacturer_markup(
     db.commit()
 
     def work() -> None:
-        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "failed": 0, "errors": []}
+        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "without_description": 0, "failed": 0, "errors": []}
         try:
             with SessionLocal() as session:
                 for type_id in type_ids:
@@ -731,6 +745,10 @@ def post_manufacturer_markup(
                         total["types"] += 1
                         for field in ("script", "mapped", "created", "corrected", "failed"):
                             total[field] += stats.get(field, 0)
+                    except characteristics.DescriptionUnavailableError as exc:
+                        session.rollback()
+                        total["without_description"] += 1
+                        logger.info(f"Рынок ПУ, описание {meter_type.mit_number} пропущено: {exc}")
                     except Exception as exc:  # noqa: BLE001 - один тип не останавливает производителя
                         session.rollback()
                         total["failed"] += 1

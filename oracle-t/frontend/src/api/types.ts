@@ -2627,6 +2627,9 @@ export interface MarketCatalogJob {
   state: "running" | "done" | "error";
   result: Record<string, unknown> | null;
   error: string | null;
+  started_at?: string;
+  updated_at?: string;
+  finished_at?: string;
   progress?: { current: number; total: number | null; mit_number: string | null; failed: number };
 }
 

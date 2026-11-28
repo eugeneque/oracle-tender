@@ -54,13 +54,15 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
     setSelected(allVisibleSelected ? new Set() : new Set(typeIds));
   };
   const markupAll = () => {
-    if (window.confirm("Запустить полный опрос справочника со схемой ответа на всю строку? Ручные значения сохранятся, но расход токенов будет выше.")) {
-      void startJob("/meter-market/types/markup", { type_ids: null, only_missing: false, cell_mode: false });
+    const scope = selectedManufacturer ? `у производителя «${selectedManufacturer.name}»` : "по всему справочнику";
+    if (window.confirm(`Запустить полный опрос ${scope}? Ручные значения сохранятся, но расход токенов будет выше.`)) {
+      void startJob("/meter-market/types/markup", { type_ids: null, manufacturer_id: manufacturerId, only_missing: false, cell_mode: false });
     }
   };
   const markupMissing = () => {
-    if (window.confirm("Опросить только недостающие ячейки? Сначала сработает скрипт, затем ИИ заполнит только пустые характеристики. Ручные значения сохранятся.")) {
-      void startJob("/meter-market/types/markup", { type_ids: null, only_missing: true, cell_mode: true });
+    const scope = selectedManufacturer ? `только у производителя «${selectedManufacturer.name}»` : "по всему справочнику";
+    if (window.confirm(`Опросить недостающие ячейки ${scope}? Сначала сработает скрипт, затем ИИ. Ручные значения сохранятся.`)) {
+      void startJob("/meter-market/types/markup", { type_ids: null, manufacturer_id: manufacturerId, only_missing: true, cell_mode: true });
     }
   };
   const markupSelected = () => {

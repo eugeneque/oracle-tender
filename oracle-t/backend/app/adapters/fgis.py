@@ -349,6 +349,31 @@ class FgisAdapter:
                 self.enrich_from_card(result)
         return matched
 
+    def find_by_code(self, si_code: str, *, fetch_cards: bool = True) -> SiSearchResult | None:
+        """Точная карточка по номеру ГРСИ для старых записей без сохранённой ссылки на PDF."""
+
+        code = si_code.strip()
+        if not code:
+            return None
+        payload = self._get_json(
+            LIST_URL,
+            params={"fq": code, "rows": 10},
+            what=f"поиск типа по номеру {code}",
+        )
+        docs = self._extract_docs(payload) if payload is not None else None
+        doc = next((item for item in docs or [] if isinstance(item, dict) and _as_text(item.get("number")).strip() == code), None)
+        if doc is None:
+            return None
+        result = SiSearchResult(
+            si_code=code,
+            type_name=_as_text(doc.get("title")) or None,
+            notation=_as_text(doc.get("notation")).strip(_QUOTES + " ") or None,
+            manufacturer_name=_as_text(doc.get("manufacturers")) or None,
+            mit_uuid=_as_text(doc.get("mit_uuid")) or None,
+            raw=doc,
+        )
+        return self.enrich_from_card(result) if fetch_cards else result
+
     def _scan(self, term: str, *, label: str) -> list[dict[str, Any]]:
         """Постранично забирает всю выдачу по термину (до `MAX_SCAN_RECORDS`). Без пагинации
         широкий термин молча терял бы бо́льшую часть записей производителя — они лежат

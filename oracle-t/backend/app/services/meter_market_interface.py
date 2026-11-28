@@ -206,6 +206,10 @@ def _embedded_parenthesized(raw: str, table: CodeTable) -> list[tuple[str, str, 
         match = re.search(re.escape(prefix) + r"\(\d+\)", normalized)
         if match:
             found.append((match.group(0), prefix + "(n)", entry))
+    if "IQO" in normalized:
+        for code, entry in table.exact.items():
+            if code in {"R", "E", "WI"} and code in normalized:
+                found.append((code, code, entry))
     return found
 
 
@@ -260,16 +264,16 @@ def decode(raw: str | None, table: CodeTable) -> Decision:
 # ── Черновик таблицы из описания типа ──────────────────────────────────────────────────────
 
 _BLOCK_START = re.compile(
-    r"(основной|дополнительн\w*)\s+интерфейс|наличие\s+(?:дополнительных\s+)?интерфейсов\s+связи",
+    r"(основной|дополнительн\w*)\s+интерфейс|наличие\s+(?:дополнительных\s+)?интерфейсов(?:\s+связи)?",
     re.IGNORECASE,
 )
-_BLOCK_END = re.compile(r"поддерживаемые протоколы|дополнительные функции|протокол|модификация\s+N", re.IGNORECASE)
+_BLOCK_END = re.compile(r"поддерживаемые протоколы|дополнительные функции|протокол|модификация\s+N|пределы\s+допускаем", re.IGNORECASE)
 _LINE = re.compile(
     r"^\s*(?:\d+\s+)?(?:[–—-]\s*)?(?:модификация\s+)?([A-Z0-9][A-Za-z0-9/()]{0,20}\*{0,2})\s+[–—-]\s+(.+)$",
     re.IGNORECASE,
 )
 _PAREN_RANGE = re.compile(
-    r"([A-Z])\((\d+)\)\s*[–—-]\s*\1\((\d+)\)(?:\s*,\s*\1\((\d+)\))?\s*[–—-]\s+(.+)$",
+    r"([A-Z])\((\d+)\)\s*[–—-]\s*\1\((\d+)\)(?:\s*,\s*\1\((\d+)\))?\s*[–—:-]\s+(.+)$",
     re.IGNORECASE,
 )
 _DESCRIPTION_LABELS = (
@@ -304,9 +308,11 @@ def codes_from_description(description: str | None) -> str:
     inside = False
 
     def append(code: str, what: str, forced_label: str | None = None) -> None:
-        if re.search(r"оптическ\w*\s+порт|показатели\s+качества|контрол\w*\s+силы\s+тока", what, re.I):
+        if re.search(r"оптическ\w*\s+порт|показатели\s+качества|контрол\w*\s+силы(?:\s+\w+)*\s+тока", what, re.I):
             return
         code = _normalize_code(code).replace("/N", "/n").replace("*", "")
+        if code in {"I", "Q"} or re.fullmatch(r"\d+\)", code):
+            return
         if code in seen:
             return
         seen.add(code)
