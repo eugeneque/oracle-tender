@@ -6,7 +6,7 @@ import uuid
 
 from sqlalchemy import select, text
 
-from app.models.meter_market import MeterMarketModification, MeterMarketType, MeterMarketVariant
+from app.models.meter_market import MeterMarketCodeEntry, MeterMarketModification, MeterMarketType, MeterMarketVariant
 from app.services import meter_market_markup as markup
 from app.services.meter_market_normalize import modification_key
 
@@ -164,3 +164,44 @@ def test_recheck_splits_grouped_modification_by_analyst_codes(db_session, monkey
     db_session.refresh(g3e)
     assert exact.modification_id == g3e.id and g3e.interface == "NB-IoT и RS" and "RS» → «NB-IoT и RS" in g3e.comment
     assert (manual.modification_id, manual.mapped_by) == (group.id, "manual")
+
+
+def test_structured_dictionary_drives_recheck_and_post_ai_script_does_not_overwrite(db_session, monkeypatch):
+    """Новая пара «код — значение» главнее прежних заметок; после ответа ИИ описание повторно не применяется."""
+
+    meter_type, (g3e,) = _type(db_session, ["НЕВА СТ221 G3E"])
+    meter_type.code_notes = "G3E — GSM и RS"
+    db_session.add(MeterMarketCodeEntry(type_id=meter_type.id, code="G3E", meaning="NB-IoT и RS-485"))
+    variant = _variant(db_session, meter_type.id, "НЕВА СТ221 G3E")
+    variant.modification_id, variant.mapped_by = g3e.id, "auto"
+    db_session.flush()
+    seen = {}
+    script_calls = []
+    original_script = markup.characteristics.apply_script_to_type
+
+    def tracked_script(*args, **kwargs):
+        script_calls.append(1)
+        return original_script(*args, **kwargs)
+
+    def fake(db, *, system_prompt, user_text, response_model, temperature, **_):
+        seen["system"] = system_prompt
+        seen["text"] = user_text
+        return response_model(items=[{
+            "id": variant.id,
+            "name": "НЕВА СТ221 G3E",
+            "interface": "NB-IoT и RS",
+            "confidence": "high",
+            "reason": "G3E — NB-IoT и RS-485 по ручному справочнику",
+            "evidence": [{"field": "interface", "code": "G3E", "quote": "NB-IoT и RS-485"}],
+        }])
+
+    monkeypatch.setattr(markup.characteristics, "apply_script_to_type", tracked_script)
+    monkeypatch.setattr(markup, "run_structured", fake)
+    stats = markup.markup_type(db_session, meter_type, recheck=True)
+
+    assert "Ручной справочник расшифровки кодов (НАИВЫСШИЙ ПРИОРИТЕТ)" in seen["text"]
+    assert "G3E — NB-IoT и RS-485" in seen["text"] and "Прежняя расшифровка" in seen["text"]
+    assert "НАИВЫСШИЙ ПРИОРИТЕТ" in seen["system"]
+    assert stats["corrected"] == 1 and len(script_calls) == 1
+    db_session.refresh(g3e)
+    assert g3e.interface == "NB-IoT и RS"

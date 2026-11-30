@@ -2558,6 +2558,7 @@ export interface MarketType {
   code_notes: string | null;
   /** Таблица кодов интерфейсов: «RF2400/1 = ZigBee», «G/n = ? GSM» (раздел 122). */
   interface_codes: string | null;
+  code_entries: number;
   interface_review: number;
   attribute_review: number;
   attribute_unresolved: number;
@@ -2602,6 +2603,15 @@ export interface MarketModification {
   variants: number;
   count: number;
   attributes: Record<string, MarketAttributeMetadata>;
+}
+
+export interface MarketCodeEntry {
+  id: number;
+  type_id: number;
+  code: string;
+  meaning: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface MarketDeviceRow extends MarketModification {

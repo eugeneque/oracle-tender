@@ -9,6 +9,7 @@ import type {
   MarketUnmappedItem,
 } from "../../api/types";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { CodeDictionary } from "./CodeDictionary";
 import { DeviceCatalog } from "./DeviceCatalog";
 import { NewTypesTable } from "./NewTypesTable";
 import { Panel } from "./common";
@@ -24,7 +25,7 @@ import { fmt } from "./format";
  * правки всё видно, но кнопки неактивны с подсказкой.
  */
 
-type Tab = "unmapped" | "review" | "new" | "types" | "groups" | "thresholds" | "import";
+type Tab = "unmapped" | "review" | "new" | "types" | "codes" | "groups" | "thresholds" | "import";
 
 
 export function MarketDictionary({ status, onChanged }: { status: MarketStatus; onChanged: () => void }) {
@@ -52,6 +53,7 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
           { value: "review", label: `На согласование${status.interface_review ? ` · ${fmt(status.interface_review)}` : ""}` },
           { value: "new", label: `Новые типы${status.new_types ? ` · ${status.new_types}` : ""}` },
           { value: "types", label: `Производители и приборы${status.attribute_review ? ` · ${fmt(status.attribute_review)}` : ""}` },
+          { value: "codes", label: "Расшифровка кодов" },
           { value: "groups", label: "Группы компаний" },
           { value: "thresholds", label: "Пороги баллов" },
           { value: "import", label: "Импорт" },
@@ -66,6 +68,7 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
       {tab === "review" && <InterfaceReviewQueue {...props} />}
       {tab === "new" && <NewTypesTable {...props} />}
       {tab === "types" && <DeviceCatalog {...props} />}
+      {tab === "codes" && <CodeDictionary {...props} />}
       {tab === "groups" && <Groups {...props} />}
       {tab === "thresholds" && <Thresholds {...props} status={status} />}
       {tab === "import" && <Import {...props} />}

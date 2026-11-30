@@ -7,7 +7,7 @@ import uuid
 from sqlalchemy import select, text
 
 from app.adapters.fgis import SiSearchResult
-from app.models.meter_market import MeterMarketManufacturer, MeterMarketModification, MeterMarketType, MeterMarketVariant
+from app.models.meter_market import MeterMarketCodeEntry, MeterMarketManufacturer, MeterMarketModification, MeterMarketType, MeterMarketVariant
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_dictionary as dictionary
 from app.services import meter_market_interface as interface_rules
@@ -660,6 +660,7 @@ def test_cell_mode_requests_only_missing_fields_and_preserves_existing_values(db
 
     meter_type, modification = _modification(db_session)
     meter_type.description_type_text = "Текст без структуры обозначения"
+    db_session.add(MeterMarketCodeEntry(type_id=meter_type.id, code="M(1)", meaning="шкафное исполнение"))
     modification.phase = "1ф"
     modification.interface = "RS"
     modification.mpi_years = 16
@@ -691,6 +692,7 @@ def test_cell_mode_requests_only_missing_fields_and_preserves_existing_values(db
     assert stats["corrected"] == 1
     assert (modification.phase, modification.interface, modification.design) == ("1ф", "RS", "cabinet")
     assert seen["system"] == meter_market_markup.CELL_SYSTEM_PROMPT
+    assert "Ручной справочник расшифровки кодов" in seen["text"] and "M(1) — шкафное исполнение" in seen["text"]
     requested = seen["text"].split("Заполни ТОЛЬКО эти ячейки: ", 1)[1].splitlines()[0]
     assert requested == "design"
     metadata = characteristics.attributes_for(db_session, [modification.id])[modification.id]
@@ -704,11 +706,14 @@ def test_cell_mode_first_maps_spelling_then_fills_only_requested_cells(db_sessio
 
     meter_type, _ = _modification(db_session)
     meter_type.description_type_text = "Текст без структуры обозначения и без фазности"
+    db_session.add(MeterMarketCodeEntry(type_id=meter_type.id, code="M(1)", meaning="шкафное исполнение"))
     variant = _variant_with_count(db_session, meter_type)
     calls = []
+    texts = []
 
     def fake(db, *, system_prompt, user_text, response_model, temperature, **_):
         calls.append(response_model.__name__)
+        texts.append(user_text)
         if response_model.__name__ == "MappingAnswer":
             return response_model(items=[{"id": variant.id, "name": "ФОБОС 1 IQOG(2)LM(1)-C", "confidence": "high", "reason": "Коды совпали"}])
         return response_model(items=[{
@@ -730,6 +735,7 @@ def test_cell_mode_first_maps_spelling_then_fills_only_requested_cells(db_sessio
     )
     assert stats["created"] == 1 and stats["mapped"] == 1 and stats["corrected"] == 1
     assert calls == ["MappingAnswer", "CellAnswer", "CellAnswer", "CellAnswer"]
+    assert all("M(1) — шкафное исполнение" in text for text in texts)
     assert modification.design == "cabinet"
     assert modification.phase is None and modification.interface is None and modification.smart_890 is None
     assert modification.mpi_years is None

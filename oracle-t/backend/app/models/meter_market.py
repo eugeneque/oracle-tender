@@ -186,8 +186,8 @@ class MeterMarketType(Base):
     review_status: Mapped[str] = mapped_column(
         String(20), nullable=False, default=TypeReviewStatus.NEW.value
     )
-    # Расшифровка кодов обозначения от аналитика — то, чего нет в «Описании типа», но есть в
-    # руководстве по эксплуатации («G3 — NB-IoT»). ИИ-разметка ставит её выше описания (раздел 108).
+    # Прежняя свободная расшифровка кодов от аналитика (раздел 108). Основной источник с 30.11.2026 —
+    # структурированные `meter_market_code_entries`; этот текст остаётся резервом (раздел 139).
     code_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Таблица кодов интерфейсов типа (23.11.2026, раздел 122): «RF2400/1 = ZigBee», «G/n = ? GSM» — по ней
     # интерфейс берётся из кода в написании (`meter_market_interface`), а не из модификации.
@@ -201,6 +201,30 @@ class MeterMarketType(Base):
     description_type_fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class MeterMarketCodeEntry(Base):
+    """Значение одной буквы или составного кода конкретного типа СИ по документам аналитика.
+
+    Структурированные пары главнее свободного `code_notes` и описания типа при ИИ-разборе
+    написаний (раздел 139 ARCHITECTURE.md).
+    """
+
+    __tablename__ = "meter_market_code_entries"
+    __table_args__ = (UniqueConstraint("type_id", "code", name="uq_meter_market_code_entries_type_code"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    type_id: Mapped[int] = mapped_column(
+        ForeignKey("meter_market_types.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code: Mapped[str] = mapped_column(String(100), nullable=False)
+    meaning: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
 

@@ -50,6 +50,7 @@ from app.models.integration_setting import (
 from app.models.job import BackgroundJob, JobKind, JobStatus
 from app.models.log import Log
 from app.models.meter_market import (
+    MeterMarketCodeEntry,
     MeterMarketGroup,
     MeterMarketGroupMember,
     MeterMarketLoad,

@@ -42,6 +42,18 @@ class TypeIn(BaseModel):
     interface_codes: str | None = None
 
 
+class TypeCreateIn(BaseModel):
+    mit_number: str = Field(min_length=1, max_length=32)
+    manufacturer_id: int
+    notation: str | None = Field(default=None, max_length=500)
+    title: str | None = Field(default=None, max_length=2000)
+
+
+class CodeEntryIn(BaseModel):
+    code: str = Field(min_length=1, max_length=100)
+    meaning: str = Field(min_length=1, max_length=2000)
+
+
 class VariantInterfaceIn(BaseModel):
     """Интерфейс написания от аналитика («RS, ZigBee», «н/д»); null — снять и вернуть таблицу кодов типа."""
 

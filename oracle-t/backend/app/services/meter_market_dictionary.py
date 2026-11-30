@@ -18,6 +18,7 @@ from app.models.meter_market import (
     DESIGN_LABELS,
     LocalizationSource,
     MappedBy,
+    MeterMarketCodeEntry,
     MeterMarketGroup,
     MeterMarketGroupMember,
     MeterMarketManufacturer,
@@ -448,6 +449,7 @@ def types(
         text(
             "SELECT t.id, t.mit_number, t.title, t.notation, t.manufacturer_id, mf.name AS manufacturer, "
             "t.cert_valid_to, t.mpi_years, t.in_report, t.review_status, t.code_notes, t.interface_codes, t.created_at, "
+            "(SELECT count(*) FROM meter_market_code_entries ce WHERE ce.type_id = t.id) AS code_entries, "
             "t.description_type_url, t.description_type_mirror_url, t.description_type_version, t.description_type_fetched_at, "
             "(t.description_type_text IS NOT NULL OR EXISTS (SELECT 1 FROM si_types s WHERE s.si_code = t.mit_number "
             " AND s.description_type_text IS NOT NULL)) AS has_description, "
@@ -488,6 +490,87 @@ def update_type(db: Session, type_id: int, values: dict[str, Any]) -> MeterMarke
         interface_rules.apply_interface_codes(db.connection(), [si_type.id])
     db.flush()
     return si_type
+
+
+def create_type(db: Session, values: dict[str, Any]) -> MeterMarketType:
+    """Новый код СИ для ручной расшифровки; в отчёт он попадает только после решения аналитика."""
+
+    mit_number = (values["mit_number"] or "").strip()
+    if not mit_number:
+        raise HTTPException(status_code=422, detail="Номер ГРСИ не может быть пустым")
+    manufacturer = _get(db, MeterMarketManufacturer, values["manufacturer_id"], "Производитель")
+    clash = db.scalar(select(MeterMarketType).where(MeterMarketType.mit_number == mit_number))
+    if clash is not None:
+        raise HTTPException(status_code=409, detail=f"Код СИ {mit_number} уже есть в справочнике")
+    meter_type = MeterMarketType(
+        mit_number=mit_number,
+        manufacturer_id=manufacturer.id,
+        notation=(values.get("notation") or "").strip() or None,
+        title=(values.get("title") or "").strip() or None,
+        review_status=TypeReviewStatus.NEW.value,
+        in_report=False,
+    )
+    db.add(meter_type)
+    db.flush()
+    return meter_type
+
+
+def code_entries(db: Session, type_id: int) -> list[dict[str, Any]]:
+    _get(db, MeterMarketType, type_id, "Тип СИ")
+    rows = db.scalars(
+        select(MeterMarketCodeEntry)
+        .where(MeterMarketCodeEntry.type_id == type_id)
+        .order_by(MeterMarketCodeEntry.code, MeterMarketCodeEntry.id)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "type_id": row.type_id,
+            "code": row.code,
+            "meaning": row.meaning,
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }
+        for row in rows
+    ]
+
+
+def save_code_entry(
+    db: Session, values: dict[str, Any], *, type_id: int | None = None, entry_id: int | None = None
+) -> MeterMarketCodeEntry:
+    code = (values.get("code") or "").strip()
+    meaning = (values.get("meaning") or "").strip()
+    if not code or not meaning:
+        raise HTTPException(status_code=422, detail="Код и его значение не могут быть пустыми")
+    entry = _get(db, MeterMarketCodeEntry, entry_id, "Расшифровка") if entry_id is not None else None
+    if entry is None:
+        _get(db, MeterMarketType, type_id, "Тип СИ")
+    else:
+        type_id = entry.type_id
+    clash = db.scalar(
+        select(MeterMarketCodeEntry).where(
+            MeterMarketCodeEntry.type_id == type_id,
+            MeterMarketCodeEntry.code == code,
+            MeterMarketCodeEntry.id != entry_id if entry_id is not None else True,
+        )
+    )
+    if clash is not None:
+        raise HTTPException(status_code=409, detail=f"Код «{code}» у этого типа СИ уже расшифрован")
+    if entry is None:
+        entry = MeterMarketCodeEntry(type_id=type_id, code=code, meaning=meaning)
+        db.add(entry)
+    else:
+        entry.code = code
+        entry.meaning = meaning
+    db.flush()
+    return entry
+
+
+def delete_code_entry(db: Session, entry_id: int) -> MeterMarketCodeEntry:
+    entry = _get(db, MeterMarketCodeEntry, entry_id, "Расшифровка")
+    db.delete(entry)
+    db.flush()
+    return entry
 
 
 # ── Производители, группы, пороги ──────────────────────────────────────────────────────────

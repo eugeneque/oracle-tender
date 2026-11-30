@@ -27,12 +27,12 @@
 `pending` с цитатой/листом и подсвечиваются до решения аналитика; скрипт заменяет ещё не
 подтверждённое предложение ИИ, ручные значения не перезаписываются.
 
-Расшифровка кодов аналитика и перепроверка (13.11.2026, раздел 108). Аналитик (Тайпит): «надо, чтобы
-Сова расшифровывала модификацию из Аршина по описанию типа и РЭ, а не сопоставляла с таблицей» —
-в таблице несколько исполнений сведены в одну строку («НЕВА СТ221 G4/G3» — «GSM и RS»), хотя G3 —
-модем NB-IoT. Описание типа этого не говорит («G — GSM/GPRS модем»), а руководство по эксплуатации —
-да; такие знания аналитик пишет у типа в «Расшифровке кодов» (`meter_market_types.code_notes`), и
-модель ставит их выше описания. Режим `recheck` отдаёт модели и уже привязанные написания (шаблоном,
+Расшифровка кодов аналитика и перепроверка (13.11.2026, раздел 108; структурированный справочник —
+30.11.2026, раздел 139). Аналитик (Тайпит): «надо, чтобы Сова расшифровывала модификацию из Аршина
+по описанию типа и РЭ, а не сопоставляла с таблицей» — в таблице несколько исполнений сведены в одну
+строку («НЕВА СТ221 G4/G3» — «GSM и RS»), хотя G3 — модем NB-IoT. Пары «буква/код — значение» из
+`meter_market_code_entries` имеют наивысший приоритет; прежний свободный `code_notes` остаётся
+резервом для неперенесённых типов. Режим `recheck` отдаёт модели и уже привязанные написания (шаблоном,
 импортом, ИИ — не вручную): если расшифровка написания расходится с атрибутами строки, к которой оно
 привязано, написание уходит в отдельную модификацию по своему коду («НЕВА СТ221 G3»). Атрибуты
 заведённой модификации ИИ правит, только когда написание — ровно она (то же имя-ключ) и либо у типа
@@ -62,7 +62,7 @@ from app.models.meter_market import DESIGN_LABELS, MappedBy, MeterMarketModifica
 from app.services.ai_client import fit_chars, run_structured
 from app.services.ai_provider_service import AiNotConfiguredError, AiQuotaExceededError
 from app.services import meter_market_rules as rules
-from app.services.meter_market_dictionary import remap_auto
+from app.services.meter_market_dictionary import code_entries as load_code_entries, remap_auto
 from app.services import meter_market_characteristics as characteristics
 from app.services.meter_market_normalize import modification_key, normalize_interface
 
@@ -76,8 +76,10 @@ SYSTEM_PROMPT = """\
 Поверители во ФГИС «Аршин» пишут модификацию счётчика как придётся. Тебе дан тип средства
 измерений (номер ГРСИ), фрагмент его «Описания типа» — главное в нём расшифровка структуры
 условного обозначения, — уже заведённые модификации типа и список написаний из поверок.
-Если дана «Расшифровка кодов от аналитика» (по руководству по эксплуатации), она ГЛАВНЕЕ
-описания типа и твоих знаний: «G3 — NB-IoT» значит NB-IoT, даже если в описании «G — GSM».
+Если дан «Ручной справочник расшифровки кодов», он имеет НАИВЫСШИЙ ПРИОРИТЕТ — выше
+описания типа, прежних текстовых заметок и твоих знаний: «G3 — NB-IoT» значит NB-IoT, даже
+если в описании «G — GSM». Прежние текстовые заметки и таблица интерфейсов — только резерв.
+Для значения из ручного справочника не ищи подтверждение в описании: укажи его код в evidence.
 Расшифровывай каждое написание по его собственным кодам, а не по похожей строке справочника.
 
 По каждому написанию (id) ответь:
@@ -116,7 +118,7 @@ SYSTEM_PROMPT = """\
 4. reason — одна короткая фраза по-русски: какие коды что означают («114 — корпус для крепления
    винтами; AS — только активная; E4 — EIA 485»).
 5. evidence — для заполненных phase/design/interface/mpi_years/smart_890 объекты
-   {"field": "design", "code": "M(1)", "page": "6", "quote": "точная цитата из описания"}.
+   {"field": "design", "code": "M(1)", "page": "6", "quote": "цитата из описания или значение из ручного справочника"}.
    Не выдумывай номер листа: если он не виден во фрагменте, оставь page пустым.
 Не придумывай кодов, которых нет в описании типа. Если написание — только обозначение типа без
 кодов («НЕВА МТ 1», «Нет модификации»), а у типа несколько исполнений — confidence "low"."""
@@ -168,7 +170,8 @@ MAPPING_SYSTEM_PROMPT = """\
 Ты — эксперт по приборам учёта. Нужна ТОЛЬКО привязка написания к модификации, без характеристик.
 Верни id написания, modification_id существующей модификации или каноническое name новой.
 Не возвращай phase, design, interface, smart_890, mpi_years и evidence. Название содержит только
-значимые коды исполнения, без тока, напряжения и класса точности. confidence: high/medium/low;
+значимые коды исполнения, без тока, напряжения и класса точности. «Ручной справочник расшифровки
+кодов» имеет наивысший приоритет над описанием, прежними заметками и твоими знаниями. confidence: high/medium/low;
 low используй при любой неоднозначности. reason — коротко, какие коды помогли сопоставлению.
 """
 
@@ -176,7 +179,9 @@ CELL_SYSTEM_PROMPT = """\
 Ты — эксперт по приборам учёта. Заполняешь ТОЛЬКО указанные пустые ячейки, а не всю строку.
 Для каждой ячейки (id, field) верни value, confidence (high/medium/low), reason до 120 знаков и
 одно доказательство evidence [{"code": "код из обозначения", "page": "лист или null", "quote": "до 180 знаков"}].
-Не возвращай другие поля и не переписывай существующие значения. Допустимые значения:
+Не возвращай другие поля и не переписывай существующие значения. «Ручной справочник расшифровки
+кодов» имеет наивысший приоритет; для его значения evidence — код и значение справочника, цитата
+из описания не нужна. Допустимые значения:
 phase — "1ф" или "3ф"; design — "din", "cabinet", "split", "nd";
 interface — каналы через " и " ("GSM и RS", "NB-Fi"), "без интерфейса" или "н/д";
 mpi_years — целое число лет; smart_890 — "yes", "no" или "unknown".
@@ -206,12 +211,16 @@ def _user_text(
     modifications: list[MeterMarketModification],
     spellings: list[dict[str, Any]],
     description: str | None,
+    code_entries: list[dict[str, Any]] | None = None,
 ) -> str:
-    lines = [
-        f"Тип СИ: {meter_type.mit_number}",
-        f"Расшифровка кодов от аналитика (главнее описания типа): {meter_type.code_notes or '—'}",
+    lines = [f"Тип СИ: {meter_type.mit_number}"]
+    if code_entries:
+        lines.append("Ручной справочник расшифровки кодов (НАИВЫСШИЙ ПРИОРИТЕТ):")
+        lines.extend(f"- {entry['code']} — {entry['meaning']}" for entry in code_entries)
+    lines += [
+        f"Прежняя расшифровка кодов (резерв, если ручной справочник не закрывает вопрос): {meter_type.code_notes or '—'}",
         *(  # таблица кодов интерфейсов (раздел 122): та же, по которой интерфейс берётся из написания
-            [f"Коды интерфейсов (КОД = канал; «?» — не определено): {'; '.join(l.split('#')[0].strip() for l in meter_type.interface_codes.splitlines() if '=' in l)}"]
+            [f"Прежние коды интерфейсов (резерв; КОД = канал; «?» — не определено): {'; '.join(l.split('#')[0].strip() for l in meter_type.interface_codes.splitlines() if '=' in l)}"]
             if getattr(meter_type, "interface_codes", None) else []
         ),
         f"Обозначение: {meter_type.notation or '—'}",
@@ -275,17 +284,23 @@ def _item_evidence(item: SpellingMarkup, field_name: str) -> list[dict[str, Any]
 
 
 def _correct_existing(
-    db: Session, meter_type: MeterMarketType, mod: MeterMarketModification, item: SpellingMarkup, now: datetime
+    db: Session,
+    meter_type: MeterMarketType,
+    mod: MeterMarketModification,
+    item: SpellingMarkup,
+    now: datetime,
+    has_code_dictionary: bool = False,
 ) -> bool:
     """Написание — ровно эта модификация, а расшифровка даёт другой интерфейс/исполнение. Правит
-    строку, только если у типа есть расшифровка кодов аналитика или в строке «н/д»: иначе слово
-    модели против слова аналитика — оставляем аналитика."""
+    строку по структурированному справочнику/прежним заметкам или при «н/д»; ручную характеристику
+    `characteristics.apply_attribute` не перезаписывает в любом случае."""
 
     if item.confidence.strip().lower() != "high":
         return False
     changes = []
+    has_analyst_codes = has_code_dictionary or bool(meter_type.code_notes)
     interface = _interface(item.interface)
-    if _known(interface) and interface != mod.interface and (meter_type.code_notes or not _known(mod.interface)):
+    if _known(interface) and interface != mod.interface and (has_analyst_codes or not _known(mod.interface)):
         previous = mod.interface
         applied = characteristics.apply_attribute(
             db=db,
@@ -297,7 +312,7 @@ def _correct_existing(
             reason=(item.reason or "").strip(),
             evidence=_item_evidence(item, "interface"),
             confidence=item.confidence,
-            only_if_unknown=not bool(meter_type.code_notes),
+            only_if_unknown=not has_analyst_codes,
         )
         if applied:
             changes.append(f"интерфейс «{previous or 'н/д'}» → «{interface}»")
@@ -331,6 +346,7 @@ def apply_answer(
     answer: MarkupAnswer,
     *,
     recheck: bool = False,
+    has_code_dictionary: bool = False,
 ) -> dict[str, int]:
     """Привязывает написания по ответу модели; новые модификации заводит в справочник. `recheck` —
     уже привязанные (не вручную) написания переносятся, если расшифровка дала другую модификацию."""
@@ -375,7 +391,7 @@ def apply_answer(
             if target is None and _foreign_modification(db, meter_type, name):
                 stats["skipped"] += 1
                 continue
-            if target is not None and _correct_existing(db, meter_type, target, item, now):
+            if target is not None and _correct_existing(db, meter_type, target, item, now, has_code_dictionary):
                 stats["corrected"] += 1
             if target is None:
                 verdict = item.smart_890.strip().lower()
@@ -446,6 +462,7 @@ def _cell_user_text(
     modifications: list[MeterMarketModification],
     tasks: list[dict[str, Any]],
     description: str | None,
+    code_entries: list[dict[str, Any]] | None = None,
 ) -> str:
     """Только недостающие ячейки и контекст для них, без запроса полной строки."""
 
@@ -453,7 +470,7 @@ def _cell_user_text(
     modifications = [mod for mod in modifications if mod.id in needed]
     unique_spellings = list({task["spelling"]["id"]: task["spelling"] for task in tasks}.values())
     excerpt = characteristics.relevant_description(description, max_chars=CELL_DESCRIPTION_CHARS) if description else None
-    text = _user_text(meter_type, modifications, unique_spellings, excerpt)
+    text = _user_text(meter_type, modifications, unique_spellings, excerpt, code_entries)
     fields = sorted({task["field"] for task in tasks})
     current = {mod.id: mod.name for mod in modifications}
     lines = [text, "", f"Заполни ТОЛЬКО эти ячейки: {', '.join(fields)}", "Ячейки (id; field; написание; модификация):"]
@@ -667,6 +684,8 @@ def markup_type(
     cell_mode: bool = False,
 ) -> dict[str, int]:
     stats = {"mapped": 0, "created": 0, "skipped": 0, "corrected": 0, "failed": 0, "script": 0}
+    manual_codes = load_code_entries(db, meter_type.id)
+    has_manual_codes = bool(manual_codes)
     script_recheck = recheck and not cell_mode
     stats["mapped"] += remap_auto(db, meter_type.id)
     db.commit()
@@ -711,7 +730,7 @@ def markup_type(
                     mapping_answer = run_structured(
                         db,
                         system_prompt=MAPPING_SYSTEM_PROMPT,
-                        user_text=_user_text(meter_type, list(mods), unmapped, description),
+                        user_text=_user_text(meter_type, list(mods), unmapped, description, manual_codes),
                         response_model=MappingAnswer,
                         temperature=0.0,
                         max_output_tokens=4_000,
@@ -720,7 +739,8 @@ def markup_type(
                     for key, value in _apply_mapping_answer(db, meter_type, unmapped, mapping_answer, recheck=recheck).items():
                         stats[key] += value
                     db.commit()
-                    stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
+                    if not has_manual_codes:
+                        stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
                     mods = db.scalars(
                         select(MeterMarketModification)
                         .where(MeterMarketModification.type_id == meter_type.id)
@@ -732,7 +752,7 @@ def markup_type(
                     cell_answer = run_structured(
                         db,
                         system_prompt=CELL_SYSTEM_PROMPT,
-                        user_text=_cell_user_text(meter_type, list(mods), task_chunk, description),
+                        user_text=_cell_user_text(meter_type, list(mods), task_chunk, description, manual_codes),
                         response_model=CellAnswer,
                         temperature=0.0,
                         max_output_tokens=CELL_MAX_OUTPUT_TOKENS,
@@ -746,14 +766,17 @@ def markup_type(
                 answer = run_structured(
                     db,
                     system_prompt=SYSTEM_PROMPT,
-                    user_text=_user_text(meter_type, list(mods), chunk, description),
+                    user_text=_user_text(meter_type, list(mods), chunk, description, manual_codes),
                     response_model=MarkupAnswer,
                     temperature=0.0,
                     fallback_on_length=True,
                 )
-                for key, value in apply_answer(db, meter_type, chunk, answer, recheck=recheck).items():
+                for key, value in apply_answer(
+                    db, meter_type, chunk, answer, recheck=recheck, has_code_dictionary=has_manual_codes
+                ).items():
                     stats[key] += value
-            stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
+            if not has_manual_codes:
+                stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
             db.commit()
             output_limit_failures = 0
         except (AiNotConfiguredError, AiQuotaExceededError):

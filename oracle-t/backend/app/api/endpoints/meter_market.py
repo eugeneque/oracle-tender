@@ -21,11 +21,13 @@ from app.db.session import get_db
 from app.models.meter_market import MeterMarketManufacturer, MeterMarketModification, MeterMarketType
 from app.models.user import User
 from app.schemas.meter_market import (
+    CodeEntryIn,
     GroupIn,
     ManufacturerIn,
     ModificationFromVariantIn,
     ModificationIn,
     ThresholdsIn,
+    TypeCreateIn,
     TypeIn,
     TypeSmartIn,
     TypesMarkupIn,
@@ -425,6 +427,90 @@ def get_types(
     _: User = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
     return dictionary.types(db, review_status=review_status, search=search, manufacturer_id=manufacturer_id)
+
+
+@router.post("/types")
+def post_type(
+    payload: TypeCreateIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+) -> dict[str, Any]:
+    meter_type = dictionary.create_type(db, payload.model_dump())
+    log_action(
+        db,
+        component="meter_market",
+        action=f"create_type:{meter_type.mit_number}",
+        result="success",
+        details=str(payload.model_dump(mode="json")),
+        user_id=user.id,
+    )
+    db.commit()
+    return {
+        "id": meter_type.id,
+        "mit_number": meter_type.mit_number,
+        "manufacturer_id": meter_type.manufacturer_id,
+        "notation": meter_type.notation,
+        "title": meter_type.title,
+        "review_status": meter_type.review_status,
+        "in_report": meter_type.in_report,
+        "code_entries": 0,
+    }
+
+
+@router.get("/types/{type_id}/code-entries")
+def get_code_entries(
+    type_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)
+) -> list[dict[str, Any]]:
+    return dictionary.code_entries(db, type_id)
+
+
+@router.post("/types/{type_id}/code-entries")
+def post_code_entry(
+    type_id: int, payload: CodeEntryIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+) -> dict[str, Any]:
+    entry = dictionary.save_code_entry(db, payload.model_dump(), type_id=type_id)
+    log_action(
+        db,
+        component="meter_market",
+        action=f"create_code_entry:{entry.type_id}",
+        result="success",
+        details=f"{entry.code} — {entry.meaning}",
+        user_id=user.id,
+    )
+    db.commit()
+    return {"id": entry.id, "type_id": entry.type_id, "code": entry.code, "meaning": entry.meaning}
+
+
+@router.put("/code-entries/{entry_id}")
+def put_code_entry(
+    entry_id: int, payload: CodeEntryIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+) -> dict[str, Any]:
+    entry = dictionary.save_code_entry(db, payload.model_dump(), entry_id=entry_id)
+    log_action(
+        db,
+        component="meter_market",
+        action=f"update_code_entry:{entry.type_id}",
+        result="success",
+        details=f"{entry.code} — {entry.meaning}",
+        user_id=user.id,
+    )
+    db.commit()
+    return {"id": entry.id, "type_id": entry.type_id, "code": entry.code, "meaning": entry.meaning}
+
+
+@router.delete("/code-entries/{entry_id}")
+def delete_code_entry(
+    entry_id: int, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+) -> dict[str, Any]:
+    entry = dictionary.delete_code_entry(db, entry_id)
+    log_action(
+        db,
+        component="meter_market",
+        action=f"delete_code_entry:{entry.type_id}",
+        result="success",
+        details=f"{entry.code} — {entry.meaning}",
+        user_id=user.id,
+    )
+    db.commit()
+    return {"id": entry_id}
 
 
 @router.patch("/types/{type_id}")
