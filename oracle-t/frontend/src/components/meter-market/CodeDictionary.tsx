@@ -1,9 +1,10 @@
-import { ChevronDown, ChevronRight, Plus, Search, Trash2 } from "lucide-react";
+import { ChevronRight, Plus, Search } from "lucide-react";
 import { Fragment, useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api/client";
-import type { MarketCodeEntry, MarketManufacturer, MarketType } from "../../api/types";
+import type { MarketManufacturer, MarketType } from "../../api/types";
 import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
+import { CodeEntries } from "./CodeEntries";
 import { Panel } from "./common";
 
 interface Props {
@@ -19,13 +20,7 @@ interface TypeDraft {
   title: string;
 }
 
-interface EntryDraft {
-  code: string;
-  meaning: string;
-}
-
 const EMPTY_TYPE: TypeDraft = { mit_number: "", manufacturer_id: 0, notation: "", title: "" };
-const EMPTY_ENTRY: EntryDraft = { code: "", meaning: "" };
 
 export function CodeDictionary({ canEdit, report, fail }: Props) {
   const [types, setTypes] = useState<MarketType[] | null>(null);
@@ -34,11 +29,9 @@ export function CodeDictionary({ canEdit, report, fail }: Props) {
   const [search, setSearch] = useState("");
   const [draftSearch, setDraftSearch] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
-  const [entries, setEntries] = useState<MarketCodeEntry[]>([]);
-  const [entriesLoading, setEntriesLoading] = useState(false);
   const [typeDraft, setTypeDraft] = useState<TypeDraft | null>(null);
-  const [entryDraft, setEntryDraft] = useState<EntryDraft>(EMPTY_ENTRY);
-  const [editing, setEditing] = useState<(EntryDraft & { id: number }) | null>(null);
+  // Несохранённый ввод в раскрытом блоке: перед сворачиванием спрашиваем, чтобы набранное не пропало.
+  const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -56,33 +49,15 @@ export function CodeDictionary({ canEdit, report, fail }: Props) {
     }
   }, [manufacturerId, search, fail]);
 
-  const loadEntries = useCallback(async (typeId: number) => {
-    setEntriesLoading(true);
-    try {
-      setEntries(await api.get<MarketCodeEntry[]>(`/meter-market/types/${typeId}/code-entries`));
-    } catch (err) {
-      fail(err, "Не удалось загрузить расшифровки");
-    } finally {
-      setEntriesLoading(false);
-    }
-  }, [fail]);
-
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
     api.get<MarketManufacturer[]>("/meter-market/manufacturers").then(setManufacturers).catch(() => undefined);
   }, []);
 
   const openType = (typeId: number) => {
-    if (openId === typeId) {
-      setOpenId(null);
-      setEditing(null);
-      return;
-    }
-    setOpenId(typeId);
-    setEntries([]);
-    setEntryDraft(EMPTY_ENTRY);
-    setEditing(null);
-    void loadEntries(typeId);
+    if (dirty && !window.confirm("Есть несохранённая расшифровка. Закрыть без сохранения?")) return;
+    setDirty(false);
+    setOpenId(openId === typeId ? null : typeId);
   };
 
   const createType = async () => {
@@ -96,54 +71,13 @@ export function CodeDictionary({ canEdit, report, fail }: Props) {
       });
       setTypeDraft(null);
       await load();
+      setDirty(false);
       setOpenId(created.id);
-      setEntries([]);
       report(`Код СИ ${created.mit_number} добавлен`);
     } catch (err) {
       fail(err, "Не удалось добавить код СИ");
     } finally {
       setBusy(false);
-    }
-  };
-
-  const saveEntry = async () => {
-    if (openId === null) return;
-    setBusy(true);
-    try {
-      await api.post(`/meter-market/types/${openId}/code-entries`, entryDraft);
-      setEntryDraft(EMPTY_ENTRY);
-      await Promise.all([loadEntries(openId), load()]);
-      report(`Расшифровка ${entryDraft.code} сохранена`);
-    } catch (err) {
-      fail(err, "Не удалось сохранить расшифровку");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const saveEditing = async () => {
-    if (!editing || openId === null) return;
-    setBusy(true);
-    try {
-      await api.put(`/meter-market/code-entries/${editing.id}`, { code: editing.code, meaning: editing.meaning });
-      setEditing(null);
-      await Promise.all([loadEntries(openId), load()]);
-      report(`Расшифровка ${editing.code} изменена`);
-    } catch (err) {
-      fail(err, "Не удалось изменить расшифровку");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const deleteEntry = async (entry: MarketCodeEntry) => {
-    if (openId === null || !window.confirm(`Удалить расшифровку ${entry.code}?`)) return;
-    try {
-      await api.delete(`/meter-market/code-entries/${entry.id}`);
-      await Promise.all([loadEntries(openId), load()]);
-      report(`Расшифровка ${entry.code} удалена`);
-    } catch (err) {
-      fail(err, "Не удалось удалить расшифровку");
     }
   };
 
@@ -191,94 +125,59 @@ export function CodeDictionary({ canEdit, report, fail }: Props) {
       ) : types.length === 0 ? (
         <p className="py-8 text-center text-sm text-zinc-500">По текущим фильтрам кодов СИ нет</p>
       ) : (
-        <div className="max-h-[46rem] overflow-auto rounded-xl border border-white/[0.06]">
-          <table className="w-full min-w-[760px] text-xs">
-            <thead className="sticky top-0 z-10 bg-zinc-950 text-zinc-500">
+        <div className="max-h-[calc(100vh-10rem)] overflow-auto rounded-xl border border-white/[0.06]">
+          <table className="w-full min-w-[820px] text-sm">
+            <thead className="sticky top-0 z-10 bg-zinc-950 text-xs text-zinc-500">
               <tr>
-                <th className="px-3 py-2 text-left font-medium">Код СИ</th>
-                <th className="px-3 py-2 text-left font-medium">Обозначение</th>
-                <th className="px-3 py-2 text-left font-medium">Производитель</th>
-                <th className="px-3 py-2 text-right font-medium">Расшифровок</th>
-                <th className="w-10 px-2 py-2" />
+                <th className="w-12 px-3 py-3" />
+                <th className="w-40 px-4 py-3 text-left font-medium">Код СИ</th>
+                <th className="px-4 py-3 text-left font-medium">Обозначение</th>
+                <th className="w-[28%] px-4 py-3 text-left font-medium">Производитель</th>
+                <th className="w-36 px-4 py-3 text-right font-medium">Расшифровок</th>
+                <th className="w-44 px-4 py-3" />
               </tr>
             </thead>
             <tbody>
-              {types.map((type) => (
-                <Fragment key={type.id}>
-                  <tr className="border-t border-white/[0.05] text-zinc-300">
-                    <td className="px-3 py-2 font-mono text-zinc-100">
-                      <button type="button" className="hover:text-indigo-300" onClick={() => openType(type.id)}>{type.mit_number}</button>
-                    </td>
-                    <td className="px-3 py-2">{type.notation ?? "—"}</td>
-                    <td className="px-3 py-2 text-zinc-400">{type.manufacturer ?? "не указан"}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{type.code_entries}</td>
-                    <td className="px-2 py-2">
-                      <button type="button" className="text-zinc-500 hover:text-zinc-200" aria-label={`${openId === type.id ? "Скрыть" : "Открыть"} расшифровки ${type.mit_number}`} onClick={() => openType(type.id)}>
-                        {openId === type.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                      </button>
-                    </td>
-                  </tr>
-                  {openId === type.id && (
-                    <tr className="border-t border-white/[0.05] bg-white/[0.015]">
-                      <td colSpan={5} className="px-5 py-4">
-                        <div className="mb-2 text-xs text-zinc-500">{type.title ?? type.notation ?? type.mit_number}</div>
-                        {entriesLoading ? (
-                          <div className="py-5 text-center text-xs text-zinc-600">Загружаю расшифровки…</div>
-                        ) : (
-                          <table className="w-full text-xs">
-                            <thead className="text-zinc-500">
-                              <tr>
-                                <th className="w-48 px-3 py-2 text-left font-medium">Буква / код</th>
-                                <th className="px-3 py-2 text-left font-medium">Значение</th>
-                                <th className="w-36 px-3 py-2 text-left font-medium">Действия</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {entries.map((entry) => (
-                                <tr key={entry.id} className="border-t border-white/[0.05]">
-                                  {editing?.id === entry.id ? (
-                                    <>
-                                      <td className="px-3 py-2"><input className={`${INPUT} w-full`} value={editing.code} onChange={(event) => setEditing({ ...editing, code: event.target.value })} /></td>
-                                      <td className="px-3 py-2"><input className={`${INPUT} w-full`} value={editing.meaning} onChange={(event) => setEditing({ ...editing, meaning: event.target.value })} /></td>
-                                      <td className="px-3 py-2">
-                                        <div className="flex gap-2">
-                                          <button type="button" className="text-indigo-300" disabled={busy || !editing.code.trim() || !editing.meaning.trim()} onClick={() => void saveEditing()}>Сохранить</button>
-                                          <button type="button" className="text-zinc-500" onClick={() => setEditing(null)}>Отмена</button>
-                                        </div>
-                                      </td>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <td className="px-3 py-2 font-mono text-zinc-100">{entry.code}</td>
-                                      <td className="whitespace-pre-wrap px-3 py-2 text-zinc-300">{entry.meaning}</td>
-                                      <td className="px-3 py-2">
-                                        <div className="flex items-center gap-3">
-                                          <button type="button" className="text-zinc-500 hover:text-zinc-200 disabled:opacity-40" disabled={!canEdit} onClick={() => setEditing({ id: entry.id, code: entry.code, meaning: entry.meaning })}>изменить</button>
-                                          <button type="button" className="text-zinc-600 hover:text-red-400 disabled:opacity-40" disabled={!canEdit} aria-label={`Удалить ${entry.code}`} onClick={() => void deleteEntry(entry)}><Trash2 size={13} /></button>
-                                        </div>
-                                      </td>
-                                    </>
-                                  )}
-                                </tr>
-                              ))}
-                              {entries.length === 0 && (
-                                <tr className="border-t border-white/[0.05]"><td colSpan={3} className="px-3 py-4 text-center text-zinc-600">Для этого кода СИ расшифровок пока нет</td></tr>
-                              )}
-                              {canEdit && (
-                                <tr className="border-t border-white/[0.08] bg-white/[0.02]">
-                                  <td className="px-3 py-2"><input className={`${INPUT} w-full`} placeholder="Например, G3E" value={entryDraft.code} onChange={(event) => setEntryDraft({ ...entryDraft, code: event.target.value })} /></td>
-                                  <td className="px-3 py-2"><input className={`${INPUT} w-full`} placeholder="Например, NB-IoT и RS-485" value={entryDraft.meaning} onChange={(event) => setEntryDraft({ ...entryDraft, meaning: event.target.value })} /></td>
-                                  <td className="px-3 py-2"><button type="button" className={BUTTON} disabled={busy || !entryDraft.code.trim() || !entryDraft.meaning.trim()} onClick={() => void saveEntry()}><Plus size={13} /> Добавить</button></td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
-                        )}
+              {types.map((type) => {
+                const isOpen = openId === type.id;
+                return (
+                  <Fragment key={type.id}>
+                    <tr
+                      className={`cursor-pointer border-t border-white/[0.05] text-zinc-300 transition-colors ${isOpen ? "bg-indigo-500/10" : "hover:bg-white/[0.04]"}`}
+                      onClick={() => {
+                        // Выделение текста мышью (скопировать код СИ) не должно раскрывать строку.
+                        if (!window.getSelection()?.toString()) openType(type.id);
+                      }}
+                    >
+                      <td className="px-3 py-3 text-zinc-500">
+                        <ChevronRight size={16} className={`mx-auto transition-transform ${isOpen ? "rotate-90 text-indigo-300" : ""}`} />
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-zinc-100">{type.mit_number}</td>
+                      <td className="px-4 py-3">{type.notation ?? "—"}</td>
+                      <td className="px-4 py-3 text-zinc-400">{type.manufacturer ?? "не указан"}</td>
+                      <td className={`px-4 py-3 text-right tabular-nums ${type.code_entries ? "text-zinc-200" : "text-zinc-600"}`}>{type.code_entries}</td>
+                      <td className="px-4 py-2 text-right">
+                        <button
+                          type="button"
+                          className={`${BUTTON} w-32 justify-center`}
+                          aria-expanded={isOpen}
+                          aria-label={`${isOpen ? "Свернуть" : "Открыть"} расшифровки ${type.mit_number}`}
+                          onClick={(event) => { event.stopPropagation(); openType(type.id); }}
+                        >
+                          {isOpen ? "Свернуть" : !canEdit ? "Посмотреть" : type.code_entries ? "Редактировать" : "Заполнить"}
+                        </button>
                       </td>
                     </tr>
-                  )}
-                </Fragment>
-              ))}
+                    {isOpen && (
+                      <tr className="bg-indigo-500/[0.03]">
+                        <td colSpan={6} className="border-l-2 border-indigo-500 px-6 py-5">
+                          <CodeEntries type={type} canEdit={canEdit} report={report} fail={fail} onChanged={load} onDirtyChange={setDirty} />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -126,20 +126,20 @@ export function InterfaceReviewQueue({ canEdit, report, fail }: { canEdit: boole
       ) : (
         <div className="divide-y divide-white/[0.05]">
           {data.items.map((item) => (
-            <div key={item.id} className="py-3">
+            <div key={item.id} className="py-4">
               <div className="whitespace-pre-wrap font-mono text-sm text-zinc-100">«{item.raw}»</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
+              <div className="mt-1 text-sm text-zinc-500">
                 {item.mit_number} {item.notation} · {item.manufacturer ?? "производитель не указан"} ·{" "}
                 <span className="tabular-nums text-zinc-300">{fmt(item.count)}</span> поверок
                 {!item.in_report && " · тип не в отчёте"}
               </div>
-              <div className="mt-1 text-xs text-amber-300/90">{item.review}</div>
-              <div className="mt-0.5 text-xs text-zinc-500">
+              <div className="mt-1 text-sm text-amber-300/90">{item.review}</div>
+              <div className="mt-0.5 text-sm text-zinc-500">
                 Предложение Совы: <span className="text-zinc-200">{item.suggested ?? "нет"}</span>
                 {" · "}сейчас в отчёте (модификация «{item.modification ?? "не размечено"}»):{" "}
                 <span className="text-zinc-200">{item.modification_interface ?? "нет данных"}</span>
               </div>
-              {item.note && <div className="mt-0.5 text-xs text-zinc-600">{item.note}</div>}
+              {item.note && <div className="mt-0.5 text-sm text-zinc-600">{item.note}</div>}
               <div className="mt-2 flex flex-wrap items-center gap-3">
                 <InterfaceChoice variantId={item.id} raw={item.raw} initial={item.suggested} manual={false} canEdit={canEdit} fail={fail} onDone={done} />
                 <button type="button" className="text-xs text-indigo-300 hover:text-indigo-200" onClick={() => void openCodes(item.type_id)}>

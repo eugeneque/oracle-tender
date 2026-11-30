@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, MoreHorizontal, RefreshCw, Search, Sparkles, Wand2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, MoreHorizontal, Pencil, RefreshCw, Search, Sparkles, Wand2 } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api/client";
@@ -155,20 +155,20 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
       title="Производители и приборы"
       subtitle="Каждая строка — модификация прибора. «Опрос недостающих данных» вызывает ИИ только по пустым ячейкам; «Полный опрос» использует полную схему строки. Ручные значения сохраняются."
     >
-      <div className="grid items-start gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <div className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <aside className="flex flex-col rounded-xl border border-white/[0.06] p-2 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
           <label className="relative mb-2 block">
             <Search size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
             <input className={`${INPUT} w-full pl-7`} placeholder="Производитель" value={manufacturerSearch} onChange={(e) => setManufacturerSearch(e.target.value)} />
           </label>
-          <button type="button" className={`mb-1 w-full rounded-lg px-2 py-1.5 text-left text-xs ${manufacturerId === null ? "bg-indigo-500/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5"}`} onClick={() => setManufacturerId(null)}>
+          <button type="button" className={`mb-1 w-full rounded-lg px-2 py-1.5 text-left text-sm ${manufacturerId === null ? "bg-indigo-500/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5"}`} onClick={() => setManufacturerId(null)}>
             Все производители
           </button>
           <div className="max-h-[32rem] min-h-0 flex-1 space-y-0.5 overflow-y-auto lg:max-h-none">
             {visibleManufacturers.map((item) => (
-              <button key={item.id} type="button" className={`w-full rounded-lg px-2 py-1.5 text-left text-xs ${manufacturerId === item.id ? "bg-indigo-500/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5"}`} onClick={() => setManufacturerId(item.id)}>
+              <button key={item.id} type="button" className={`w-full rounded-lg px-2 py-1.5 text-left text-sm ${manufacturerId === item.id ? "bg-indigo-500/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5"}`} onClick={() => setManufacturerId(item.id)}>
                 <span className="block truncate">{item.name}</span>
-                <span className="block text-[10px] text-zinc-600">
+                <span className="block text-xs text-zinc-600">
                   типов {item.types} · приборов {item.modifications}
                   {item.attribute_review > 0 && <span className="text-amber-400"> · проверить {item.attribute_review}</span>}
                 </span>
@@ -237,20 +237,20 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
             <p className="py-8 text-center text-sm text-zinc-500">По текущим фильтрам приборов нет</p>
           ) : (
             <div className={`overflow-x-auto rounded-xl border border-white/[0.06] transition-opacity ${loading ? "opacity-60" : ""}`}>
-              <table className="w-full min-w-[1250px] text-xs">
+              <table className="w-full min-w-[1350px] text-sm">
                 <thead className="bg-white/[0.02] text-zinc-500">
                   <tr>
                     <th className="w-8 px-2 py-2"><input type="checkbox" className="accent-indigo-500" checked={allVisibleSelected} onChange={toggleAll} aria-label="Выбрать все типы на странице" /></th>
-                    <th className="px-3 py-2 text-left font-medium">ГРСИ / тип</th>
-                    <th className="px-3 py-2 text-left font-medium">Модификация</th>
-                    <th className="px-3 py-2 text-left font-medium">Тип ПУ</th>
-                    <th className="px-3 py-2 text-left font-medium">Исполнение</th>
-                    <th className="px-3 py-2 text-left font-medium">Интерфейс</th>
-                    <th className="px-3 py-2 text-left font-medium">МПИ</th>
-                    <th className="px-3 py-2 text-left font-medium">ПП 890</th>
-                    <th className="px-3 py-2 text-left font-medium">РПП</th>
-                    <th className="px-3 py-2 text-right font-medium">Поверок</th>
-                    <th className="px-3 py-2 text-left font-medium">Статус</th>
+                    <th className="px-4 py-3 text-left font-medium">ГРСИ / тип</th>
+                    <th className="px-4 py-3 text-left font-medium">Модификация</th>
+                    <th className="px-4 py-3 text-left font-medium">Тип ПУ</th>
+                    <th className="px-4 py-3 text-left font-medium">Исполнение</th>
+                    <th className="px-4 py-3 text-left font-medium">Интерфейс</th>
+                    <th className="px-4 py-3 text-left font-medium">МПИ</th>
+                    <th className="px-4 py-3 text-left font-medium">ПП 890</th>
+                    <th className="px-4 py-3 text-left font-medium">РПП</th>
+                    <th className="px-4 py-3 text-right font-medium">Поверок</th>
+                    <th className="px-4 py-3 text-left font-medium">Статус</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -348,26 +348,26 @@ const DeviceRow = memo(function DeviceRow({
   );
   return (
     <tr className="border-t border-white/[0.05] text-zinc-300">
-      <td className="px-2 py-1.5">
+      <td className="px-2 py-3">
         <input type="checkbox" className="accent-indigo-500" checked={checked} onChange={() => onToggle(row.type_id)} aria-label={`Выбрать ${row.mit_number}`} />
       </td>
-      <td className="px-3 py-1.5">
-        <div className="font-mono text-zinc-200">{row.mit_number}</div>
+      <td className="px-4 py-3">
+        <div className="whitespace-nowrap font-mono text-zinc-200">{row.mit_number}</div>
         <div className="text-zinc-500">{row.notation}</div>
-        {showManufacturer && <div className="text-[10px] text-zinc-600">{row.manufacturer ?? "производитель не указан"}</div>}
-        <div className="text-[10px] text-zinc-600">{REVIEW_LABEL[row.review_status]}</div>
+        {showManufacturer && <div className="text-xs text-zinc-600">{row.manufacturer ?? "производитель не указан"}</div>}
+        <div className="text-xs text-zinc-600">{REVIEW_LABEL[row.review_status]}</div>
       </td>
-      <td className="px-3 py-1.5 text-zinc-100">{row.name}</td>
-      <td className="px-3 py-1.5">{cell("phase", row.phase ?? "нет данных")}</td>
-      <td className="px-3 py-1.5">{cell("design", DESIGN_LABEL[row.design] ?? row.design)}</td>
-      <td className="px-3 py-1.5">{cell("interface", row.interface ?? "нет данных")}</td>
-      <td className="px-3 py-1.5">{cell("mpi_years", row.mpi_years === null ? "нет данных" : `${row.mpi_years} лет`)}</td>
-      <td className="px-3 py-1.5">{cell("smart_890", row.smart_890 === null ? "нет данных" : row.smart_890 ? "да" : "нет")}</td>
-      <td className="whitespace-nowrap px-3 py-1.5">{row.in_rpp ? `${row.score ?? "?"} б.${row.rpp_included_at ? ` с ${row.rpp_included_at.split("-").reverse().join(".")}` : ""}` : "нет"}</td>
-      <td className="px-3 py-1.5 text-right tabular-nums">{fmt(row.count)}</td>
-      <td className="px-3 py-1.5">
-        <button type="button" className="text-zinc-500 hover:text-zinc-200 disabled:opacity-40" disabled={!canEdit} onClick={() => onToggleEdit(row.id)}>
-          изменить
+      <td className="px-4 py-3 text-zinc-100">{row.name}</td>
+      <td className="px-4 py-3">{cell("phase", row.phase ?? "нет данных")}</td>
+      <td className="px-4 py-3">{cell("design", DESIGN_LABEL[row.design] ?? row.design)}</td>
+      <td className="px-4 py-3">{cell("interface", row.interface ?? "нет данных")}</td>
+      <td className="px-4 py-3">{cell("mpi_years", row.mpi_years === null ? "нет данных" : `${row.mpi_years} лет`)}</td>
+      <td className="px-4 py-3">{cell("smart_890", row.smart_890 === null ? "нет данных" : row.smart_890 ? "да" : "нет")}</td>
+      <td className="whitespace-nowrap px-4 py-3">{row.in_rpp ? `${row.score ?? "?"} б.${row.rpp_included_at ? ` с ${row.rpp_included_at.split("-").reverse().join(".")}` : ""}` : "нет"}</td>
+      <td className="px-4 py-3 text-right tabular-nums">{fmt(row.count)}</td>
+      <td className="px-4 py-3">
+        <button type="button" className={BUTTON} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => onToggleEdit(row.id)}>
+          <Pencil size={12} /> Изменить
         </button>
       </td>
     </tr>

@@ -44,7 +44,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
       actions={
         <label className="relative">
           <Search size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
-          <input className={`${INPUT} pl-7`} placeholder="ГРСИ, обозначение, производитель" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className={`${INPUT} w-80 pl-7`} placeholder="ГРСИ, обозначение, производитель" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
       }
     >
@@ -61,37 +61,37 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
         <p className="py-8 text-center text-sm text-zinc-500">Новых типов нет</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
-          <table className="w-full min-w-[1000px] text-xs">
+          <table className="w-full min-w-[1000px] text-sm">
             <thead className="bg-white/[0.02] text-zinc-500">
               <tr>
                 <th className="w-8 px-2 py-2"><input type="checkbox" className="accent-indigo-500" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(ids))} aria-label="Выбрать все новые типы" /></th>
-                <th className="px-3 py-2 text-left font-medium">ГРСИ</th>
-                <th className="px-3 py-2 text-left font-medium">Обозначение</th>
-                <th className="px-3 py-2 text-left font-medium">Наименование</th>
-                <th className="px-3 py-2 text-left font-medium">Производитель</th>
-                <th className="px-3 py-2 text-right font-medium">Поверок</th>
-                <th className="px-3 py-2 text-right font-medium">Модификаций</th>
-                <th className="px-3 py-2 text-right font-medium">Неразмечено</th>
-                <th className="px-3 py-2 text-left font-medium">Решение</th>
+                <th className="px-4 py-3 text-left font-medium">ГРСИ</th>
+                <th className="px-4 py-3 text-left font-medium">Обозначение</th>
+                <th className="px-4 py-3 text-left font-medium">Наименование</th>
+                <th className="px-4 py-3 text-left font-medium">Производитель</th>
+                <th className="px-4 py-3 text-right font-medium">Поверок</th>
+                <th className="px-4 py-3 text-right font-medium">Модификаций</th>
+                <th className="px-4 py-3 text-right font-medium">Неразмечено</th>
+                <th className="px-4 py-3 text-left font-medium">Решение</th>
               </tr>
             </thead>
             <tbody>
               {types.map((type) => (
                 <tr key={type.id} className="border-t border-white/[0.05] text-zinc-300">
-                  <td className="px-2 py-1.5"><input type="checkbox" className="accent-indigo-500" checked={selected.has(type.id)} onChange={() => setSelected((current) => {
+                  <td className="px-3 py-3"><input type="checkbox" className="accent-indigo-500" checked={selected.has(type.id)} onChange={() => setSelected((current) => {
                     const next = new Set(current);
                     if (next.has(type.id)) next.delete(type.id); else next.add(type.id);
                     return next;
                   })} aria-label={`Выбрать ${type.mit_number}`} /></td>
-                  <td className="px-3 py-1.5 font-mono text-zinc-100">{type.mit_number}</td>
-                  <td className="px-3 py-1.5">{type.notation ?? "—"}</td>
-                  <td className="max-w-md px-3 py-1.5 text-zinc-400">{type.title ?? "—"}</td>
-                  <td className="px-3 py-1.5">{type.manufacturer ?? "не указан"}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{fmt(type.count)}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{type.modifications}</td>
-                  <td className="px-3 py-1.5 text-right tabular-nums">{type.unmapped}</td>
-                  <td className="px-3 py-1.5">
-                    <select className={`${INPUT} py-1`} value={type.review_status} disabled={!canEdit} onChange={(e) => void decide(type, e.target.value as MarketType["review_status"])}>
+                  <td className="px-4 py-3 whitespace-nowrap font-mono text-zinc-100">{type.mit_number}</td>
+                  <td className="px-4 py-3">{type.notation ?? "—"}</td>
+                  <td className="px-4 py-3 text-zinc-400">{type.title ?? "—"}</td>
+                  <td className="px-4 py-3">{type.manufacturer ?? "не указан"}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{fmt(type.count)}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{type.modifications}</td>
+                  <td className="px-4 py-3 text-right tabular-nums">{type.unmapped}</td>
+                  <td className="px-4 py-3">
+                    <select className={`${INPUT} min-w-[9rem] py-1`} value={type.review_status} disabled={!canEdit} onChange={(e) => void decide(type, e.target.value as MarketType["review_status"])}>
                       <option value="new" className="bg-zinc-900">на решении</option>
                       <option value="included" className="bg-zinc-900">в отчёте</option>
                       <option value="excluded" className="bg-zinc-900">не в отчёте</option>

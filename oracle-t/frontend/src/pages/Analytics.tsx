@@ -427,7 +427,8 @@ export function AnalyticsPage() {
   const tab = (TABS.find((t) => t.value === params.get("tab"))?.value ?? "tenders") as AnalyticsTab;
   return (
     <AppShell>
-      <div className="mx-auto w-full max-w-[1400px] px-8 py-8">
+      {/* Справочник — на всю ширину окна: его таблицы в колонке 1400px читались сжато (30.11.2026). */}
+      <div className={`mx-auto w-full py-8 ${tab === "dictionary" ? "px-6" : "max-w-[1400px] px-8"}`}>
         <div className="mb-6">
           <SegmentedControl<AnalyticsTab>
             value={tab}

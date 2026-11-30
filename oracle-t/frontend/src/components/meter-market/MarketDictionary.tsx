@@ -145,15 +145,15 @@ function UnmappedRow({
   onDone: (message: string) => void;
 }) {
   return (
-    <div className="py-3">
+    <div className="py-4">
       <div className="min-w-0">
         <div className="whitespace-pre-wrap font-mono text-sm text-zinc-100">«{item.raw}»</div>
-        <div className="mt-0.5 text-xs text-zinc-500">
+        <div className="mt-1 text-sm text-zinc-500">
           {item.mit_number} {item.notation} · {item.manufacturer ?? "производитель не указан"} ·{" "}
           <span className="tabular-nums text-zinc-300">{fmt(item.count)}</span> поверок
         </div>
         {(item.orgs.length > 0 || item.mi_numbers.length > 0) && (
-          <div className="mt-0.5 truncate text-xs text-zinc-600">
+          <div className="mt-0.5 truncate text-sm text-zinc-600">
             {item.orgs.join("; ")}
             {item.mi_numbers.length > 0 && ` · зав. № ${item.mi_numbers.join(", ")}`}
           </div>
@@ -243,7 +243,7 @@ function Groups({ canEdit, report, fail }: EditProps) {
       {!groups ? (
         <div className="py-12 text-center text-sm text-zinc-600">Загружаю…</div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {groups.map((group) => (
             <div key={group.id} className="rounded-xl border border-white/[0.06] p-3">
               <div className="flex items-center justify-between">
@@ -262,7 +262,7 @@ function Groups({ canEdit, report, fail }: EditProps) {
                     }}>удалить</button>
                 </div>
               </div>
-              <ul className="mt-2 space-y-0.5 text-xs text-zinc-400">
+              <ul className="mt-2 space-y-1 text-sm text-zinc-400">
                 {group.members.map((m) => (
                   <li key={`${m.manufacturer_id}-${m.year_from}`}>
                     {m.name}
