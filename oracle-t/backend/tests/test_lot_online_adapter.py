@@ -19,6 +19,7 @@ ITEM_REGULATED_44FZ = {
     "status": "accept",
     "placerFullName": "АДМИНИСТРАЦИЯ ГОРОДА СУРГУТА",
     "customerFullName": 'МУНИЦИПАЛЬНОЕ БЮДЖЕТНОЕ ОБЩЕОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ СРЕДНЯЯ ОБЩЕОБРАЗОВАТЕЛЬНАЯ ШКОЛА № 20',
+    "customerInn": "6454038461",
     "maxSum": "3 089 270.27",
     "type": "EOK20",
     "typeName": "",
@@ -66,6 +67,7 @@ def test_parse_regulated_44fz_item():
     assert summary.status == "collecting_bids"
     assert summary.organizer_name == "АДМИНИСТРАЦИЯ ГОРОДА СУРГУТА"
     assert summary.customer_name.startswith("МУНИЦИПАЛЬНОЕ БЮДЖЕТНОЕ")
+    assert summary.customer_inn == "6454038461"
     assert summary.procurement_method == "44fz"  # typeName пуст — используется код direction
     assert str(summary.price) == "3089270.27"
     assert summary.publish_date.isoformat() == "2026-08-19"

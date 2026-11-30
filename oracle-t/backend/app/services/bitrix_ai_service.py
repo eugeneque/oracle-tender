@@ -279,29 +279,26 @@ def procedure_number(tender: Tender) -> str:
 
 
 def customer_inn(db: Session, tender: Tender) -> str | None:
-    """ИНН заказчика из карточки закупки (ЕИС кладёт его в «Сведения о заказчике»).
+    """Сохранённый ИНН заказчика, а для старых записей — реквизит из карточки любого двойника.
 
-    В модели тендера ИНН нет, а портал ищет по нему компанию; сначала — раздел про
-    заказчика, затем любой ИНН карточки. Только 10 или 12 цифр — иначе портал отклонит пакет."""
+    Портал ищет по нему компанию, поэтому интерфейс и пакет используют одно значение. Подбор
+    по наименованию организации запрещён: у филиалов названия могут совпадать."""
 
-    # Карточка ЕИС может остаться у любого двойника, а не только у выгруженной или основной
-    # записи: основную выбирают по наличию разбора, а не по источнику карточки (25.11.2026).
+    from app.services.customer_identity_service import customer_inn_from_card, normalize_customer_inn
+
     primary = tender_twins.subject(db, tender)
     records = dict.fromkeys((tender, primary, *tender_twins.twins(db, primary)))
-    cards = [db.get(TenderCard, item.id) for item in records]
-    candidates: list[tuple[int, str]] = []
-    for section in [s for card in cards if card is not None for s in (card.payload or {}).get("sections", []) or []]:
-        title = str(section.get("title") or "").lower()
-        for field in section.get("fields", []) or []:
-            if not isinstance(field, (list, tuple)) or len(field) < 2:
-                continue
-            label = re.sub(r"\s+", " ", str(field[0])).strip().rstrip(":").strip().upper()
-            if label != "ИНН":
-                continue
-            digits = re.sub(r"\D", "", str(field[1]))
-            if len(digits) in (10, 12):
-                candidates.append((0 if "заказчик" in title else 1, digits))
-    return min(candidates)[1] if candidates else None
+    for item in records:
+        if inn := normalize_customer_inn(item.customer_inn):
+            return inn
+    # Все карточки сравниваются вместе: раздел заказчика у двойника важнее организатора у
+    # выгруженной записи, как и до появления отдельной колонки (25.11.2026).
+    sections = []
+    for item in records:
+        card = db.get(TenderCard, item.id)
+        if card is not None:
+            sections.extend((card.payload or {}).get("sections", []) or [])
+    return customer_inn_from_card({"sections": sections})
 
 
 def _direction(tender: Tender) -> str:

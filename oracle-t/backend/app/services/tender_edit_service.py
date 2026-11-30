@@ -24,6 +24,7 @@ from app.models.tender import RelevanceStatus, Tender, TenderStage, TenderStatus
 from app.models.tender_history import HistoryKind, TenderHistoryEntry
 from app.models.user import User
 from app.services.audit import log_action
+from app.services.customer_identity_service import normalize_customer_inn
 
 
 class TenderEditError(ValueError):
@@ -39,6 +40,7 @@ EDITABLE_FIELDS = (
     "region_delivery_code",
     "federal_district_code",
     "okpd2_code",
+    "customer_inn",
     "relevance_status",
     "stage",
     "assignee_id",
@@ -51,6 +53,7 @@ FIELD_LABELS: dict[str, str] = {
     "region_delivery_code": "Регион поставки",
     "federal_district_code": "Федеральный округ",
     "okpd2_code": "Код ОКПД2",
+    "customer_inn": "ИНН заказчика",
     "relevance_status": "Релевантность",
     "stage": "Этап работы",
     "assignee_id": "Ответственный за тендер",
@@ -82,6 +85,9 @@ def _validate(db: Session, field_name: str, value) -> None:
     elif field_name == "assignee_id":
         if db.get(User, value) is None:
             raise TenderEditError("Указанный ответственный не найден среди пользователей")
+    elif field_name == "customer_inn":
+        if normalize_customer_inn(value) != value:
+            raise TenderEditError("ИНН заказчика должен содержать 10 цифр у организации или 12 у ИП")
     elif field_name in ("region_organizer_code", "region_delivery_code"):
         if db.get(Region, value) is None:
             raise TenderEditError(f"Неизвестный код региона: {value}")

@@ -25,7 +25,7 @@ ITEM_44 = {
     "currency": "RUB",
     "publicationDateTime": 1790596220000,
     "submissionCloseDateTime": 1791259200000,
-    "customers": [{"guid": "x", "name": "ГБУЗ «Больница»", "region": "16"}],
+    "customers": [{"guid": "x", "name": "ГБУЗ «Больница»", "region": "16", "inn": "1603000000"}],
     "region": 16,
 }
 
@@ -61,6 +61,7 @@ def test_eis_tender_is_stored_under_registry_number():
     assert summary.status == "collecting_bids"
     assert summary.procurement_method == "Открытый аукцион в электронной форме (44-ФЗ)"
     assert summary.customer_name == "ГБУЗ «Больница»"
+    assert summary.customer_inn == "1603000000"
     assert summary.application_end == datetime.fromtimestamp(1791259200, tz=timezone.utc)
     assert summary.region_code == "16"
     assert "zakupki.gov.ru" in summary.source_url

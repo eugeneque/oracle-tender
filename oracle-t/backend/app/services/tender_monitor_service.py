@@ -11,9 +11,10 @@ Bitrix24 принимает изменения по тендерам в «Жур
 Первая проверка событий не создаёт: она снимает исходный слепок (в документе Bitrix24 —
 «при первичной загрузке изменение не выдумывать»).
 
-С 12.11.2026 (раздел 100) под наблюдение сама встаёт каждая закупка, выгруженная в Bitrix24.
-Найденные изменения уходят письмом, важные для оценки помечают разбор неактуальным, а новая
-документация и цена ставят повторный разбор с полной выгрузкой (разделы 118, 124).
+С 12.11.2026 (раздел 100) под наблюдение сама встаёт каждая закупка, выгруженная в Bitrix24,
+а с 30.11.2026 — и каждая разобранная. Найденные изменения уходят письмом, важные для оценки
+помечают разбор неактуальным, а новая документация и цена ставят повторный разбор с полной
+выгрузкой (разделы 118, 124).
 
 События отдельных лотов маршрутизируются на сделки лотов (раздел 117). Документ, заменённый
 по тому же адресу без изменения карточки ЕИС, по-прежнему не замечается; статус приостановки
@@ -31,7 +32,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -96,8 +97,9 @@ ANALYSIS_AFFECTING_EVENTS = frozenset(
     }
 )
 
-# Автоматическое наблюдение снимается, когда закупка отменена или срок подачи прошёл так давно,
-# что ждать протоколов уже нечего: каждая проверка — заходы на площадку и в ЕИС.
+# После финального статуса автоматическое наблюдение выполняет ещё один проход и останавливается:
+# карточка и события остаются в базе, а новые сетевые проверки больше не нужны. Для записей без
+# финального статуса служит ограничение по давности срока подачи.
 AUTO_MONITOR_DAYS_AFTER_DEADLINE = 60
 
 # Сколько дней событие считается «новым» для зелёной точки, если журнал так и не открыли:
@@ -781,6 +783,8 @@ def _refresh_fields(db: Session, tender: Tender) -> None:
     details = adapter.get_tender_details(tender.external_id)
     for name in _UPDATABLE_FIELDS:
         value = getattr(details, name, None)
+        if name == "customer_inn" and tender.customer_inn:
+            continue
         if value is None or getattr(tender, name) == value:
             continue
         if eis_card_dates.keep_card_deadline(db, tender, name, value):
@@ -1319,14 +1323,15 @@ def mark_seen(db: Session, user: User, tender_id: uuid.UUID) -> None:
     db.commit()
 
 
-# --- автоматическое наблюдение за выгруженными в Bitrix24 -------------------------------------
+# --- автоматическое наблюдение за разобранными и выгруженными закупками -----------------------
 
 
-def ensure_for_bitrix(db: Session, tender: Tender, *, actor: User | None = None) -> TenderMonitor | None:
-    """Ставит выгруженную в Bitrix24 закупку под наблюдение (раздел 100).
+def ensure_auto(db: Session, tender: Tender, *, actor: User | None = None) -> TenderMonitor | None:
+    """Ставит закупку под автоматическое наблюдение после разбора или выгрузки в Bitrix24.
 
-    Исходный слепок — из базы, без заходов на площадку: это ровно то, что только что ушло на
-    портал, и выгрузка не должна ждать ЕИС. Снятое человеком наблюдение не включается заново."""
+    Исходный слепок — из базы, без заходов на площадку: первая плановая проверка сравнит его
+    со свежими данными и не выдаст за изменения то, что уже было известно системе. Снятое
+    человеком наблюдение не включается заново."""
 
     monitor = get_monitor(db, tender.id)
     if monitor is not None:
@@ -1350,8 +1355,14 @@ def ensure_for_bitrix(db: Session, tender: Tender, *, actor: User | None = None)
     return monitor
 
 
+def ensure_for_bitrix(db: Session, tender: Tender, *, actor: User | None = None) -> TenderMonitor | None:
+    """Прежняя точка вызова выгрузки; основание наблюдения теперь не только Bitrix24."""
+
+    return ensure_auto(db, tender, actor=actor)
+
+
 def _auto_finished(tender: Tender, now: datetime) -> bool:
-    if tender.status == "cancelled":
+    if tender.status in ("completed", "cancelled"):
         return True
     deadline = tender.application_end
     if deadline is None:
@@ -1361,54 +1372,59 @@ def _auto_finished(tender: Tender, now: datetime) -> bool:
     return deadline < now - timedelta(days=AUTO_MONITOR_DAYS_AFTER_DEADLINE)
 
 
-def enroll_bitrix_tenders(db: Session) -> int:
-    """Закупки, выгруженные в Bitrix24 до 12.11.2026 или мимо `ensure_for_bitrix`, — под
-    наблюдение; отменённые и давно завершённые из автоматического — долой."""
+def enroll_tracked_tenders(db: Session) -> int:
+    """Все разобранные и выгруженные закупки без монитора — в следующий проход наблюдения.
 
-    now = datetime.now(timezone.utc)
-    added = 0
+    Уже завершённые тоже включаются: `run_all` сначала сделает по ним финальное обновление и
+    только потом остановит автонаблюдение. Существующий выключенный монитор не пересоздаётся,
+    поэтому ручной отказ от проверок сохраняется."""
+
+    from app.services.tender_service import analyzed_condition
+
     missing = db.scalars(
         select(Tender)
-        .join(BitrixDealLink, BitrixDealLink.tender_id == Tender.id)
+        .outerjoin(BitrixDealLink, BitrixDealLink.tender_id == Tender.id)
         .outerjoin(TenderMonitor, TenderMonitor.tender_id == Tender.id)
-        .where(BitrixDealLink.deal_id.is_not(None), TenderMonitor.tender_id.is_(None))
+        .where(
+            TenderMonitor.tender_id.is_(None),
+            or_(BitrixDealLink.deal_id.is_not(None), analyzed_condition()),
+        )
     ).all()
     for tender in missing:
-        if _auto_finished(tender, now):
-            continue
-        ensure_for_bitrix(db, tender)
-        added += 1
-    for monitor in db.scalars(
-        select(TenderMonitor).where(TenderMonitor.enabled.is_(True), TenderMonitor.auto.is_(True))
-    ).all():
-        tender = db.get(Tender, monitor.tender_id)
-        if tender is not None and _auto_finished(tender, now):
-            monitor.enabled = False
+        ensure_auto(db, tender)
     db.commit()
-    return added
+    return len(missing)
+
+
+def enroll_bitrix_tenders(db: Session) -> int:
+    """Совместимость со старыми вызовами: набор теперь включает и разобранные закупки."""
+
+    return enroll_tracked_tenders(db)
 
 
 def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dict[str, int]:
-    """Плановый проход: все закупки под наблюдением, затем отправка накопленных событий."""
+    """Плановый проход: обновление, события, затем остановка завершённых автомониторов."""
 
     from app.services import tender_event_service
 
     try:
-        enroll_bitrix_tenders(db)
+        enroll_tracked_tenders(db)
     except Exception as exc:  # noqa: BLE001 - без новых закупок проверка остальных всё равно нужна
         db.rollback()
-        logger.warning(f"Постановка выгруженных в Bitrix24 закупок под наблюдение не удалась: {exc}")
+        logger.warning(f"Постановка разобранных и выгруженных закупок под наблюдение не удалась: {exc}")
     monitors = list(db.scalars(select(TenderMonitor).where(TenderMonitor.enabled.is_(True))))
-    checked = new_events = failed = 0
+    checked = new_events = failed = finished = 0
     for index, monitor in enumerate(monitors):
         tender = db.get(Tender, monitor.tender_id)
         if tender is None:
             continue
         if index:
             time.sleep(delay)
+        check_succeeded = False
         try:
             new_events += len(check_tender(db, tender))
             checked += 1
+            check_succeeded = True
         except Exception as exc:  # noqa: BLE001 - одна закупка не должна останавливать остальные
             db.rollback()
             failed += 1
@@ -1418,4 +1434,11 @@ def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dic
         except Exception as exc:  # noqa: BLE001
             db.rollback()
             logger.warning(f"Отправка событий {tender.external_id} не удалась: {exc}")
-    return {"checked": checked, "events": new_events, "failed": failed}
+        if check_succeeded and monitor.auto and _auto_finished(tender, datetime.now(timezone.utc)):
+            # «Кэш» завершённой закупки — её сохранённые карточка, разбор и события. Финальная
+            # проверка и попытка отправки уже выполнены выше; ручной монитор здесь не трогаем.
+            monitor.enabled = False
+            db.add(monitor)
+            db.commit()
+            finished += 1
+    return {"checked": checked, "events": new_events, "failed": failed, "finished": finished}

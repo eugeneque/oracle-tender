@@ -25,6 +25,7 @@ from app.models.tender import Tender
 # закупки: по ним работают фильтры списка (тип конкурса, ОКПД2, регион, тип прибора), и
 # запись из Госплана не должна выпадать из фильтра, раз её закупка уже разобрана.
 SHARED_FIELDS = (
+    "customer_inn",
     "tender_type",
     "ai_comment",
     "okpd2_code",

@@ -31,10 +31,12 @@ export function TenderEventsJournal({ state }: { state: TenderMonitoringState | 
         <h4 className="text-sm font-semibold text-white">Изменения по закупке</h4>
         <span className="text-[11px] text-zinc-500">
           {state.enabled
-            ? `${state.auto ? "Отслеживается с выгрузки в Bitrix24" : "Отслеживается"} · проверено ${
+            ? `${state.auto ? "Автоматическое наблюдение" : "Отслеживается"} · проверено ${
                 state.last_checked_at ? formatDateTime(state.last_checked_at) : "—"
               }`
-            : "Наблюдение снято"}
+            : state.auto
+              ? "Наблюдение остановлено · данные сохранены"
+              : "Наблюдение снято"}
         </span>
       </div>
       {state.events.length === 0 ? (

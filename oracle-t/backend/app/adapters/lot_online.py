@@ -32,6 +32,7 @@ from app.adapters.base import (
     TenderSummary,
 )
 from app.adapters.http_utils import DEFAULT_USER_AGENT, fetch_with_retry, resolve_verify
+from app.services.customer_identity_service import normalize_customer_inn
 
 BASE_URL = "https://gz.lot-online.ru"
 API_PATH = "/etp_back/procedure/list"
@@ -168,6 +169,9 @@ class LotOnlineAdapter(SourceAdapter):
                 source_url=f"{BASE_URL}{PROCEDURE_PATH.format(number=external_id)}",
                 customer_name=_clean_name(item.get("customerFullName"))
                 or _clean_name(item.get("placerFullName")),
+                customer_inn=normalize_customer_inn(
+                    item.get("customerInn") or item.get("customerINN") or item.get("placerInn")
+                ),
                 organizer_name=_clean_name(item.get("placerFullName")),
                 # `typeName` — готовая человекочитаемая подпись ("223-ФЗ / Запрос цен..."), но
                 # заполнена не у всех разновидностей процедур на площадке (у регулируемых закупок

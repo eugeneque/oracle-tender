@@ -54,7 +54,7 @@ oracle-tender-main/            ← корень git-репозитория
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (на 27.11.2026 последняя — `0120_meter_market_device_catalog_27_11`), докстринг объясняет «зачем».
+  (на 30.11.2026 последняя — `0121_tender_customer_inn`), докстринг объясняет «зачем».
 - Учёт токенов и стоимости ИИ — `ai_usage_service`; окно контекста —
   `ai_provider_service.get_model_limits`/`input_budget_chars` (разделы 52, 104). Модель матрицы
   отдельно выбирает администратор через `matrix_model_service`; массовый пересчёт матрицы —
@@ -72,8 +72,11 @@ oracle-tender-main/            ← корень git-репозитория
   `software_integration_service`/`software_integration_scan`, фронт
   `components/catalog/SoftwareIntegrationsSection.tsx`; раздел 82.
 - Отслеживание изменений по закупкам и «Журнал событий» Bitrix24 — `tender_monitor_service`
-  (слепок/сравнение) и `tender_event_service` (пакет `events`); выгруженные закупки встают под
-  наблюдение сами (разделы 84, 100). Условия поставки — `delivery_terms_service` (85), условия
+  (слепок/сравнение) и `tender_event_service` (пакет `events`); разобранные и выгруженные закупки
+  встают под наблюдение сами, завершённые получают финальный проход и сохраняются без дальнейших
+  сетевых проверок (разделы 84, 100, 138). ИНН заказчика — `tenders.customer_inn` и
+  `customer_identity_service`; выводится/редактируется в «Основном», в Bitrix24 уходит в `lookup`.
+  Условия поставки — `delivery_terms_service` (85), условия
   договора — `contract_conditions_service` (95), итоги протоколов — `protocol_results_service` (96).
 - Ошибки обращений к ИИ — `ai_log_service.log_ai_event` (компонент журнала `ai_models`, файл
   `logs/ai.log`, вкладка «Логирование → Ошибки ИИ»); раздел 56.

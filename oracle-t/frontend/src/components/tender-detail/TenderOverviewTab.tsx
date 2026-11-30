@@ -113,6 +113,7 @@ function ClassificationForm({
   const [organizerRegion, setOrganizerRegion] = useState(tender.region_organizer_code ?? "");
   const [deliveryRegion, setDeliveryRegion] = useState(tender.region_delivery_code ?? "");
   const [okpd2, setOkpd2] = useState(tender.okpd2_code ?? "");
+  const [customerInn, setCustomerInn] = useState(tender.customer_inn ?? "");
   const [isSaving, setIsSaving] = useState(false);
 
   const submit = async () => {
@@ -123,6 +124,8 @@ function ClassificationForm({
     if (deliveryRegion !== (tender.region_delivery_code ?? ""))
       changes.region_delivery_code = deliveryRegion || null;
     if (okpd2.trim() !== (tender.okpd2_code ?? "")) changes.okpd2_code = okpd2.trim() || null;
+    if (customerInn.trim() !== (tender.customer_inn ?? ""))
+      changes.customer_inn = customerInn.trim() || null;
 
     if (Object.keys(changes).length === 0) {
       onCancel();
@@ -161,6 +164,16 @@ function ClassificationForm({
             value={okpd2}
             onChange={(e) => setOkpd2(e.target.value)}
             placeholder="26.51.63.130"
+            className="w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-xs text-zinc-500">ИНН заказчика</label>
+          <input
+            value={customerInn}
+            onChange={(e) => setCustomerInn(e.target.value.replace(/\D/g, "").slice(0, 12))}
+            placeholder="10 или 12 цифр"
+            inputMode="numeric"
             className="w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
           />
         </div>
@@ -260,6 +273,7 @@ export function TenderOverviewTab({
         <MetaItem label="Способ закупки" value={tender.procurement_method} />
         <MetaItem label="Сумма" value={formatPrice(tender.price, tender.currency)} />
         <MetaItem label="Заказчик" value={tender.customer_name} />
+        <MetaItem label="ИНН заказчика" value={tender.customer_inn ?? "—"} />
         <MetaItem label="Организатор" value={tender.organizer_name} />
         <MetaItem label="Размещён" value={formatDate(tender.publish_date)} />
         <MetaItem label="Срок подачи заявок" value={formatDateTime(tender.application_end)} />

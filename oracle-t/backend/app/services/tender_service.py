@@ -48,6 +48,7 @@ from app.services.audit import log_action
 _UPDATABLE_FIELDS = (
     "title",
     "customer_name",
+    "customer_inn",
     "organizer_name",
     "procurement_method",
     "status",
@@ -262,6 +263,9 @@ def _upsert_tender(
         changed = True
     for field_name in _UPDATABLE_FIELDS:
         new_value = getattr(summary, field_name)
+        # ИНН мог быть исправлен вручную: повторный опрос не заменяет его значением площадки.
+        if field_name == "customer_inn" and existing.customer_inn:
+            continue
         if new_value is not None and getattr(existing, field_name) != new_value:
             # Точный срок из карточки ЕИС не затирается грубым значением площадки за тот же
             # день (дата без времени, местное время без пояса); перенос на другой день — да.

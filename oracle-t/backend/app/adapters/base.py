@@ -30,6 +30,7 @@ class TenderSummary:
     # сервис опроса выводит его самостоятельно.
     registry_number: str | None = None
     customer_name: str | None = None
+    customer_inn: str | None = None
     organizer_name: str | None = None
     procurement_method: str | None = None
     status: str | None = None

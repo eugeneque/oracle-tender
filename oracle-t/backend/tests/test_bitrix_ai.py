@@ -208,6 +208,33 @@ def test_customer_inn_from_any_twin_and_label_with_colon(db_session, client, adm
     assert service.build_lookup(db_session, exported)["customer_inn"] == "2224143922"
 
 
+def test_stored_customer_inn_has_priority_over_card(db_session, client, admin_user):
+    tender = _tender(db_session)
+    tender.customer_inn = "1111111111"
+    db_session.flush()
+
+    assert service.build_lookup(db_session, tender)["customer_inn"] == "1111111111"
+
+
+def test_customer_section_from_twin_beats_organizer_section(db_session, client, admin_user):
+    tender = _tender(db_session)
+    card = db_session.get(TenderCard, tender.id)
+    card.payload = {"sections": [{"title": "Сведения об организаторе", "fields": [["ИНН", "7700000000"]]}]}
+    twin = Tender(
+        source_id=tender.source_id, external_id=f"tp:{tender.external_id}", title=tender.title,
+        currency="RUB", analysis_tender_id=tender.id,
+    )
+    db_session.add(twin)
+    db_session.flush()
+    db_session.add(TenderCard(
+        tender_id=twin.id,
+        payload={"sections": [{"title": "Сведения о заказчике", "fields": [["ИНН", "2224143922"]]}]},
+    ))
+    db_session.flush()
+
+    assert service.customer_inn(db_session, tender) == "2224143922"
+
+
 def test_row_keys_survive_reanalysis(db_session, client, admin_user):
     """Требования пересоздаются при повторном разборе — ключ строки не должен меняться,
     иначе портал заведёт дубль вместо обновления."""

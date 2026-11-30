@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.models.ai_profile import AiProfileScore
+from app.models.analysis import Requirement
 from app.models.bitrix_deal import BitrixDealLink
 from app.models.source import Source
 from app.models.tender import Tender
@@ -23,15 +24,16 @@ def _tender(db, **extra) -> Tender:
     source = Source(key=f"trk_{uuid.uuid4().hex[:8]}", name="ЕИС", url="https://example.test", type="eis")
     db.add(source)
     db.flush()
-    tender = Tender(
+    values = dict(
         source_id=source.id,
         external_id=f"3262{uuid.uuid4().int % 10**7:07d}",
         title="Поставка счётчиков",
         currency="RUB",
         price=Decimal("1000000"),
         status="collecting_bids",
-        **extra,
     )
+    values.update(extra)
+    tender = Tender(**values)
     db.add(tender)
     db.flush()
     return tender
@@ -65,18 +67,84 @@ def test_pushed_tenders_are_enrolled_and_manual_off_is_respected(db_session):
     assert state is not None and state.enabled and state.auto and state.snapshot is not None
     assert monitor.get_monitor(db_session, switched_off.id).enabled is False
     assert monitor.get_monitor(db_session, not_pushed.id) is None
-    assert monitor.get_monitor(db_session, long_gone.id) is None
+    # Даже давно завершённая получает монитор: финальный проход выполняется в `run_all`.
+    assert monitor.get_monitor(db_session, long_gone.id).enabled is True
 
 
-def test_auto_monitor_stops_when_cancelled(db_session):
+def test_auto_monitor_stops_when_cancelled(db_session, monkeypatch):
     tender = _tender(db_session)
     db_session.add(BitrixDealLink(tender_id=tender.id, deal_id=100))
     db_session.flush()
     monitor.enroll_bitrix_tenders(db_session)
     tender.status = "cancelled"
     db_session.flush()
-    monitor.enroll_bitrix_tenders(db_session)
-    assert monitor.get_monitor(db_session, tender.id).enabled is False
+    checked, sent = [], []
+    monkeypatch.setattr(monitor, "check_tender", lambda db, item: checked.append(item.id) or [])
+    monkeypatch.setattr("app.services.tender_event_service.send_pending", lambda db, item: sent.append(item.id))
+
+    result = monitor.run_all(db_session, delay=0)
+
+    state = monitor.get_monitor(db_session, tender.id)
+    assert checked == sent == [tender.id]
+    assert state.enabled is False and state.snapshot is not None
+    assert result["finished"] == 1
+
+
+def test_analyzed_tender_is_enrolled_without_bitrix(db_session):
+    analyzed = _tender(db_session)
+    twin = _tender(db_session, analysis_tender_id=analyzed.id)
+    plain = _tender(db_session)
+    db_session.add(Requirement(tender_id=analyzed.id, text="Класс точности 1", criticality="critical", kind="product"))
+    db_session.flush()
+
+    monitor.enroll_tracked_tenders(db_session)
+
+    assert monitor.get_monitor(db_session, analyzed.id).enabled is True
+    assert monitor.get_monitor(db_session, twin.id).enabled is True
+    assert monitor.get_monitor(db_session, plain.id) is None
+
+
+def test_completed_analyzed_gets_one_final_refresh_then_is_cached(db_session, monkeypatch):
+    tender = _tender(db_session, status="completed")
+    requirement = Requirement(tender_id=tender.id, text="Класс точности 1", criticality="critical", kind="product")
+    db_session.add(requirement)
+    db_session.flush()
+    checked, sent = [], []
+    monkeypatch.setattr(monitor, "check_tender", lambda db, item: checked.append(item.id) or [])
+    monkeypatch.setattr("app.services.tender_event_service.send_pending", lambda db, item: sent.append(item.id))
+
+    first = monitor.run_all(db_session, delay=0)
+    second = monitor.run_all(db_session, delay=0)
+
+    state = monitor.get_monitor(db_session, tender.id)
+    assert checked == sent == [tender.id]
+    assert first["finished"] == 1 and second["checked"] == 0
+    assert state.enabled is False and state.snapshot is not None
+    assert db_session.get(Requirement, requirement.id) is not None
+
+
+def test_manual_monitor_is_not_cached_automatically(db_session, monkeypatch):
+    tender = _tender(db_session, status="completed")
+    db_session.add(TenderMonitor(tender_id=tender.id, enabled=True, auto=False))
+    db_session.flush()
+    monkeypatch.setattr(monitor, "check_tender", lambda db, item: [])
+    monkeypatch.setattr("app.services.tender_event_service.send_pending", lambda db, item: None)
+
+    monitor.run_all(db_session, delay=0)
+
+    assert monitor.get_monitor(db_session, tender.id).enabled is True
+
+
+def test_failed_final_refresh_keeps_auto_monitor_enabled(db_session, monkeypatch):
+    tender = _tender(db_session, status="completed")
+    db_session.add(BitrixDealLink(tender_id=tender.id, deal_id=100))
+    db_session.flush()
+    monkeypatch.setattr(monitor, "check_tender", lambda db, item: (_ for _ in ()).throw(RuntimeError("площадка недоступна")))
+    monkeypatch.setattr("app.services.tender_event_service.send_pending", lambda db, item: None)
+
+    monitor.run_all(db_session, delay=0)
+
+    assert monitor.get_monitor(db_session, tender.id).enabled is True
 
 
 def test_first_document_download_after_enrolment_is_not_a_flood(db_session):

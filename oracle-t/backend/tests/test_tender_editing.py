@@ -78,7 +78,7 @@ def test_update_records_history_with_author(db_session, admin_user):
     update_tender(
         db_session,
         tender,
-        {"tender_type": TenderType.SUPPLY_ONLY.value, "okpd2_code": "26.51.63.130"},
+        {"tender_type": TenderType.SUPPLY_ONLY.value, "okpd2_code": "26.51.63.130", "customer_inn": "6454038461"},
         actor=admin_user,
     )
 
@@ -86,6 +86,7 @@ def test_update_records_history_with_author(db_session, admin_user):
     changed = {entry.field_name: (entry.old_value, entry.new_value) for entry in entries}
     assert changed["tender_type"] == (TenderType.OTHER.value, TenderType.SUPPLY_ONLY.value)
     assert changed["okpd2_code"] == (None, "26.51.63.130")
+    assert changed["customer_inn"] == (None, "6454038461")
     assert all(entry.user_id == admin_user.id for entry in entries)
     assert tender.tender_type == TenderType.SUPPLY_ONLY.value
 
@@ -128,6 +129,8 @@ def test_update_rejects_unknown_values(db_session, admin_user):
         update_tender(db_session, tender, {"tender_type": "нечто"}, actor=admin_user)
     with pytest.raises(TenderEditError):
         update_tender(db_session, tender, {"region_organizer_code": "ZZ"}, actor=admin_user)
+    with pytest.raises(TenderEditError, match="ИНН"):
+        update_tender(db_session, tender, {"customer_inn": "123"}, actor=admin_user)
     # Отказ должен быть до записи: частично применённая правка хуже отклонённой.
     assert list_history(db_session, tender.id) == []
 
@@ -304,6 +307,28 @@ def test_history_endpoint_and_comment_via_api(client, admin_token):
         f"/tenders/{tender_id}", json={"tender_type": "нечто"}, headers=headers
     )
     assert rejected.status_code == 422
+
+
+def test_customer_inn_update_via_api(client, admin_token):
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        source = _source(db)
+        tender = _tender(db, source)
+        db.commit()
+        tender_id = str(tender.id)
+    finally:
+        db.close()
+
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    patched = client.patch(f"/tenders/{tender_id}", json={"customer_inn": "6454038461"}, headers=headers)
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["customer_inn"] == "6454038461"
+    rejected = client.patch(f"/tenders/{tender_id}", json={"customer_inn": "123"}, headers=headers)
+    assert rejected.status_code == 422
+    history = client.get(f"/tenders/{tender_id}/history", headers=headers)
+    assert history.json()[0]["field_label"] == "ИНН заказчика"
 
 
 def test_regions_dictionary_available(client, admin_token):

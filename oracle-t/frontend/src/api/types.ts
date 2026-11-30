@@ -899,6 +899,7 @@ export interface Tender {
   external_id: string;
   title: string;
   customer_name: string | null;
+  customer_inn: string | null;
   organizer_name: string | null;
   procurement_method: string | null;
   status: TenderKanbanStatus | null;
@@ -1189,6 +1190,7 @@ export interface TenderUpdate {
   region_delivery_code?: string | null;
   federal_district_code?: number | null;
   okpd2_code?: string | null;
+  customer_inn?: string | null;
   relevance_status?: RelevanceStatus | null;
   stage?: TenderStage | null;
   assignee_id?: string | null;

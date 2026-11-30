@@ -29,6 +29,7 @@ class TenderOut(BaseModel):
     external_id: str
     title: str
     customer_name: str | None
+    customer_inn: str | None
     organizer_name: str | None
     procurement_method: str | None
     status: str | None
@@ -316,6 +317,7 @@ class TenderUpdate(BaseModel):
     region_delivery_code: str | None = None
     federal_district_code: int | None = None
     okpd2_code: str | None = None
+    customer_inn: str | None = None
     relevance_status: str | None = None
     stage: str | None = None
     assignee_id: uuid.UUID | None = None

@@ -124,6 +124,9 @@ class Tender(Base):
         index=True,
     )
     customer_name: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Реквизит заказчика — единый для карточки и поиска компании в Bitrix24. NULL означает,
+    # что площадка его не отдала; по названию организации он не подбирается.
+    customer_inn: Mapped[str | None] = mapped_column(String(12), nullable=True)
     customer_contact_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     customer_contact_phone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     customer_contact_email: Mapped[str | None] = mapped_column(String(300), nullable=True)

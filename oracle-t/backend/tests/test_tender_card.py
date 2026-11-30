@@ -246,6 +246,7 @@ class TestFillGaps:
         assert tender.region_organizer_code == "64"
         assert tender.federal_district_code is not None
         assert tender.customer_name.startswith("АО")
+        assert tender.customer_inn == "6454038461"
         assert "единственного поставщика" in tender.procurement_method
         assert any("регион" in item for item in filled)
 
@@ -256,12 +257,14 @@ class TestFillGaps:
         tender = self._tender(db_session)
         tender.region_organizer_code = "77"
         tender.customer_name = "Введено вручную"
+        tender.customer_inn = "1111111111"
         db_session.flush()
 
         fill_gaps_from_card(db_session, tender, payload)
 
         assert tender.region_organizer_code == "77"
         assert tender.customer_name == "Введено вручную"
+        assert tender.customer_inn == "1111111111"
 
     def test_autofill_is_recorded_in_history(self, db_session, payload):
         """Значение, подставленное системой, должно быть отличимо от введённого человеком."""

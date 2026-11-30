@@ -6,9 +6,10 @@ Bitrix24 завёл раздел «Журнал событий»: при обн�
 закупки на прошлую проверку — `tender_monitors.snapshot`; события лежат в `tender_events`
 и отправляются отдельным пакетом с пустыми `sections`.
 
-Под наблюдение встают закупки, выгруженные в Bitrix24 (автоматически, с 12.11.2026 —
-раздел 100 ARCHITECTURE.md), и включённые вручную: проверка каждой означает повторный заход
-на площадку и в ЕИС, поэтому все подряд собранные закупки не отслеживаются.
+Под наблюдение встают разобранные закупки и выгруженные в Bitrix24 (автоматически), а также
+включённые вручную: проверка каждой означает повторный заход на площадку и в ЕИС, поэтому все
+подряд собранные закупки не отслеживаются. После финального прохода по завершённой закупке
+автоматическое наблюдение отключается, а её данные остаются в базе.
 """
 
 import enum
@@ -51,8 +52,8 @@ class TenderMonitor(Base):
     last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     checks_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    # Наблюдение поставила система при выгрузке в Bitrix24 (раздел 100): такое она сама и
-    # снимает, когда закупка отменена или давно завершена. Ручное — только человек.
+    # Наблюдение поставила система после разбора или выгрузки в Bitrix24: такое она сама и
+    # снимает после финального прохода по завершённой закупке. Ручное — только человек.
     auto: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     started_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True

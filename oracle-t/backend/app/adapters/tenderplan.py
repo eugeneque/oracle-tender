@@ -48,6 +48,7 @@ from app.adapters.base import (
 from app.adapters.eis_documents import normalize_eis_number
 from app.adapters.http_utils import DEFAULT_USER_AGENT, fetch_with_retry
 from app.services import okpd2_service
+from app.services.customer_identity_service import normalize_customer_inn
 
 BASE_URL = "https://tenderplan.ru"
 SOURCE_KEY = "tenderplan"
@@ -230,7 +231,9 @@ class TenderplanAdapter(SourceAdapter):
             procurement_method = method or platform_name
 
         customers = item.get("customers") or []
-        customer = customers[0].get("name") if customers and isinstance(customers[0], dict) else None
+        customer_data = customers[0] if customers and isinstance(customers[0], dict) else {}
+        customer = customer_data.get("name")
+        customer_inn = normalize_customer_inn(customer_data.get("inn") or customer_data.get("INN"))
         published_at = _from_millis(item.get("publicationDateTime"))
         okpd2 = item.get("okpd2") or []
         return TenderSummary(
@@ -239,6 +242,7 @@ class TenderplanAdapter(SourceAdapter):
             title=(item.get("orderName") or "").strip() or "(без наименования)",
             source_url=url,
             customer_name=customer,
+            customer_inn=customer_inn,
             procurement_method=procurement_method,
             status=_STATUS_MAP.get(item.get("status")),
             price=_parse_price(item.get("maxPrice")),

@@ -35,6 +35,7 @@ from app.models.tender_history import HistoryKind, TenderHistoryEntry
 from app.models.user import User
 from app.services import eis_card_dates, region_resolver
 from app.services.audit import log_action
+from app.services.customer_identity_service import customer_inn_from_card
 
 # Названия полей карточки, из которых берутся значения для самого тендера. Список нарочно
 # небольшой: карточка показывается пользователю целиком, а в поля тендера попадает только то,
@@ -188,11 +189,16 @@ def fill_gaps_from_card(
     # 32616389457: 12:00 МСК в списке при «09:00 (МСК+4)» в извещении).
     filled += eis_card_dates.refine_deadlines(db, tender, payload, fresh=fresh_card)
 
+    inn = customer_inn_from_card(payload)
+    if inn and not tender.customer_inn:
+        tender.customer_inn = inn
+        filled.append(f"ИНН заказчика — {inn}")
+
     if not tender.region_organizer_code:
         address = _find_field(payload, ("заказчик",), _ADDRESS_LABELS)
-        inn = _find_field(payload, ("заказчик",), _INN_LABELS)
+        region_inn = inn or _find_field(payload, ("заказчик",), _INN_LABELS)
         region, explanation = region_resolver.resolve_region(
-            db, address=address, inn=inn, extra_text=_all_text(payload)[:4000]
+            db, address=address, inn=region_inn, extra_text=_all_text(payload)[:4000]
         )
         if region is not None:
             tender.region_organizer_code = region.code
