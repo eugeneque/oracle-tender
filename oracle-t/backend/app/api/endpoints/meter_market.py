@@ -854,11 +854,15 @@ def get_devices(
     search: str | None = None,
     review: str | None = None,
     type_ids: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     ids = [int(value) for value in type_ids.split(",") if value.strip()] if type_ids else None
-    return dictionary.devices(db, manufacturer_id=manufacturer_id, search=search, review=review, type_ids=ids)
+    return dictionary.devices(
+        db, manufacturer_id=manufacturer_id, search=search, review=review, type_ids=ids, limit=limit, offset=offset
+    )
 
 
 @router.get("/types/{type_id}/modifications")

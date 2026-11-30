@@ -357,11 +357,13 @@ def test_devices_route_returns_flat_rows_and_review_filter(client, admin_token):
     try:
         response = client.get("/meter-market/devices?review=pending", headers={"Authorization": f"Bearer {admin_token}"})
         assert response.status_code == 200, response.text
-        row = next(item for item in response.json() if item["id"] == modification_id)
+        body = response.json()
+        assert body["total"] >= 1
+        row = next(item for item in body["items"] if item["id"] == modification_id)
         assert row["mit_number"] == mit_number
         assert row["attributes"]["design"]["status"] == "pending"
         excluded = client.get("/meter-market/devices?review=unresolved", headers={"Authorization": f"Bearer {admin_token}"})
-        assert modification_id not in [item["id"] for item in excluded.json()]
+        assert modification_id not in [item["id"] for item in excluded.json()["items"]]
     finally:
         with SessionLocal() as session:
             _delete_type(session, type_id)
