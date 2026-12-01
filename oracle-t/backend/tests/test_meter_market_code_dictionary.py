@@ -137,3 +137,32 @@ def test_preloaded_seed_source_has_type_specific_unique_codes():
     assert "RFID" in dict(module.ENTRIES["84867-22"])["D"]
     assert "внешний дисплей" in dict(module.ENTRIES["84867-22"])["D"]
     assert "внешняя антенна" in dict(module.ENTRIES["77263-20"])["253RAE"]
+
+
+def test_full_dictionary_seed_is_clean_and_complements_0123():
+    """0124 (01.12.2026): ручная пересборка вместо авторазбора PDF — без дублей, пустот и мусора."""
+    import importlib.util
+    import json
+    import re
+    from collections import Counter
+    from pathlib import Path
+
+    versions = Path(__file__).parents[1] / "alembic" / "versions"
+    data = json.loads((versions / "data" / "0124_code_dictionary.json").read_text(encoding="utf-8"))
+    spec = importlib.util.spec_from_file_location("preloaded_code_dictionary", versions / "0123_preloaded_code_dictionary.py")
+    preloaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preloaded)
+
+    assert len(data) == 98 and sum(len(v) for v in data.values()) == 3192
+    assert not set(data) & set(preloaded.ENTRIES)
+    for mit_number, entries in data.items():
+        codes = [code for code, _ in entries]
+        assert not [c for c, n in Counter(codes).items() if n > 1], mit_number
+        for code, meaning in entries:
+            assert code.strip() and meaning.strip() and len(code) <= 100, (mit_number, code)
+            # Признак прежнего авторазбора — значения из разрядки по буквам («2 3 0 В»).
+            assert not re.search(r"(?:\b\w ){4,}", meaning), (mit_number, code, meaning)
+    mir = dict(data["61678-15"])
+    assert {"5(80)", "5(100)", "G2", "G5", "Z1B"} <= set(mir) and "W" not in mir and "S2" not in mir
+    assert "G(2)" in dict(data["66753-17"]) and "M(n)" in dict(data["66753-17"])
+    assert "87581-22" not in data
