@@ -337,6 +337,12 @@ class MeterMarketVariant(Base):
     interface_suggested: Mapped[str | None] = mapped_column(String(255), nullable=True)
     interface_review: Mapped[str | None] = mapped_column(Text, nullable=True)
     interface_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Исполнение и тип ПУ по справочнику расшифровки кодов (01.12.2026, раздел 145): главнее модификации;
+    # пусто — справочник в написании их не определил, отчёт берёт модификацию.
+    design: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    design_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    phase: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    phase_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

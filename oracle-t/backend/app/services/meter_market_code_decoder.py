@@ -90,6 +90,10 @@ class Code:
     ambiguous: bool = False  # интерфейс 2400 МГц без названия канала
     pure: bool = False  # значение только об интерфейсе (одна роль)
     absence: tuple[str, ...] = ()  # «нет символа <код> — …»: каналы при отсутствии кода
+    design: str | None = None  # din | cabinet | split — роль корпуса/установки (раздел 145)
+    design_text: str = ""
+    phase: str | None = None  # 1ф | 3ф
+    phase_text: str = ""
 
     @property
     def interface(self) -> bool:
@@ -127,6 +131,48 @@ def _parse_meaning(code: str, meaning: str) -> tuple[tuple[str, ...], bool, bool
     return found, ambiguous, True, absence
 
 
+# ── Исполнение и тип ПУ (раздел 145) ───────────────────────────────────────────────────────
+
+# Порядок важен: «Сплит-исполнение для установки на опору» — сплит, «на DIN-рейку» раньше «в щиток»
+# («счётчик для установки в щиток на DIN-рейку» — DIN). «Наружная установка» у МИР/ТЕ — сплит
+# (21 пример аналитика «Телематические решения и МиР», 27.11.2026).
+_DESIGN_CLASSES = (
+    (re.compile(r"сплит|split|на\s+опор|опор\w*\s+(?:ЛЭП|ВЛ)|наружн\w*\s+установ|для\s+наружн", re.I), "split"),
+    (re.compile(r"DIN|дин-?рейк|на\s+рейк", re.I), "din"),
+    (re.compile(r"щит|шкаф", re.I), "cabinet"),
+)
+# Фрагмент значения говорит о корпусе/установке самого счётчика, а не о модеме или функции.
+_DESIGN_ROLE = re.compile(r"корпус|исполнени|установк|крепл|архитектур|монтаж|сплит", re.I)
+_NOT_METER = re.compile(r"модем|модул|антенн|дисплей|индикатор|пульт", re.I)
+_METER = re.compile(r"сч[её]тчик|корпус|исполнени", re.I)
+_PHASES = ((re.compile(r"однофазн", re.I), "1ф"), (re.compile(r"тр[её]хфазн", re.I), "3ф"))
+
+
+def _fragments(meaning: str) -> list[str]:
+    body = _ABSENCE.sub("", meaning)
+    return [p.strip() for p in body.split(";") if p.strip()]
+
+
+def _design_of(meaning: str) -> tuple[str | None, str]:
+    for fragment in _fragments(meaning):
+        if not _DESIGN_ROLE.search(fragment) or _NOT_METER.search(fragment) and not _METER.search(fragment):
+            continue  # «модем ethernet (только din-рейка)» — не корпус счётчика
+        for pattern, design in _DESIGN_CLASSES:
+            if pattern.search(fragment):
+                return design, fragment
+    return None, ""
+
+
+def _phase_of(meaning: str) -> tuple[str | None, str]:
+    for fragment in _fragments(meaning):
+        if _NOT_METER.search(fragment) and not _METER.search(fragment):
+            continue  # «модем PLC M-2.01.01 (однофазный)»
+        found = {phase for pattern, phase in _PHASES if pattern.search(fragment)}
+        if len(found) == 1:
+            return found.pop(), fragment
+    return None, ""
+
+
 def _pattern(code: str) -> re.Pattern[str] | None:
     raw = code.strip()
     if not raw or raw.startswith("(нет") or raw in {"n", "n×", "nx"} or re.search(r"[а-яё]{3,}", raw):
@@ -141,9 +187,19 @@ def _pattern(code: str) -> re.Pattern[str] | None:
     return re.compile(r"\d+".join(parts))
 
 
+@dataclass(frozen=True)
+class DesignAbsence:
+    """«(нет символа E/S) — счётчик внутренней установки на щит» у МИР: исполнение, если букв нет."""
+
+    letters: tuple[str, ...]
+    design: str
+    note: str
+
+
 @dataclass
 class Codebook:
     codes: list[Code] = field(default_factory=list)
+    design_absence: list[DesignAbsence] = field(default_factory=list)
     # «(все модификации) — во всех модификациях присутствуют RS-485 и Bluetooth» (НАРТИС-Р1/Р3)
     baseline: tuple[str, ...] = ()
     baseline_note: str = ""
@@ -168,11 +224,21 @@ def codebook(entries: Iterable[tuple[str, str]]) -> Codebook:
             book.baseline = tuple(dict.fromkeys(book.baseline + found))
             book.baseline_note = f"{code.strip()} — {meaning.strip()}"
             continue
+        absent = re.match(r"^\(\s*нет\s+символ\w*\s+([A-Za-zА-Яа-я/,\s]+?)\s*\)$", code.strip(), re.I)
+        if absent:
+            design, _ = _design_of(meaning)
+            letters = tuple(normalize(l) for l in re.split(r"[/,\s]+|\s+и\s+", absent.group(1)) if l.strip() and l != "и")
+            if design and letters and all(len(l) <= 3 for l in letters):
+                book.design_absence.append(DesignAbsence(letters, design, f"{code.strip()} — {meaning.strip()}"))
+            continue
         pattern = _pattern(code)
         if pattern is None:
             continue
         channels, ambiguous, pure, absence = _parse_meaning(code, meaning)
-        book.codes.append(Code(code.strip(), meaning.strip(), pattern, channels, ambiguous, pure, absence))
+        design, design_text = _design_of(meaning)
+        phase, phase_text = _phase_of(meaning)
+        book.codes.append(Code(code.strip(), meaning.strip(), pattern, channels, ambiguous, pure, absence,
+                               design, design_text, phase, phase_text))
     # длинные коды раньше: «131RAL» раньше «131», «Z1B» раньше «Z»
     book.codes.sort(key=lambda c: -len(c.pattern.pattern))
     return book
@@ -261,10 +327,13 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
             codes = (exact,) if exact else (_segment(token, plain) or ())
             found.append(Group(token, codes, match.start()))
     found.sort(key=lambda g: g.start)
-    # Одиночная буква — код, только если перед ней уже есть расшифрованная группа: «С» в «МИР С-04» — часть
-    # названия, а не CAN; «R» в «…-5(10)-R-Q-D» — RS-485.
+    # Одиночная буква — код, только если перед ней уже есть расшифрованная группа или сразу за ней идёт
+    # расшифрованная: «С» в «МИР С-04» — часть названия, а не CAN; «R» в «…-5(10)-R-Q-D» — RS-485;
+    # «С» в «НАРТИС-Р1-С-1010-…» — сплит (следом класс точности 1010).
+    decoded = [bool(g.codes) for g in found]
     for index, group in enumerate(found):
-        if len(group.text) == 1 and group.codes and not any(g.codes for g in found[:index]):
+        following = index + 1 < len(found) and decoded[index + 1]
+        if len(group.text) == 1 and group.codes and not any(decoded[:index]) and not following:
             found[index] = Group(group.text, (), group.start)
     return found
 
@@ -321,3 +390,90 @@ def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
                     f"нет {code.code}", None, code.absence, False, f"нет символа {code.code} — {code.meaning}"
                 ))
     return hits
+
+
+# ── Исполнение и тип ПУ написания (раздел 145) ───────────────────────────────────────────────
+
+DESIGN_TITLES = {"din": "DIN-рейка", "cabinet": "Шкафное", "split": "Сплит"}
+
+
+@dataclass(frozen=True)
+class Attribute:
+    value: str | None  # None — справочник не определил или коды противоречат друг другу
+    note: str
+
+
+def _attribute(found: list[tuple[str, str]], title: str, labels: dict[str, str] | None = None) -> Attribute | None:
+    if not found:
+        return None
+    values = list(dict.fromkeys(value for value, _ in found))
+    explained = "; ".join(dict.fromkeys(note for _, note in found))
+    if len(values) > 1:
+        shown = ", ".join((labels or {}).get(v, v) for v in values)
+        return Attribute(None, f"коды справочника противоречат друг другу ({shown}): {explained}")
+    return Attribute(values[0], "по справочнику расшифровки кодов: " + explained)
+
+
+def attributes(raw: str | None, book: Codebook) -> tuple[Attribute | None, Attribute | None]:
+    """Исполнение и тип ПУ написания по справочнику. Код из серии интерфейсов в исполнение не идёт
+    (у МИР `E` — Ethernet в интерфейсах и наружная установка в дополнительных функциях)."""
+
+    all_groups = groups(raw, book)
+    interface = {id(h.code) for h in interface_hits(raw, book) if h.code is not None and h.code.interface}
+    designs: list[tuple[str, str]] = []
+    phases: list[tuple[str, str]] = []
+    for group in all_groups:
+        for code in group.codes:
+            if code.design and not (id(code) in interface and len(_fragments(code.meaning)) > 1):
+                designs.append((code.design, f"{code.code} — {code.design_text}"))
+            if code.phase:
+                phases.append((code.phase, f"{code.code} — {code.phase_text}"))
+    if not designs and book.design_absence and (interface or any(g.options for g in all_groups)):
+        first = next((i for i, g in enumerate(all_groups) if g.codes), len(all_groups))
+        present = {normalize(c.code) for g in all_groups for c in g.codes}
+        loose = "".join(g.text for g in all_groups[first:] if not g.codes)
+        for rule in book.design_absence:
+            if not any(letter in present or letter in loose for letter in rule.letters):
+                designs.append((rule.design, rule.note))
+    return _attribute(designs, "Исполнение", DESIGN_TITLES), _attribute(phases, "Тип ПУ")
+
+
+def apply_attributes(conn: Connection, type_ids: list[int] | None = None) -> dict[str, int]:
+    """Записать исполнение и тип ПУ написаний по справочнику; без справочника значения снимаются
+    (отчёт вернётся к модификации). Повторный запуск ничего не меняет."""
+
+    has_columns = conn.execute(text(
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'meter_market_variants' AND column_name = 'design_note'"
+    )).scalar()
+    if not has_columns:  # пересчёт интерфейсов из миграций до 0127 — колонок ещё нет
+        return {"design": 0, "phase": 0, "changed": 0}
+    where = "TRUE"
+    params: dict = {}
+    if type_ids is not None:
+        where = "v.type_id = ANY(:ids)"
+        params["ids"] = list(type_ids)
+    rows = conn.execute(
+        text(f"SELECT v.id, v.raw, v.type_id, v.design, v.design_note, v.phase, v.phase_note "
+             f"FROM meter_market_variants v WHERE {where}"),
+        params,
+    ).mappings().all()
+    books = load_codebooks(conn, sorted({r["type_id"] for r in rows})) if rows else {}
+    stats = {"design": 0, "phase": 0, "changed": 0}
+    for r in rows:
+        book = books.get(r["type_id"])
+        design, phase = attributes(r["raw"], book) if book else (None, None)
+        new = (
+            design.value if design else None, design.note[:1000] if design else None,
+            phase.value if phase else None, phase.note[:1000] if phase else None,
+        )
+        stats["design"] += new[0] is not None
+        stats["phase"] += new[2] is not None
+        if new == (r["design"], r["design_note"], r["phase"], r["phase_note"]):
+            continue
+        conn.execute(
+            text("UPDATE meter_market_variants SET design = :d, design_note = :dn, phase = :p, phase_note = :pn "
+                 "WHERE id = :v"),
+            {"d": new[0], "dn": new[1], "p": new[2], "pn": new[3], "v": r["id"]},
+        )
+        stats["changed"] += 1
+    return stats

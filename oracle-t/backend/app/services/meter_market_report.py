@@ -54,6 +54,9 @@ SMART_AT_SQL = f"(CASE WHEN {_SMART_PICK} = 'v' THEN v.smart_890_at ELSE m.smart
 # Интерфейс по коду в написании (раздел 122): у написания (правило по таблице кодов типа или решение аналитика),
 # иначе — у модификации. На согласовании `v.interface` пуст, поэтому до решения остаётся модификация.
 INTERFACE_SQL = "coalesce(v.interface, m.interface)"
+# Исполнение и тип ПУ по справочнику расшифровки кодов у написания (раздел 145), иначе — у модификации.
+DESIGN_SQL = "coalesce(v.design, m.design)"
+PHASE_SQL = "coalesce(v.phase, m.phase)"
 
 _BASE_FROM = (
     "FROM meter_verification_monthly mv "
@@ -280,7 +283,7 @@ def _cells(db: Session, period: Period, extra_group: str = "", extra_select: str
     period_sql, period_params = period.where()
     rows = db.execute(
         text(
-            f"SELECT {_MANUFACTURER_SQL} AS manufacturer_id, m.design, m.phase, {INTERFACE_SQL} AS interface, "
+            f"SELECT {_MANUFACTURER_SQL} AS manufacturer_id, {DESIGN_SQL} AS design, {PHASE_SQL} AS phase, {INTERFACE_SQL} AS interface, "
             f"(v.modification_id IS NULL) AS unmapped, {SMART_SQL} AS smart{extra_select}, sum(mv.count) AS count "
             f"{_BASE_FROM} WHERE {period_sql} "
             f"GROUP BY 1, 2, 3, 4, 5, 6{extra_group}"
@@ -993,7 +996,7 @@ def powerbi_rows(db: Session, period: Period) -> list[list[Any]]:
     rows = db.execute(
         text(
             f"SELECT {_MANUFACTURER_SQL} AS manufacturer_id, t.mit_number, "
-            f"m.design, m.phase, {INTERFACE_SQL} AS interface, "
+            f"{DESIGN_SQL} AS design, {PHASE_SQL} AS phase, {INTERFACE_SQL} AS interface, "
             f"mv.month, m.in_rpp, m.score, {SMART_SQL} AS smart_890, (v.modification_id IS NULL) AS unmapped, "
             f"{SMART_SOURCE_SQL} AS smart_890_source, {SMART_NOTE_SQL} AS smart_890_note, {SMART_AT_SQL} AS smart_890_at, "
             "sum(mv.count) AS count "

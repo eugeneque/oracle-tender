@@ -157,3 +157,59 @@ def test_dictionary_edit_recomputes_report_and_export(mir, db_session):
     assert _interface(db, mir["variant"]) is None
     interfaces = {r["key"]: r["count"] for r in report.overview(db, period, report.Filters())["interfaces"]}
     assert interfaces == {"RS": 7}
+
+
+# ── Исполнение и тип ПУ (раздел 145) ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("number,raw,phase,design,channels", COLLEAGUE_CASES)
+def test_colleague_designs_by_code_dictionary(number, raw, phase, design, channels):
+    """Где справочник исполнение определил, оно совпадает с ответом аналитика; где не определил — модификация."""
+
+    mit = "66753-17" if raw.startswith("ФОБОС 1") else "66754-17" if raw.startswith("ФОБОС 3") else "61678-15"
+    found, _ = decoder.attributes(raw, _book(mit))
+    assert found is None or found.value == design, (raw, found)
+
+
+def test_design_respects_letter_role():
+    book = _book("61678-15")
+    # E после функций — наружная установка (сплит); нет ни E, ни S — «внутренней установки на щит»
+    assert decoder.attributes("МИР С-05.10-230-5(80)-Z1B-KNQ-E-D", book)[0].value == "split"
+    assert decoder.attributes("МИР С-07.05S-230-5(10)-R-Q-D", book)[0].value == "cabinet"
+    assert decoder.attributes("МИР С-07.05S-230-5(10)-RZ1B-Q-S-D", book)[0].value == "din"
+    # «S2T2HQ» не раскладывается, но буква S в нём есть — правило «нет символа E/S» не применяется
+    assert decoder.attributes("МИР С-07.05S-230-5(10)-RR-S2T2HQ-D", book)[0] is None
+
+
+def test_nartis_design_from_body_codes():
+    assert decoder.attributes("НАРТИС-И100-W112-2-A1R1-230-5-60A-ST-RS485", _book("86199-22"))[0].value == "cabinet"
+    assert decoder.attributes("НАРТИС-И100-SP1-2-A1R1-230-5-100A-ST", _book("86199-22"))[0].value == "split"
+    # «С» сразу после «Р1» — код (следом класс точности 1010), а не часть названия
+    assert decoder.attributes("НАРТИС-Р1-С-1010-230-100-RS-BT", _book("97366-25"))[0].value == "split"
+
+
+def test_phase_from_dictionary_ignores_modems():
+    book = decoder.codebook([
+        ("1", "Количество фаз — однофазный"),
+        ("02", "Встраиваемый модуль (yy): модем PLC M-2.01.01 (однофазный)"),
+    ])
+    assert decoder.attributes("X-1-02", book)[1].value == "1ф"
+    assert decoder.attributes("X-02", book)[1] is None
+
+
+def test_design_drives_report_and_export(mir, db_session):
+    db = db_session
+    period = report.parse_period("quarter:2026-3", date(2026, 10, 1))
+    dictionary.save_code_entry(db, {"code": "S", "meaning": "Функции — слаботочное реле; в дополнительных функциях — "
+                                    "счётчик внутренней установки на DIN-рейку"}, type_id=mir["type_id"])
+    dictionary.save_code_entry(db, {"code": "(нет символа E/S)", "meaning": "Счётчик внутренней установки на щит"},
+                               type_id=mir["type_id"])
+    dictionary.save_code_entry(db, {"code": "G2", "meaning": "Тип интерфейса — GSM"}, type_id=mir["type_id"])
+    dictionary.save_code_entry(db, {"code": "R", "meaning": "Тип интерфейса — интерфейс RS-485"}, type_id=mir["type_id"])
+    row = db.execute(text("SELECT design, design_note FROM meter_market_variants WHERE id = :v"), {"v": mir["variant"]}).one()
+    assert row.design == "cabinet" and "нет символа E/S" in row.design_note  # «…-G2R-HQ-G-D»: ни E, ни S
+    designs = {r["key"]: r["count"] for r in report.overview(db, period, report.Filters())["designs"]}
+    assert designs == {"Шкафное": 7}  # модификация — DIN-рейка, справочник главнее
+    position = explain.explain_overview(db, period, report.Filters())["positions"][0]
+    assert position["design"] == "Шкафное"
+    assert any(r.startswith("Исполнение: Шкафное — по справочнику расшифровки кодов") for r in position["rules"])

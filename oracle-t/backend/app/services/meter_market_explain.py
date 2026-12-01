@@ -79,8 +79,16 @@ def _position(row: dict[str, Any], names: dict[int, str], limits: list[tuple[int
         else "Производитель — владелец описания типа (правило 1 ТЗ)"
     )
     rules.append(f"ПП 890: {smart_status} — {smart_reason}")
-    if row.get("design_attribute"):
+    if not unmapped and row.get("variant_phase"):
+        rules.append(f"Тип ПУ: {row['variant_phase']} — {row.get('phase_note')}")
+    elif not unmapped and row.get("phase_note"):
+        rules.append(f"Тип ПУ — из модификации: {row['phase_note']}")
+    if not unmapped and row.get("variant_design"):
+        rules.append(f"Исполнение: {_design(row.get('variant_design'))} — {row.get('design_note')}")
+    elif row.get("design_attribute"):
         rules.append(_attribute_rule("Исполнение", _design(row.get("design")), row["design_attribute"]))
+    elif not unmapped and row.get("design_note"):
+        rules.append(f"Исполнение — из модификации: {row['design_note']}")
     interface_rule = _interface_rule(row, unmapped)
     if interface_rule:
         rules.append(interface_rule)
@@ -158,13 +166,14 @@ def _interface_rule(row: dict[str, Any], unmapped: bool) -> str | None:
 
 _ROW_SQL = (
     "SELECT v.id AS variant_id, v.raw, v.mapped_by, t.id AS type_id, t.mit_number, t.notation, t.title, "
-    f"t.in_report, m.id AS mod_id, m.name AS mod_name, m.phase, m.design, {report.INTERFACE_SQL} AS interface, m.in_rpp, m.score, "
+    f"t.in_report, m.id AS mod_id, m.name AS mod_name, {report.PHASE_SQL} AS phase, {report.DESIGN_SQL} AS design, {report.INTERFACE_SQL} AS interface, m.in_rpp, m.score, "
     f"m.rpp_included_at, m.rpp_record_number, {report.SMART_SQL} AS smart, {report.SMART_SOURCE_SQL} AS smart_890_source, "
     f"{report.SMART_NOTE_SQL} AS smart_890_note, "
     f"{report.SMART_AT_SQL} AS smart_890_at, m.manufacturer_override_id AS override_id, (v.modification_id IS NULL) AS unmapped, "
     f"{report._MANUFACTURER_SQL} AS manufacturer_id, extract(year FROM mv.month)::int AS year, "
     "v.smart_890_source AS variant_smart_source, v.interface_source AS variant_interface_source, "
     "v.interface_note, v.interface_review, v.interface_suggested, m.interface AS mod_interface, "
+    "v.design AS variant_design, v.design_note, v.phase AS variant_phase, v.phase_note, "
     "(SELECT r.source || ':' || r.status FROM meter_market_modification_attribute_reviews r "
     " WHERE r.modification_id = m.id AND r.field_name = 'design') AS design_attribute, "
     "(SELECT r.source || ':' || r.status FROM meter_market_modification_attribute_reviews r "
@@ -174,17 +183,18 @@ _ROW_SQL = (
     "JOIN meter_market_types t ON t.id = v.type_id "
     "LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
 )
-_ROW_GROUP = " GROUP BY " + ", ".join(str(i) for i in range(1, 34))
+_ROW_GROUP = " GROUP BY " + ", ".join(str(i) for i in range(1, 38))
 
 # Сведения о написании без агрегата поверок — для детализации «Локализации» по написаниям (24.11.2026).
 _VARIANT_INFO_SQL = (
     "SELECT v.id AS variant_id, v.raw, v.mapped_by, t.id AS type_id, t.mit_number, t.notation, t.title, "
-    f"t.in_report, m.id AS mod_id, m.name AS mod_name, m.phase, m.design, {report.INTERFACE_SQL} AS interface, m.in_rpp, m.score, "
+    f"t.in_report, m.id AS mod_id, m.name AS mod_name, {report.PHASE_SQL} AS phase, {report.DESIGN_SQL} AS design, {report.INTERFACE_SQL} AS interface, m.in_rpp, m.score, "
     f"m.rpp_included_at, m.rpp_record_number, {report.SMART_SQL} AS smart, {report.SMART_SOURCE_SQL} AS smart_890_source, "
     f"{report.SMART_NOTE_SQL} AS smart_890_note, {report.SMART_AT_SQL} AS smart_890_at, "
     f"m.manufacturer_override_id AS override_id, {report._MANUFACTURER_SQL} AS manufacturer_id, "
     "v.smart_890_source AS variant_smart_source, v.interface_source AS variant_interface_source, "
     "v.interface_note, v.interface_review, v.interface_suggested, m.interface AS mod_interface, "
+    "v.design AS variant_design, v.design_note, v.phase AS variant_phase, v.phase_note, "
     "(SELECT r.source || ':' || r.status FROM meter_market_modification_attribute_reviews r "
     " WHERE r.modification_id = m.id AND r.field_name = 'design') AS design_attribute, "
     "(SELECT r.source || ':' || r.status FROM meter_market_modification_attribute_reviews r "

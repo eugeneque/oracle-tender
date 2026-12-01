@@ -481,6 +481,8 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
             {"i": label, "n": new[2], "r": review, "s": d.suggested, "at": now, "v": r["id"]},
         )
         stats["review" if review else "set"] += 1
+    # исполнение и тип ПУ по тому же справочнику (раздел 145) — тем же пересчётом, при тех же поводах
+    codes.apply_attributes(conn, type_ids)
     return stats
 
 
