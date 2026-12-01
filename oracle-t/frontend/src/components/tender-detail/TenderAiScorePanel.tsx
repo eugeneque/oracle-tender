@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Info,
   Loader2,
+  Lock,
   MessageSquareReply,
   RefreshCw,
   Repeat2,
@@ -538,6 +539,25 @@ function FeedbackBar({
 
 // --- панель ------------------------------------------------------------------------------
 
+const COLLAPSED_KEY = "tender.aiPanelCollapsed";
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeCollapsed(value: boolean): void {
+  try {
+    if (value) localStorage.setItem(COLLAPSED_KEY, "1");
+    else localStorage.removeItem(COLLAPSED_KEY);
+  } catch {
+    // не запомнили — выбор действует до перезагрузки
+  }
+}
+
 /** Честный срок: сама оценка — 1–3 минуты, но перед ней сервер достраивает матрицу
  *  соответствия, если её нет, — это по вызову модели на каждого из 17 производителей,
  *  10–15 минут на закупку с десятками требований (28.09.2026). */
@@ -561,6 +581,7 @@ export function TenderAiScorePanel({
   feedback,
   onAgree,
   onDisagree,
+  locked = null,
 }: {
   score: AiProfileScore | null;
   isRunning: boolean;
@@ -575,14 +596,26 @@ export function TenderAiScorePanel({
   feedback: AiFeedback[] | null;
   onAgree: () => Promise<void>;
   onDisagree: (text: string) => Promise<void>;
+  /** Почему разбор нельзя запустить (закупка завершена, 01.12.2026): кнопка неактивна,
+   * «Не согласен» (пересмотр) скрыт, прошлое заключение остаётся для чтения. */
+  locked?: string | null;
 }) {
   const provider = useAiProvider();
+  // Свернуть разбор до шапки (01.12.2026): у завершённых закупок он нужен как справка, а не
+  // как первое, что видно. Выбор запоминается для всех карточек.
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const toggleCollapsed = () =>
+    setCollapsed((value) => {
+      writeCollapsed(!value);
+      return !value;
+    });
   const conclusion = score?.conclusion ?? null;
   const busy = isRunning || isReviewing;
   // Закупка изменилась после разбора (12.11.2026, раздел 100 ARCHITECTURE.md): новый срок,
   // НМЦК, документы. Разбор сам не перезапускается — блок тускнеет и просит «Обновить».
   const outdatedEvents = score?.outdated_events ?? [];
-  const outdated = !isRunning && outdatedEvents.length > 0;
+  // У завершённой закупки «неактуальность» не лечится: обновить разбор нельзя (01.12.2026).
+  const outdated = !isRunning && !locked && outdatedEvents.length > 0;
   const mood: MiraMood = isReviewing
     ? "listening"
     : isRunning
@@ -617,9 +650,13 @@ export function TenderAiScorePanel({
           <p className={`mt-0.5 truncate text-xs ${busy ? "text-zinc-300" : "text-zinc-500"}`}>
             {busy
               ? busyLine(mood, progress)
-              : score
-                ? `${formatDateTime(score.calculated_at)}${score.ai_model ? ` · ${score.ai_model}` : ""}`
-                : "Скажу, проходим ли мы, каким прибором и кто ещё проходит"}
+              : collapsed && conclusion
+                ? `${conclusion.fit_label} · ${conclusion.headline}`
+                : score
+                  ? `${formatDateTime(score.calculated_at)}${score.ai_model ? ` · ${score.ai_model}` : ""}`
+                  : locked
+                    ? "Закупку не разбирали"
+                    : "Скажу, проходим ли мы, каким прибором и кто ещё проходит"}
           </p>
         </div>
         {busy && onCancel ? (
@@ -632,6 +669,15 @@ export function TenderAiScorePanel({
             <X size={13} />
             {isCancelling ? "Отменяю…" : "Отменить"}
           </button>
+        ) : locked ? (
+          <button
+            disabled
+            title={locked}
+            className="flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-full border border-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-zinc-600"
+          >
+            <Lock size={12} />
+            {score ? "Обновить" : "Разобрать"}
+          </button>
         ) : (
           <button
             onClick={onRun}
@@ -643,7 +689,23 @@ export function TenderAiScorePanel({
             {score ? "Обновить" : "Разобрать"}
           </button>
         )}
+        <button
+          onClick={toggleCollapsed}
+          title={collapsed ? "Развернуть разбор" : "Свернуть разбор"}
+          aria-expanded={!collapsed}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/5 hover:text-zinc-200"
+        >
+          {collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+        </button>
       </div>
+      {locked && !collapsed && (
+        <p className="relative -mt-1 flex items-center gap-1.5 px-5 pb-3 text-[11px] text-zinc-500">
+          <Lock size={11} />
+          {locked}
+        </p>
+      )}
+      {!collapsed && (
+      <>
       {/* Прогресс — по контуру блока (MiraFrame); здесь — подпись шага. */}
       {isRunning && parseStep(progress) && (
         <p className="relative -mt-1 px-5 pb-3 text-[11px] text-zinc-500">
@@ -684,7 +746,9 @@ export function TenderAiScorePanel({
           <p className="text-sm text-zinc-500">
             {isRunning
               ? runningHint(progress)
-              : error
+              : locked
+                ? "Закупку не разбирали, а после её завершения разбор уже не запускается."
+                : error
                 ? "Для заключения нужен заполненный профиль компании («Моя компания»)."
                 : "Заключения ещё нет — нажмите «Разобрать». Модель прочитает документацию, сравнит закупку с каталогом и профилем компании и скажет, проходим ли мы и каким прибором."}
           </p>
@@ -722,13 +786,15 @@ export function TenderAiScorePanel({
               <PrecedentsNote items={conclusion.precedents} />
             )}
 
-            <FeedbackBar
-              score={score}
-              feedback={feedback}
-              isReviewing={isReviewing}
-              onAgree={onAgree}
-              onDisagree={onDisagree}
-            />
+            {!locked && (
+              <FeedbackBar
+                score={score}
+                feedback={feedback}
+                isReviewing={isReviewing}
+                onAgree={onAgree}
+                onDisagree={onDisagree}
+              />
+            )}
 
             <div className="grid gap-5 border-t border-white/[0.06] pt-4 md:grid-cols-2">
               <Products conclusion={conclusion} />
@@ -771,6 +837,8 @@ export function TenderAiScorePanel({
           </>
         )}
       </div>
+      </>
+      )}
     </MiraFrame>
   );
 }

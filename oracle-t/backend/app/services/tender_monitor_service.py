@@ -1214,6 +1214,12 @@ def _schedule_reanalysis(db: Session, tender: Tender, events: list[TenderEvent])
         link = db.get(BitrixDealLink, tender.id)
         if link is None or not link.deal_id:
             return
+        # Завершённую закупку не разбираем заново (01.12.2026, раздел 148): новые файлы после
+        # итогов — протоколы и договор, решения об участии они уже не меняют.
+        from app.services import tender_winner_service
+
+        if tender_winner_service.is_finished(db, tender):
+            return
         if not analysis_outdated_events(db, tender, among=[e for e in events if e.event_type in REANALYSIS_EVENTS]):
             return
         subject = tender_twins.subject(db, tender)

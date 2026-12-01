@@ -360,6 +360,21 @@ def _get_subject_or_404(db: Session, tender_id: uuid.UUID) -> Tender:
     return subject
 
 
+def _get_open_subject_or_409(db: Session, tender_id: uuid.UUID) -> Tender:
+    """Как `_get_subject_or_404`, но для запуска разбора: завершённую закупку повторно не
+    разбирают (раздел «Завершённые», 01.12.2026) — прошлый разбор остаётся для чтения."""
+
+    from app.services import tender_winner_service
+
+    subject = _get_subject_or_404(db, tender_id)
+    requested = db.get(Tender, tender_id)
+    if tender_winner_service.is_finished(db, requested or subject):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=tender_winner_service.FINISHED_LOCK_MESSAGE
+        )
+    return subject
+
+
 def _read_uploads(uploads: list[UploadFile]) -> list[UploadedFile]:
     """Читает multipart-файлы в память. Пустые слоты формы (браузер отправляет `files` без
     выбранного файла как поле с пустым именем) пропускаются, а не превращаются в ошибку."""
@@ -709,7 +724,7 @@ def analyze(
     Ненастроенное подключение к ИИ-провайдеру — ошибка конфигурации, а не сбой сервера:
     её текст окажется в `message` задачи, туда же смотрит интерфейс."""
 
-    tender = _get_subject_or_404(db, tender_id)
+    tender = _get_open_subject_or_409(db, tender_id)
     job = enqueue(db, kind=JobKind.TENDER_ANALYSIS, tender=tender, actor=user)
     return BackgroundJobOut.model_validate(job, from_attributes=True)
 
@@ -723,7 +738,7 @@ def evaluate(
     """Этап 6: матрица соответствия и расчёт процента победителя — тоже фоновой задачей
     (перебор всех производителей по всем требованиям заведомо дольше анализа)."""
 
-    tender = _get_subject_or_404(db, tender_id)
+    tender = _get_open_subject_or_409(db, tender_id)
     job = enqueue(db, kind=JobKind.TENDER_EVALUATION, tender=tender, actor=user)
     return BackgroundJobOut.model_validate(job, from_attributes=True)
 
@@ -738,7 +753,7 @@ def review(
     AI-оценка по профилю (18.09.2026). Раздельные `/analyze`, `/evaluate` и `/ai-score`
     остаются для интеграций и точечного пересчёта; карточка запускает этот."""
 
-    tender = _get_subject_or_404(db, tender_id)
+    tender = _get_open_subject_or_409(db, tender_id)
     job = enqueue(db, kind=JobKind.TENDER_FULL_REVIEW, tender=tender, actor=user)
     return BackgroundJobOut.model_validate(job, from_attributes=True)
 
@@ -926,7 +941,7 @@ def compute_ai_score(
     увидел бы упавшую фоновую задачу вместо понятной подсказки «заполните профиль».
     """
 
-    tender = _get_subject_or_404(db, tender_id)
+    tender = _get_open_subject_or_409(db, tender_id)
     try:
         company_profile_service.require_filled(db)
     except CompanyProfileError as exc:
@@ -963,7 +978,11 @@ def create_ai_feedback(
     """Согласие или несогласие с заключением ИИ (28.09.2026). Несогласие сразу ставит
     задачу пересмотра — ответ приходит с ней, карточка опрашивает её, как любую другую."""
 
-    tender = _get_subject_or_404(db, tender_id)
+    # Несогласие ставит пересмотр — у завершённой закупки он недоступен, согласие — можно.
+    if payload.kind == "disagree":
+        tender = _get_open_subject_or_409(db, tender_id)
+    else:
+        tender = _get_subject_or_404(db, tender_id)
     try:
         feedback, job = ai_feedback_service.create(
             db, tender, kind=payload.kind, text=payload.text, actor=user
@@ -1086,7 +1105,7 @@ def build_extra_sections(
 ) -> TenderExtraSectionsOut:
     """Извлекает разделы заново (два обращения к модели, раздел 5.6 ТЗ)."""
 
-    tender = _get_subject_or_404(db, tender_id)
+    tender = _get_open_subject_or_409(db, tender_id)
     card = tender_card_service.sync_card(db, tender, actor=user)
     try:
         sections = tender_insights.build_extra_sections(db, tender, card, actor=user)

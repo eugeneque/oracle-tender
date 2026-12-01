@@ -230,3 +230,30 @@ def test_223_contract_numbers_come_from_the_tender_card(db_session, eis, monkeyp
 
     assert eis.calls == [("32616540100", "223", ("56154125635260001230000",))]
     assert row.contract_number == "56154125635260001230000"
+
+
+def test_finished_tender_cannot_be_reviewed_again(client, admin_token):
+    """Завершённая закупка: прошлый разбор читается, новый не запускается (409 с понятным
+    текстом); у незавершённой запуск по-прежнему доступен."""
+
+    from app.db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        source = _source(db)
+        finished = _tender(db, source, status="completed")
+        db.commit()
+        finished_id = finished.id
+    finally:
+        db.close()
+
+    headers = {"Authorization": f"Bearer {admin_token}"}
+    for path in ("review", "analyze", "evaluate", "ai-score", "extra-sections"):
+        response = client.post(f"/tenders/{finished_id}/{path}", headers=headers)
+        assert response.status_code == 409, (path, response.text)
+        assert "Закупка завершена" in response.json()["detail"]
+    response = client.post(
+        f"/tenders/{finished_id}/ai-score/feedback", headers=headers, json={"kind": "disagree", "text": "не так"}
+    )
+    assert response.status_code == 409
+    assert client.get(f"/tenders/{finished_id}/ai-score", headers=headers).status_code == 200

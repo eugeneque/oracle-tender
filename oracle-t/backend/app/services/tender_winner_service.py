@@ -70,6 +70,26 @@ def finished_condition():
     )
 
 
+FINISHED_LOCK_MESSAGE = (
+    "Закупка завершена — повторный разбор недоступен. Прошлый разбор, если он был, "
+    "по-прежнему виден в карточке."
+)
+
+
+def is_finished(db: Session, tender: Tender) -> bool:
+    """Закупка закончилась: «Завершено» у записи или её основной, либо известен победитель.
+    Такие закупки повторно не разбираются (01.12.2026): разбор нужен для решения об участии,
+    а участвовать уже не в чем — модель потратила бы токены на историю."""
+
+    from app.services import tender_twins
+
+    subject = tender_twins.subject(db, tender)
+    if TenderStatus.COMPLETED.value in (tender.status, subject.status):
+        return True
+    row = db.get(TenderWinner, subject.id)
+    return row is not None and row.winner_name is not None
+
+
 _EIS_NUMBER_SQL = func.length(
     func.regexp_replace(func.coalesce(Tender.registry_number, Tender.external_id, ""), r"\D", "", "g")
 )

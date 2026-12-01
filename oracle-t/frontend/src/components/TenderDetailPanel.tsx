@@ -14,6 +14,7 @@ import {
   Sparkles,
   Star,
   Tag as TagIcon,
+  Trophy,
   Upload,
   X,
 } from "lucide-react";
@@ -55,7 +56,7 @@ import { TenderExtraTab } from "./tender-detail/TenderExtraTab";
 import { TenderHistoryTab } from "./tender-detail/TenderHistoryTab";
 import { TenderEventsJournal, newEventsDot } from "./tender-detail/TenderEventsJournal";
 import { TenderGuaranteesRegistry } from "./tender-detail/TenderGuaranteesRegistry";
-import { TenderOverviewTab } from "./tender-detail/TenderOverviewTab";
+import { TenderOverviewTab, WinnerBlock } from "./tender-detail/TenderOverviewTab";
 import { PositionsSummary, TenderRequirementsTab } from "./tender-detail/TenderRequirementsTab";
 import { TagChip } from "./tags/TagChip";
 import { BitrixUploadButton } from "./tender-detail/BitrixUploadButton";
@@ -64,9 +65,19 @@ import { Mira, moodFromProgress } from "./mira/Mira";
 import { StepProgress, parseStep } from "./ui/StepProgress";
 import { queueText } from "../utils/jobQueue";
 import {
+  formatPrice,
   percentValue,
   stageHint,
 } from "../utils/format";
+
+/** Закупка закончилась (раздел «Завершённые», 01.12.2026): площадка пишет «Завершено» или
+ * победитель уже известен. Такая карточка открывается журналом событий, а разбор в ней только
+ * для чтения — сервер повторный разбор тоже не примет (409). */
+function isFinishedTender(tender: Tender): boolean {
+  return tender.status === "completed" || !!tender.winner?.name;
+}
+
+const FINISHED_LOCK = "Закупка завершена — повторный разбор недоступен, прошлый показан для справки.";
 
 type TabKey =
   | "overview"
@@ -201,7 +212,11 @@ export function TenderDetailPanel({
   expandable?: boolean;
 }) {
   const [tender, setTender] = useState<Tender>(initialTender);
-  const [activeTab, setActiveTab] = useState<TabKey>("overview");
+  // Завершённая закупка открывается журналом событий: что с ней происходило — главное, когда
+  // решать уже нечего (01.12.2026).
+  const [activeTab, setActiveTab] = useState<TabKey>(
+    isFinishedTender(initialTender) ? "events" : "overview",
+  );
   const [isTagPickerOpen, setIsTagPickerOpen] = useState(false);
   // Изменения закупки под наблюдением (12.11.2026, раздел 100 ARCHITECTURE.md): журнал и
   // зелёная точка у вкладки «Журнал событий», пока пользователь его не открыл.
@@ -302,8 +317,11 @@ export function TenderDetailPanel({
   // списку, список возвращает сюда новый объект с тем же id — и прежний эффект обнулял
   // документы, оценку и карточку, а их загрузчики, завязанные на `tender.id`, повторно не
   // срабатывали. При F5 карточка из базы приходит быстро и стирала уже загруженное.
+  // Вкладка, с которой открывается закупка, — через ref: эффект сброса завязан только на id.
+  const openingTab = useRef<TabKey>("overview");
+  openingTab.current = isFinishedTender(initialTender) ? "events" : "overview";
   useEffect(() => {
-    setActiveTab("overview");
+    setActiveTab(openingTab.current);
     setDocuments(null);
     setRequirements(null);
     setAnalysisJob(undefined);
@@ -565,8 +583,13 @@ export function TenderDetailPanel({
    * синхронно эти операции держали бы HTTP-запрос открытым десятки секунд, и закрытая
    * вкладка выглядела бы как «ничего не произошло».
    */
+  const finished = isFinishedTender(tender);
   const startJob = useCallback(
     async (kind: JobKindKey) => {
+      if (finished) {
+        setError(FINISHED_LOCK);
+        return;
+      }
       setRunningAction(kind);
       setError(null);
       setScoreError(null);
@@ -587,7 +610,7 @@ export function TenderDetailPanel({
         setRunningAction(null);
       }
     },
-    [tender.id],
+    [tender.id, finished],
   );
 
   useEffect(() => {
@@ -868,7 +891,15 @@ export function TenderDetailPanel({
   // «Дополнительно» и «Заявка» поменялись местами (замечание 13.10.2026): условия закупки
   // (обеспечение, сроки поставки, оплата) смотрят при каждом решении об участии, а заявку
   // готовят по малой доле закупок — ей хватает места в меню «Ещё».
-  const primaryTabs: { key: TabKey; label: string; badge?: number }[] = [
+  // У завершённой закупки «Журнал событий» — первой вкладкой, а не в меню «Ещё».
+  const eventsTab = {
+    key: "events" as TabKey,
+    label: "Журнал событий",
+    badge: (card?.tables?.events?.rows.length ?? 0) + (monitoring?.events.length ?? 0),
+    dot: hasNewEvents,
+  };
+  const primaryTabs: { key: TabKey; label: string; badge?: number; dot?: boolean }[] = [
+    ...(finished ? [eventsTab] : []),
     { key: "overview", label: "Основное" },
     { key: "documents", label: "Документы", badge: documents?.length },
     { key: "extra", label: "Дополнительно" },
@@ -891,6 +922,7 @@ export function TenderDetailPanel({
     { key: "application", label: "Заявка" },
     { key: "card", label: "Карточка закупки" },
     ...tableTabs
+      .filter((tab) => !(finished && tab.key === "events"))
       .filter(
         (tab) =>
           cardTable(tab.key) ||
@@ -1037,10 +1069,14 @@ export function TenderDetailPanel({
               items={[
                 {
                   key: "review",
-                  label: runningAction === "review" ? "Разбор идёт…" : "Разобрать закупку заново",
+                  label: finished
+                    ? "Разбор недоступен — закупка завершена"
+                    : runningAction === "review"
+                      ? "Разбор идёт…"
+                      : "Разобрать закупку заново",
                   icon: <Sparkles size={14} />,
-                  hint: REVIEW_HINT,
-                  disabled: runningAction !== null,
+                  hint: finished ? FINISHED_LOCK : REVIEW_HINT,
+                  disabled: finished || runningAction !== null,
                   onSelect: () => void startJob("review"),
                 },
                 {
@@ -1098,6 +1134,32 @@ export function TenderDetailPanel({
               {overall === null ? "AI-оценки нет" : `AI ${overall}%`}
             </span>
           </span>
+          {finished && (
+            <>
+              <span className="text-zinc-700">·</span>
+              <span
+                className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 font-medium text-amber-200"
+                title={
+                  tender.winner?.name
+                    ? `Победитель: ${tender.winner.name}${tender.winner.inn ? `, ИНН ${tender.winner.inn}` : ""}` +
+                      (tender.winner.price ? ` · ${formatPrice(tender.winner.price, tender.currency)}` : "") +
+                      (tender.winner.source_label ? ` (${tender.winner.source_label})` : "")
+                    : "Закупка завершена; победитель пока не известен — Сова проверяет реестр договоров ЕИС"
+                }
+              >
+                <Trophy size={11} />
+                Завершён
+              </span>
+              {tender.winner?.name && (
+                <span
+                  className={`max-w-[18rem] truncate ${tender.winner.is_ours ? "text-emerald-300" : "text-zinc-300"}`}
+                  title={tender.winner.name}
+                >
+                  {tender.winner.is_ours ? "Мы победили" : `Победил ${tender.winner.name}`}
+                </span>
+              )}
+            </>
+          )}
           <span className="text-zinc-700">·</span>
           <select
             value={tender.stage}
@@ -1172,6 +1234,7 @@ export function TenderDetailPanel({
                   }`}
                 >
                   {tab.label}
+                  {tab.dot && newEventsDot}
                   {tab.badge !== undefined && tab.badge > 0 && (
                     <span className="text-[11px] tabular-nums text-zinc-500">{tab.badge}</span>
                   )}
@@ -1312,6 +1375,7 @@ export function TenderDetailPanel({
               onRun={() =>
                 void startJob(score || tender.requirements_count > 0 ? "ai-score" : "review")
               }
+              locked={finished ? FINISHED_LOCK : null}
               onCancel={jobId ? () => void cancelRunningJob() : undefined}
               isCancelling={isCancellingJob}
               error={scoreError}
@@ -1332,6 +1396,7 @@ export function TenderDetailPanel({
             }
             onRun={() => void runExtraSections()}
             error={extraError}
+            locked={finished ? FINISHED_LOCK : null}
           />
         )}
 
@@ -1356,6 +1421,8 @@ export function TenderDetailPanel({
           />
         )}
 
+        {/* Завершённая закупка открывается здесь — итог (кто победил) первым. */}
+        {activeTab === "events" && finished && <WinnerBlock tender={tender} />}
         {activeTab === "events" && <TenderEventsJournal state={monitoring} />}
         {activeTab === "events" && <TenderGuaranteesRegistry tenderId={tender.id} />}
 

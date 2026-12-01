@@ -22,12 +22,15 @@ export function TenderExtraTab({
   isRunning,
   onRun,
   error,
+  locked = null,
 }: {
   data: TenderExtraSections | null;
   isLoading: boolean;
   isRunning: boolean;
   onRun: () => void;
   error: string | null;
+  /** Закупка завершена (01.12.2026): извлечённое показывается, заново — нельзя. */
+  locked?: string | null;
 }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
@@ -60,7 +63,8 @@ export function TenderExtraTab({
         </p>
         <button
           onClick={onRun}
-          disabled={isRunning}
+          disabled={isRunning || !!locked}
+          title={locked ?? undefined}
           className="flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
         >
           {isRunning ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}

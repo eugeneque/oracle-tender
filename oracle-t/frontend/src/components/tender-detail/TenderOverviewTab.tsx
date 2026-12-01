@@ -188,7 +188,7 @@ function isFinishedLike(tender: Tender): boolean {
  * Итог закупки (раздел «Завершённые», 01.12.2026): победитель из реестра договоров ЕИС или из
  * итогового протокола. Проверяет планировщик раз в час порцией; кнопка — проверить сейчас.
  */
-function WinnerBlock({ tender }: { tender: Tender }) {
+export function WinnerBlock({ tender }: { tender: Tender }) {
   const [winner, setWinner] = useState<TenderWinner | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
