@@ -969,8 +969,13 @@ def _build_conditions(filters: TenderFilters) -> list:
         # Е и Ё не различаются (14.10.2026): пользователь пишет «счетчик», а в наименовании
         # «счётчик» (или наоборот) — и закупка не находилась. Обе стороны приводятся к «е».
         # Каждое слово — в наименовании, заказчике или номере закупки (22.10.2026).
+        # Номер — и площадки, и реестровый ЕИС (01.12.2026): у закупок с коммерческих площадок
+        # `external_id` свой (RAD…, COM…, SBR…), а менеджер ищет по номеру ЕИС из Bitrix24 —
+        # 32616501618 не находился, хотя запись в базе была.
         haystack = _folded(
-            func.concat_ws(" ", Tender.title, Tender.customer_name, Tender.external_id)
+            func.concat_ws(
+                " ", Tender.title, Tender.customer_name, Tender.external_id, Tender.registry_number
+            )
         )
         for word in search_words(filters.search):
             conditions.append(haystack.ilike(f"%{word}%"))

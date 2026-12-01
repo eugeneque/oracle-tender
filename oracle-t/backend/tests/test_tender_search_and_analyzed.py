@@ -88,3 +88,15 @@ def test_analyzed_filter_counts_only_tenders_with_requirements(db_session):
     assert count_tenders(db_session, filters=TenderFilters(search=marker)) == 2
     only = list_tenders(db_session, filters=TenderFilters(search=marker, analyzed=True))
     assert [t.id for t in only] == [analyzed.id]
+
+
+def test_search_finds_platform_tender_by_eis_registry_number(db_session):
+    """01.12.2026: закупка с площадки (номер RAD…/COM…) не находилась по номеру ЕИС, который
+    менеджер берёт из Bitrix24, — поиск смотрел только в номер площадки."""
+
+    tender = _tender(db_session, "Поставка приборов учёта")
+    number = f"3{uuid.uuid4().int % 10**10:010d}"
+    tender.registry_number = number
+    db_session.flush()
+
+    assert tender.id in _found(db_session, number)
