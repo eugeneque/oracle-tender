@@ -34,8 +34,14 @@ import { useAuth } from "../context/useAuth";
 import { SPRING_SNAPPY, SPRING_SOFT } from "../utils/motion";
 
 /**
- * «Настройки» (редизайн 28.09.2026): вкладки сверху вместо ленты сворачиваемых блоков и
- * поиск по настройкам.
+ * «Настройки» (редизайн 28.09.2026): разделы вместо ленты сворачиваемых блоков и поиск по
+ * настройкам.
+ *
+ * 01.12.2026: строка вкладок сверху заменена колонкой разделов слева, сразу за боковой
+ * панелью (по образцу настроек с группами «Аккаунт / Подключения / …»). Вкладок стало
+ * девять, и в одну строку они не помещались — последние уезжали за край; в колонке они
+ * собраны в группы по смыслу и все видны сразу. Колонка и содержимое прокручиваются
+ * отдельно, поиск — вверху колонки.
  *
  * Раньше блоки стояли друг под другом, и чтобы добраться до ответственных по регионам,
  * приходилось листать мимо таблицы источников и профиля релевантности. Теперь каждый раздел —
@@ -56,23 +62,33 @@ type TabKey =
   | "matrix"
   | "interface";
 
+type TabGroup = "collect" | "selection" | "team" | "look";
+
 interface TabDef {
   key: TabKey;
   label: string;
   icon: LucideIcon;
+  group: TabGroup;
   adminOnly?: boolean;
 }
 
+const TAB_GROUPS: { key: TabGroup; label: string }[] = [
+  { key: "collect", label: "Сбор закупок" },
+  { key: "selection", label: "Отбор и анализ" },
+  { key: "team", label: "Команда" },
+  { key: "look", label: "Оформление" },
+];
+
 const TABS: TabDef[] = [
-  { key: "sources", label: "Источники", icon: Globe },
-  { key: "gosplan", label: "Госплан", icon: Landmark },
-  { key: "tenderplan", label: "Тендерплан", icon: Landmark },
-  { key: "relevance", label: "Отбор тендеров", icon: SlidersHorizontal },
-  { key: "credentials", label: "Доступы", icon: KeyRound, adminOnly: true },
-  { key: "regions", label: "Регионы", icon: MapPin, adminOnly: true },
-  { key: "feedback", label: "Ответы специалистов", icon: MessageSquareText },
-  { key: "matrix", label: "Пересчёт матрицы", icon: Calculator, adminOnly: true },
-  { key: "interface", label: "Интерфейс", icon: Palette },
+  { key: "sources", label: "Источники", icon: Globe, group: "collect" },
+  { key: "gosplan", label: "Госплан", icon: Landmark, group: "collect" },
+  { key: "tenderplan", label: "Тендерплан", icon: Landmark, group: "collect" },
+  { key: "credentials", label: "Доступы", icon: KeyRound, group: "collect", adminOnly: true },
+  { key: "relevance", label: "Отбор тендеров", icon: SlidersHorizontal, group: "selection" },
+  { key: "feedback", label: "Ответы специалистов", icon: MessageSquareText, group: "selection" },
+  { key: "matrix", label: "Пересчёт матрицы", icon: Calculator, group: "selection", adminOnly: true },
+  { key: "regions", label: "Регионы", icon: MapPin, group: "team", adminOnly: true },
+  { key: "interface", label: "Интерфейс", icon: Palette, group: "look" },
 ];
 
 interface SearchEntry {
@@ -251,10 +267,10 @@ function SettingsSearch({
   const showPanel = isOpen && query.trim() !== "";
 
   return (
-    <div className="relative w-full sm:w-80">
+    <div className="relative w-full">
       <Search
-        size={16}
-        className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-zinc-500"
+        size={15}
+        className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-500"
       />
       <input
         ref={inputRef}
@@ -266,9 +282,9 @@ function SettingsSearch({
         onFocus={() => setIsOpen(true)}
         onBlur={() => window.setTimeout(() => setIsOpen(false), 120)}
         onKeyDown={onKeyDown}
-        placeholder="Поиск по настройкам"
+        placeholder="Поиск"
         aria-label="Поиск по настройкам"
-        className="h-11 w-full rounded-full border border-white/[0.08] bg-white/[0.05] pl-11 pr-12 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-indigo-500/60 focus:bg-white/[0.07]"
+        className="h-10 w-full rounded-xl border border-white/[0.08] bg-white/[0.05] pl-10 pr-10 text-sm text-white placeholder-zinc-500 outline-none transition-colors focus:border-indigo-500/60 focus:bg-white/[0.07]"
       />
       {query ? (
         <button
@@ -279,7 +295,7 @@ function SettingsSearch({
           <X size={14} />
         </button>
       ) : (
-        <kbd className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 rounded-md border border-white/10 px-1.5 text-[11px] text-zinc-500">
+        <kbd className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-white/10 px-1.5 text-[11px] text-zinc-500">
           /
         </kbd>
       )}
@@ -291,7 +307,7 @@ function SettingsSearch({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={SPRING_SOFT}
-            className="absolute right-0 top-full z-30 mt-2 w-full min-w-[300px] overflow-hidden rounded-2xl border border-white/[0.1] bg-zinc-900 shadow-2xl sm:w-[420px]"
+            className="absolute left-0 top-full z-30 mt-2 w-[min(420px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/[0.1] bg-zinc-900 shadow-2xl"
           >
             {results.length === 0 ? (
               <div className="px-4 py-6 text-center text-sm text-zinc-500">
@@ -346,6 +362,9 @@ export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [sources, setSources] = useState<Source[]>([]);
   const [pendingAnchor, setPendingAnchor] = useState<string | null>(null);
+  // Содержимое прокручивается само (колонка разделов стоит на месте) — новый раздел
+  // открывается сверху.
+  const contentRef = useRef<HTMLDivElement>(null);
 
   const tabs = TABS.filter((tab) => isAdmin || !tab.adminOnly);
   const requested = searchParams.get("tab");
@@ -361,6 +380,10 @@ export function SettingsPage() {
   const selectTab = (key: TabKey) => {
     setSearchParams(key === "sources" ? {} : { tab: key }, { replace: true });
   };
+
+  useEffect(() => {
+    contentRef.current?.scrollTo({ top: 0 });
+  }, [activeTab]);
 
   // Карточка найденной настройки появляется после смены вкладки и загрузки её данных, поэтому
   // якорь ищется несколько раз, пока не найдётся (или пока не выйдет время).
@@ -388,67 +411,79 @@ export function SettingsPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-6xl px-6 py-8 sm:px-8">
-        <header className="mb-8 flex flex-wrap items-end justify-between gap-5">
-          <div>
-            <h1 className="text-4xl font-bold tracking-tight text-white">Настройки</h1>
-          </div>
+      <div className="flex h-full min-h-0 flex-col md:flex-row">
+        <aside className="shrink-0 border-b border-white/[0.06] px-4 pb-3 pt-6 no-scrollbar md:w-64 md:overflow-y-auto md:border-b-0 md:border-r md:pb-8">
+          <h1 className="mb-4 px-3 text-2xl font-bold tracking-tight text-white">Настройки</h1>
           <SettingsSearch isAdmin={isAdmin} sources={sources} onPick={handlePick} />
-        </header>
 
-        <nav
-          role="tablist"
-          aria-label="Разделы настроек"
-          className="mb-10 flex gap-1 overflow-x-auto border-b border-white/[0.08]"
-        >
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = tab.key === activeTab;
-            return (
-              <button
-                key={tab.key}
-                role="tab"
-                aria-selected={isActive}
-                onClick={() => selectTab(tab.key)}
-                className={`relative flex shrink-0 items-center gap-2 px-3.5 py-3.5 text-sm font-medium transition-colors ${
-                  isActive ? "text-white" : "text-zinc-500 hover:text-zinc-200"
-                }`}
-              >
-                <Icon size={15} />
-                {tab.label}
-                {isActive && (
-                  <motion.span
-                    layoutId="settings-tab-underline"
-                    transition={SPRING_SNAPPY}
-                    className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-indigo-400"
-                  />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeTab}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={{ duration: 0.18 }}
-            className="max-w-4xl pb-16"
+          <nav
+            role="tablist"
+            aria-label="Разделы настроек"
+            aria-orientation="vertical"
+            className="no-scrollbar mt-4 flex gap-1 overflow-x-auto md:mt-2 md:flex-col md:gap-0 md:overflow-visible"
           >
-            {activeTab === "sources" && <SourcesSection isAdmin={isAdmin} active />}
-            {(activeTab === "gosplan" || activeTab === "tenderplan") && (
-              <FeedChannelSection feed={activeTab} isAdmin={isAdmin} active />
-            )}
-            {activeTab === "relevance" && <RelevanceProfileSection isAdmin={isAdmin} />}
-            {activeTab === "credentials" && isAdmin && <CredentialsSection />}
-            {activeTab === "regions" && isAdmin && <RegionResponsiblesSection />}
-            {activeTab === "feedback" && <SpecialistFeedbackSection />}
-            {activeTab === "matrix" && isAdmin && <MatrixRecalcSection />}
-            {activeTab === "interface" && <InterfaceSection />}
-          </motion.div>
-        </AnimatePresence>
+            {TAB_GROUPS.map((group) => {
+              const groupTabs = tabs.filter((tab) => tab.group === group.key);
+              if (groupTabs.length === 0) return null;
+              return (
+                <div key={group.key} className="flex shrink-0 gap-1 md:flex-col md:gap-0.5">
+                  <div className="hidden px-3 pb-1.5 pt-5 text-xs font-medium text-zinc-500 md:block">
+                    {group.label}
+                  </div>
+                  {groupTabs.map((tab) => {
+                    const Icon = tab.icon;
+                    const isActive = tab.key === activeTab;
+                    return (
+                      <button
+                        key={tab.key}
+                        role="tab"
+                        aria-selected={isActive}
+                        onClick={() => selectTab(tab.key)}
+                        className={`relative flex h-9 shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl px-3 text-left text-sm font-medium transition-colors ${
+                          isActive ? "text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+                        }`}
+                      >
+                        {isActive && (
+                          <motion.span
+                            layoutId="settings-tab-pill"
+                            transition={SPRING_SNAPPY}
+                            className="absolute inset-0 rounded-xl bg-white/[0.07] ring-1 ring-inset ring-white/[0.06]"
+                          />
+                        )}
+                        <Icon size={15} className={`relative shrink-0 ${isActive ? "text-indigo-300" : "text-zinc-500"}`} />
+                        <span className="relative">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </nav>
+        </aside>
+
+        <div ref={contentRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18 }}
+              className="max-w-6xl px-6 pb-16 pt-8 lg:px-10"
+            >
+              {activeTab === "sources" && <SourcesSection isAdmin={isAdmin} active />}
+              {(activeTab === "gosplan" || activeTab === "tenderplan") && (
+                <FeedChannelSection feed={activeTab} isAdmin={isAdmin} active />
+              )}
+              {activeTab === "relevance" && <RelevanceProfileSection isAdmin={isAdmin} />}
+              {activeTab === "credentials" && isAdmin && <CredentialsSection />}
+              {activeTab === "regions" && isAdmin && <RegionResponsiblesSection />}
+              {activeTab === "feedback" && <SpecialistFeedbackSection />}
+              {activeTab === "matrix" && isAdmin && <MatrixRecalcSection />}
+              {activeTab === "interface" && <InterfaceSection />}
+            </motion.div>
+          </AnimatePresence>
+        </div>
       </div>
     </AppShell>
   );

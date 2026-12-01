@@ -8,6 +8,7 @@ import type { Slide, SlideTone } from "../../content/homeSlides";
 import { useAuth } from "../../context/useAuth";
 import { SPRING_SNAPPY, dropdownVariants, staggerContainer, staggerItem } from "../../utils/motion";
 import { NAV_GROUPS, isNavItemActive, visibleNavItems } from "./navConfig";
+import { useUpdatePulse } from "./updatePulse";
 import type { NavGroupKey, NavItem } from "./navConfig";
 import { WHATS_NEW_PATH } from "./WhatsNew";
 
@@ -169,6 +170,7 @@ function DropdownPanel({
   pathname: string;
   search: string;
 }) {
+  const updateAvailable = !!useUpdatePulse().pulse?.update_available;
   return (
     <div className="relative flex overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/95 shadow-2xl shadow-black/40 backdrop-blur-xl">
       {/* световая линия по верхней грани — как у меню учётной записи */}
@@ -201,7 +203,12 @@ function DropdownPanel({
                   <Icon size={17} />
                 </span>
                 <span className="min-w-0">
-                  <span className="block text-sm font-medium text-zinc-100">{item.label}</span>
+                  <span className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+                    {item.label}
+                    {item.to === "/system-update" && updateAvailable && (
+                      <span aria-label="Доступна новая версия" className="nav-signal-dot" />
+                    )}
+                  </span>
                   <span className="block truncate text-xs text-zinc-500">{item.hint}</span>
                 </span>
               </Link>

@@ -48,7 +48,7 @@ export function CompanyPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-6xl px-6 py-8 sm:px-8">
+      <div className="px-6 py-8 lg:px-10">
         <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <h1 className="text-4xl font-bold tracking-tight text-white">Моя компания</h1>
           <SegmentedControl<Tab>

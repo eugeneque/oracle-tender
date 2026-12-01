@@ -18,6 +18,7 @@ import { api, ApiError } from "../api/client";
 import type { SystemCommit, SystemUpdateCheck, SystemUpdateRun, SystemUpdateStatus } from "../api/types";
 import { AppShell } from "../components/AppShell";
 import { PageHeader } from "../components/PageHeader";
+import { refreshUpdatePulse } from "../components/nav/updatePulse";
 import { CHANGE_KIND_LABELS } from "../content/changelog";
 
 /**
@@ -146,6 +147,8 @@ export function SystemUpdatePage() {
     setError(null);
     try {
       setCheck(await api.post<SystemUpdateCheck>("/system/update/check"));
+      // Сверка обновила и «есть новая версия» на сервере — точка в меню подхватит сразу.
+      void refreshUpdatePulse();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось проверить обновления");
     } finally {
@@ -189,6 +192,8 @@ export function SystemUpdatePage() {
       setRun(next);
       setLaunchedHere(true);
       setConfirmForce(null);
+      // Блок с кругом в шапке появляется сразу, а не на следующем минутном опросе.
+      void refreshUpdatePulse();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось запустить обновление");
     } finally {
@@ -199,6 +204,7 @@ export function SystemUpdatePage() {
   const cancelRequest = async () => {
     try {
       setRun(await api.post<SystemUpdateRun>("/system/update/cancel"));
+      void refreshUpdatePulse();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось отменить запрос");
     }
@@ -211,9 +217,8 @@ export function SystemUpdatePage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-4xl px-8 py-8">
+      <div className="px-6 py-8 lg:px-10">
         <PageHeader
-          breadcrumb={["Sova", "Система", "Обновление"]}
           title="Обновление"
           icon={
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">

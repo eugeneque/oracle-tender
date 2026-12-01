@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import get_current_user, require_admin
 from app.db.session import get_db
 from app.models.log import LogLevel
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.services import system_update_service as svc
 from app.services.audit import log_action
 
@@ -26,6 +26,13 @@ def _fail(exc: svc.UpdateError) -> HTTPException:
 @router.get("/status")
 def get_status(_user: User = Depends(require_admin)) -> dict:
     return svc.get_status()
+
+
+@router.get("/pulse")
+def get_pulse(user: User = Depends(get_current_user)) -> dict:
+    """Для каркаса интерфейса — всем пользователям: идёт ли установка (блок с кругом в
+    шапке); администратору ещё и «есть новая версия» (точка у «Обновления» в меню)."""
+    return svc.pulse(is_admin=user.role == UserRole.ADMIN)
 
 
 @router.post("/check")

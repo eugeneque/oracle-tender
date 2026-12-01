@@ -36,7 +36,7 @@ export function AiSettingsPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-7xl px-6 py-8 sm:px-8">
+      <div className="px-6 py-8 lg:px-10">
         <header className="mb-8">
           <h1 className="text-4xl font-bold tracking-tight text-white">Модели ИИ</h1>
         </header>

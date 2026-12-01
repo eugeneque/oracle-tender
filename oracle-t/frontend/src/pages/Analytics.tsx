@@ -253,7 +253,6 @@ function TenderAnalytics() {
   return (
       <div>
         <PageHeader
-          breadcrumb={["Sova", "Аналитика", "Тендеры"]}
           title="Аналитика"
           icon={
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">
@@ -427,8 +426,9 @@ export function AnalyticsPage() {
   const tab = (TABS.find((t) => t.value === params.get("tab"))?.value ?? "tenders") as AnalyticsTab;
   return (
     <AppShell>
-      {/* Справочник — на всю ширину окна: его таблицы в колонке 1400px читались сжато (30.11.2026). */}
-      <div className={`mx-auto w-full py-8 ${tab === "dictionary" ? "px-6" : "max-w-[1400px] px-8"}`}>
+      {/* Все вкладки — на всю ширину окна: справочник с 30.11.2026 (таблицы в колонке 1400px
+          читались сжато), остальные — с 01.12.2026, вместе со всеми страницами Sova. */}
+      <div className="w-full px-6 py-8 lg:px-10">
         <div className="mb-6">
           <SegmentedControl<AnalyticsTab>
             value={tab}
@@ -442,7 +442,6 @@ export function AnalyticsPage() {
         ) : (
           <>
             <PageHeader
-              breadcrumb={["Sova", "Аналитика", tab === "market" ? "Рынок ПУ" : "Справочник рынка ПУ"]}
               title={tab === "market" ? "Рынок приборов учёта электроэнергии" : "Справочник рынка ПУ"}
               icon={
                 <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">

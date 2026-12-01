@@ -26,6 +26,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -386,13 +388,13 @@ def check() -> dict[str, Any]:
     base.update({"current": current, "remote": remote})
 
     if current and current["sha"] == remote["sha"]:
-        return {**base, "state": "up_to_date"}
+        return _remember_check({**base, "state": "up_to_date"})
 
     def is_ancestor(a: str, b: str) -> bool:
         return _run(["git", "-C", str(root_dir()), "merge-base", "--is-ancestor", a, b]).returncode == 0
 
     if current and is_ancestor(remote["sha"], current["sha"]):
-        return {**base, "state": "ahead"}
+        return _remember_check({**base, "state": "ahead"})
 
     local_ref = current["sha"] if current else None
     commits: list[dict[str, str]] = []
@@ -417,7 +419,7 @@ def check() -> dict[str, Any]:
         "scripts": any(f in {"install.sh", "update.sh"} for f in files),
     }
     releases = new_releases(_show(local_ref, CHANGELOG_PATH) if local_ref else "", _show(remote["sha"], CHANGELOG_PATH))
-    return {
+    result = {
         **base,
         "state": "diverged" if diverged else "available",
         "commits": commits,
@@ -428,6 +430,8 @@ def check() -> dict[str, Any]:
         "dependencies": deps,
         "releases": releases,
     }
+    _remember_check(result)
+    return result
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -466,3 +470,92 @@ def cancel_request() -> dict[str, Any]:
     except FileNotFoundError:
         pass
     return run_info()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+#  «Пульс» для каркаса интерфейса
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# 01.12.2026: о ходе установки должны знать все пользователи (блок с кругом в шапке), а
+# администратор — видеть, что вышла новая версия (точка у «Обновления» в меню). Страница
+# «Обновление» тяжёлая (update.sh --check ходит на GitHub до двух минут), поэтому каркас
+# опрашивает лёгкий /pulse: состояние запуска читается из файлов, а наличие новой версии —
+# из памяти процесса. Свежесть памяти поддерживает фоновая проверка не чаще раза в час,
+# которую запускает сам опрос администратора; любая проверка со страницы её тоже обновляет.
+
+PULSE_CHECK_TTL_SECONDS = 60 * 60
+
+_pulse_lock = threading.Lock()
+_pulse_cache: dict[str, Any] = {"at": 0.0, "available": None, "remote": None, "head": None}
+_pulse_checking = False
+
+
+def _remember_check(result: dict[str, Any]) -> dict[str, Any]:
+    state = result.get("state")
+    if state != "error":
+        current = result.get("current") or {}
+        with _pulse_lock:
+            _pulse_cache.update(
+                at=time.monotonic(),
+                available=state in {"available", "diverged"},
+                remote=result.get("remote"),
+                head=current.get("sha"),
+            )
+    return result
+
+
+def _background_check() -> None:
+    global _pulse_checking
+    try:
+        check()
+    except Exception:  # noqa: BLE001 — фоновая сверка не должна ронять ничего, страница покажет ошибку сама
+        with _pulse_lock:
+            _pulse_cache["at"] = time.monotonic()  # не долбить GitHub каждые полминуты при сбое
+    finally:
+        with _pulse_lock:
+            _pulse_checking = False
+
+
+def _head_sha() -> str | None:
+    try:
+        return _git("rev-parse", "HEAD").strip() or None
+    except UpdateError:
+        return None
+
+
+def pulse(*, is_admin: bool) -> dict[str, Any]:
+    """Короткое состояние для шапки и меню: идёт ли установка и (только админу) есть ли
+    новая версия. Без журнала и без обращения к GitHub в самом запросе."""
+
+    global _pulse_checking
+    info = run_info()
+    payload: dict[str, Any] = {
+        "state": info["state"],
+        "started_at": info["started_at"],
+        "queued_at": info["queued_at"],
+        "finished_at": info["finished_at"],
+        "result": info["result"],
+        "update_available": None,
+        "remote": None,
+    }
+    if not is_admin or detect_mode() == "unavailable":
+        return payload
+
+    active = info["state"] in {"queued", "running"}
+    with _pulse_lock:
+        cache = dict(_pulse_cache)
+        stale = time.monotonic() - cache["at"] > PULSE_CHECK_TTL_SECONDS or cache["available"] is None
+        start = stale and not active and not _pulse_checking
+        if start:
+            _pulse_checking = True
+    if start:
+        threading.Thread(target=_background_check, name="update-pulse-check", daemon=True).start()
+
+    available = cache["available"]
+    # Версию могли поставить из консоли: запомненное «есть новая» относится к старому HEAD.
+    if available and cache["head"] and cache["head"] != _head_sha():
+        remote = cache["remote"] or {}
+        available = remote.get("sha") != _head_sha()
+    payload["update_available"] = bool(available) and not active
+    payload["remote"] = cache["remote"] if payload["update_available"] else None
+    return payload

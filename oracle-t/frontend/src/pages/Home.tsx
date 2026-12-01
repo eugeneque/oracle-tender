@@ -91,7 +91,7 @@ export function HomePage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-6xl px-8 py-10">
+      <div className="px-6 py-8 lg:px-10">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-6">
           <div>
             <div className="text-sm text-zinc-500">

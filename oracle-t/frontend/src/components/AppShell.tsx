@@ -13,7 +13,10 @@ import { HeaderNav } from "./nav/HeaderNav";
 import { NotificationCenter } from "./nav/NotificationCenter";
 import { PageHeaderSlotContext } from "./nav/pageHeaderSlotContext";
 import { CommandPalette } from "./nav/CommandPalette";
+import { SectionTitle } from "./nav/SectionTitle";
 import { SidebarNavLink } from "./nav/SidebarNavLink";
+import { UpdateProgress } from "./nav/UpdateProgress";
+import { useUpdatePulse } from "./nav/updatePulse";
 import { WhatsNewPill } from "./nav/WhatsNew";
 import { NAV_GROUPS, isNavItemActive, visibleNavItems } from "./nav/navConfig";
 import type { NavItem } from "./nav/navConfig";
@@ -86,6 +89,7 @@ export function AppLayout() {
           </LayoutGroup>
           {slot}
           <div className="ml-auto flex items-center gap-4">
+            <UpdateProgress />
             <NotificationCenter />
             <WhatsNewPill />
             <AccountMenu />
@@ -101,9 +105,11 @@ export function AppLayout() {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="z-30 flex h-16 shrink-0 items-center gap-4 border-b border-white/[0.05] bg-zinc-950/80 px-6 backdrop-blur">
+          <SectionTitle />
           {slot}
           {/* Учётная запись — карточкой внизу боковой панели (23.10.2026). */}
           <div className="ml-auto flex items-center gap-4">
+            <UpdateProgress />
             <NotificationCenter />
           </div>
         </header>
@@ -132,6 +138,8 @@ function Sidebar() {
   const { pathname, search } = useLocation();
   const [isCollapsed, setIsCollapsed] = useState(readCollapsed);
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  // Точка у «Обновления»: на GitHub есть новая версия (приходит только администратору).
+  const updateAvailable = !!useUpdatePulse().pulse?.update_available;
 
   const toggle = () => {
     setIsCollapsed((prev) => {
@@ -196,6 +204,7 @@ function Sidebar() {
             icon={item.icon}
             isActive={isActive}
             collapsed={isCollapsed}
+            dot={item.to === "/system-update" && updateAvailable ? "Доступна новая версия" : undefined}
             // место под стрелку группы, чтобы длинная подпись не уходила под неё
             trailing={children.length > 0 ? <span className="w-6" /> : undefined}
           />

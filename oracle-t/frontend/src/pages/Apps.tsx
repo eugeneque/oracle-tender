@@ -113,7 +113,7 @@ export function AppsPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-6xl px-6 py-8 sm:px-8">
+      <div className="px-6 py-8 lg:px-10">
         <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <h1 className="text-4xl font-bold tracking-tight text-white">
             Приложения
@@ -224,7 +224,7 @@ export function AppDetailPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-5xl px-6 py-8 sm:px-8">
+      <div className="px-6 py-8 lg:px-10">
         <Link
           to="/apps"
           className="mb-6 inline-flex items-center gap-1.5 text-sm text-zinc-500 transition-colors hover:text-zinc-200"

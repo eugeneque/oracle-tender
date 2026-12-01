@@ -60,7 +60,7 @@ export function ChangelogPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-4xl px-6 py-10 sm:px-8">
+      <div className="px-6 py-8 lg:px-10">
         <div className="mb-8 flex flex-wrap items-end justify-between gap-6">
           <div>
             <div className="flex items-center gap-2 text-sm text-zinc-500">
@@ -113,7 +113,8 @@ export function ChangelogPage() {
                     }`}
                   />
                   <h2 className="text-lg font-semibold tracking-tight text-zinc-100">{release.title}</h2>
-                  <ul className="mt-3 space-y-2.5">
+                  {/* Страница во всю ширину (01.12.2026), а строки пунктов — читаемой длины. */}
+                  <ul className="mt-3 max-w-[90ch] space-y-2.5">
                     {release.items.map((item, itemIndex) => (
                       <li key={itemIndex} className="flex gap-3 text-sm leading-relaxed text-zinc-300">
                         <span

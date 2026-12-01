@@ -109,3 +109,40 @@ def test_running_state_without_live_service_is_interrupted(root, monkeypatch):
     (root / "update-web.state").write_text("state=running\n")
     monkeypatch.setattr(svc, "_systemctl", lambda *args: "inactive")
     assert svc.run_info()["state"] == "interrupted"
+
+
+@pytest.fixture
+def fresh_pulse(monkeypatch):
+    monkeypatch.setattr(svc, "_pulse_cache", {"at": 0.0, "available": None, "remote": None, "head": None})
+    monkeypatch.setattr(svc, "_pulse_checking", False)
+    monkeypatch.setattr(svc, "detect_mode", lambda: "server")
+
+
+def test_pulse_hides_availability_from_regular_users(root, fresh_pulse, monkeypatch):
+    started = []
+    monkeypatch.setattr(svc.threading, "Thread", lambda **kw: started.append(kw) or type("T", (), {"start": lambda self: None})())
+    (root / "update-web.state").write_text("state=running\nstarted=2026-12-01T10:00:00+03:00\n")
+    monkeypatch.setattr(svc, "_systemctl", lambda *args: "active")
+    pulse = svc.pulse(is_admin=False)
+    assert pulse["state"] == "running"
+    assert pulse["started_at"] == "2026-12-01T10:00:00+03:00"
+    assert pulse["update_available"] is None
+    assert started == []  # обычный пользователь GitHub не дёргает
+
+
+def test_pulse_admin_uses_cached_check_and_starts_background_once(root, fresh_pulse, monkeypatch):
+    started = []
+    monkeypatch.setattr(svc.threading, "Thread", lambda **kw: started.append(kw) or type("T", (), {"start": lambda self: None})())
+    monkeypatch.setattr(svc, "_head_sha", lambda: "aaa")
+    assert svc.pulse(is_admin=True)["update_available"] is False
+    assert svc.pulse(is_admin=True)["update_available"] is False
+    assert len(started) == 1  # вторая сверка не запускается, пока идёт первая
+
+    svc._remember_check({"state": "available", "current": {"sha": "aaa"}, "remote": {"sha": "bbb", "short": "bbb"}})
+    pulse = svc.pulse(is_admin=True)
+    assert pulse["update_available"] is True
+    assert pulse["remote"]["short"] == "bbb"
+
+    # Версию поставили из консоли — точка гаснет без новой сверки.
+    monkeypatch.setattr(svc, "_head_sha", lambda: "bbb")
+    assert svc.pulse(is_admin=True)["update_available"] is False

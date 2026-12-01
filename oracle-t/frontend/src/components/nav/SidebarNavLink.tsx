@@ -22,6 +22,7 @@ export function SidebarNavLink({
   collapsed,
   nested = false,
   trailing,
+  dot,
 }: {
   to: string;
   label: string;
@@ -30,11 +31,13 @@ export function SidebarNavLink({
   collapsed: boolean;
   nested?: boolean;
   trailing?: ReactNode;
+  /** Мягко мигающая точка-сигнал (01.12.2026: новая версия у «Обновления»); текст — подсказка. */
+  dot?: string;
 }) {
   return (
     <Link
       to={to}
-      title={label}
+      title={dot ? `${label} — ${dot.toLowerCase()}` : label}
       className={`group/link relative flex w-full min-w-0 items-center gap-3 whitespace-nowrap font-medium transition-[color,background-color,transform] duration-200 active:scale-[0.98] ${
         nested ? "h-[var(--nav-sub)] rounded-xl px-2.5 text-[13px]" : "h-[var(--nav-item)] rounded-2xl px-[13px] text-sm"
       } ${isActive ? "text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"}`}
@@ -53,6 +56,12 @@ export function SidebarNavLink({
         }`}
       />
       {!collapsed && <span className="relative min-w-0 flex-1 truncate">{label}</span>}
+      {dot && (
+        <span
+          aria-label={dot}
+          className={`nav-signal-dot ${collapsed ? "absolute left-[30px] top-[9px]" : "relative mr-1 shrink-0"}`}
+        />
+      )}
       {!collapsed && trailing && <span className="relative flex shrink-0 items-center">{trailing}</span>}
     </Link>
   );

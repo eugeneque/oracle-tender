@@ -2751,3 +2751,15 @@ export interface SystemUpdateCheck {
   dependencies?: { python: boolean; npm: boolean; scripts: boolean };
   releases?: SystemUpdateRelease[];
 }
+
+/** Лёгкое состояние обновления для шапки и меню (GET /system/update/pulse, 01.12.2026). */
+export interface SystemUpdatePulse {
+  state: SystemUpdateRunState;
+  started_at: string | null;
+  queued_at: string | null;
+  finished_at: string | null;
+  result: SystemUpdateRun["result"];
+  /** Только администратору: на GitHub есть новая версия. У остальных — null. */
+  update_available: boolean | null;
+  remote: SystemCommit | null;
+}

@@ -796,3 +796,32 @@ html.theme-switching *::after {
 .mira-glow[data-mood="error"] {
   background: radial-gradient(60% 100% at 12% 0%, rgb(239 68 68 / 0.06), transparent 70%);
 }
+
+/* Сигнальная точка в меню (01.12.2026: новая версия у «Обновления»). Мягкое дыхание
+   ореола вместо резкого мигания — заметно, но не дёргает глаз. */
+.nav-signal-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: rgb(var(--c-indigo-400, 129 140 248));
+  animation: nav-signal-breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes nav-signal-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgb(var(--c-indigo-400, 129 140 248) / 0.5);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 0 4px rgb(var(--c-indigo-400, 129 140 248) / 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-signal-dot {
+    animation: none;
+  }
+}

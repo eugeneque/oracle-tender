@@ -471,9 +471,8 @@ export function CatalogPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto max-w-7xl px-8 py-8">
+      <div className="px-6 py-8 lg:px-10">
         <PageHeader
-          breadcrumb={["Sova", "Каталог продукции"]}
           title="Каталог продукции"
           icon={
             <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">

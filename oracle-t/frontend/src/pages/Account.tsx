@@ -133,7 +133,6 @@ export function AccountPage() {
     <AppShell>
       <div className="px-8 pb-10 pt-6">
         <PageHeader
-          breadcrumb={["Sova", "Учётная запись"]}
           title="Учётная запись"
           icon={
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-400">
