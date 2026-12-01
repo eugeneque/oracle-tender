@@ -35,7 +35,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from loguru import logger
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.tender import Tender, TenderStatus
@@ -100,22 +100,50 @@ def _eis_number(tender: Tender) -> str | None:
     return digits if len(digits) in (11, 19) else None
 
 
+def _card_has_contract():
+    """Во вкладке «Сведения о договорах» карточки ЕИС уже есть договор (223-ФЗ): победитель
+    почти наверняка найдётся — такие закупки проверяются первыми."""
+
+    from app.models.tender_card import TenderCard
+
+    return (
+        select(TenderCard.tender_id)
+        .where(
+            TenderCard.tender_id == Tender.id,
+            func.jsonb_array_length(
+                func.coalesce(TenderCard.payload["tables"]["contracts"]["rows"], func.jsonb("[]"))
+            )
+            > 0,
+        )
+        .exists()
+    )
+
+
 def candidates(db: Session, *, limit: int, now: datetime | None = None) -> list[Tender]:
-    """Закупки, которым пора проверить итог: сперва ни разу не проверенные, свежие первыми."""
+    """Закупки, которым пора проверить итог.
+
+    Порядок (исправлено 01.12.2026 — за первый день не нашлось ни одного победителя):
+    сначала ни разу не проверенные; среди них — с договором в карточке ЕИС, потом со статусом
+    «Завершено», потом остальные с прошедшим сроком подачи; внутри — свежие первыми. Раньше
+    первыми шли закупки, у которых срок подачи истёк три дня назад: договор по ним ещё не
+    заключён, и проход за проходом тратился впустую.
+
+    Возраст: завершённые закупки проверяются хоть раз в любом возрасте — раньше закупки
+    старше `GIVE_UP_AFTER` в проверку не попадали вовсе, а это 681 из 809 закупок с уже
+    заключённым договором на локальной базе. Повторы без договора — только в пределах
+    `GIVE_UP_AFTER` (см. `check`)."""
 
     now = now or datetime.now(timezone.utc)
+    winner = TenderWinner.__table__
+    never_checked = winner.c.tender_id.is_(None)
     deadline_passed = and_(
         Tender.application_end.is_not(None),
         Tender.application_end < now - AFTER_DEADLINE,
-        Tender.application_end > now - GIVE_UP_AFTER,
     )
-    completed_recently = and_(
-        Tender.status == TenderStatus.COMPLETED.value,
-        or_(
-            Tender.application_end > now - GIVE_UP_AFTER,
-            and_(Tender.application_end.is_(None), Tender.publish_date > (now - GIVE_UP_AFTER).date()),
-        ),
-    )
+    completed = Tender.status == TenderStatus.COMPLETED.value
+    has_contract = _card_has_contract()
+    # Старые закупки без договора — только первая проверка: повторять их незачем.
+    young = or_(Tender.application_end.is_(None), Tender.application_end > now - GIVE_UP_AFTER)
     # Чужие для нас закупки (счётчики банкнот) ЕИС опрашивать незачем: только прошедшие
     # отбор профилями и не отвергнутые моделью, либо те, где человек уже что-то решил.
     interesting = or_(
@@ -123,7 +151,7 @@ def candidates(db: Session, *, limit: int, now: datetime | None = None) -> list[
         Tender.ai_relevant.is_(True),
         Tender.stage != "ai_selected",
     )
-    winner = TenderWinner.__table__
+    priority = case((has_contract, 0), (completed, 1), else_=2)
     query = (
         select(Tender)
         .outerjoin(winner, winner.c.tender_id == Tender.id)
@@ -131,11 +159,18 @@ def candidates(db: Session, *, limit: int, now: datetime | None = None) -> list[
             or_(Tender.analysis_tender_id.is_(None), Tender.analysis_tender_id == Tender.id),
             _EIS_NUMBER_SQL.in_((11, 19)),
             Tender.status.is_distinct_from(TenderStatus.CANCELLED.value),
-            or_(deadline_passed, completed_recently),
+            or_(deadline_passed, completed, has_contract),
             interesting,
-            or_(winner.c.tender_id.is_(None), winner.c.next_check_at <= now),
+            or_(
+                never_checked,
+                and_(winner.c.next_check_at <= now, or_(young, winner.c.last_error.is_not(None))),
+            ),
         )
-        .order_by(winner.c.checked_at.asc().nulls_first(), Tender.application_end.desc().nulls_last())
+        .order_by(
+            winner.c.checked_at.asc().nulls_first(),
+            priority,
+            Tender.application_end.desc().nulls_last(),
+        )
         .limit(limit)
     )
     return list(db.scalars(query))
@@ -212,7 +247,25 @@ def _fetched_contract(db: Session, tender: Tender, number: str) -> dict[str, Any
         if not known:
             return None
     entry = eis_registries.fetch_winner_contract(number, law, known)
-    return _from_contract(entry) if entry else None
+    if entry:
+        return _from_contract(entry)
+    if law == "44":
+        # Запасной путь 44-ФЗ: вкладка «Результаты определения поставщика» извещения
+        # (`eis_results`) — если поиск в реестре контрактов по номеру закупки ничего не дал.
+        from app.adapters.eis_results import fetch_outcome
+
+        outcome = fetch_outcome(number)
+        if outcome.winner_name:
+            return {
+                "winner_name": outcome.winner_name[:2000],
+                "winner_inn": None,
+                "winner_price": _money(outcome.contract_value),
+                "source": WinnerSource.CONTRACT,
+                "contract_number": outcome.contract_registry_number,
+                "concluded_on": None,
+                "source_url": outcome.source_url,
+            }
+    return None
 
 
 def _from_protocols(db: Session, tender: Tender) -> dict[str, Any] | None:
@@ -314,7 +367,11 @@ def check(db: Session, tender: Tender, *, fetch: bool = True, now: datetime | No
         row.next_check_at = None
     elif fetch:
         deadline = subject.application_end
-        if deadline is not None and deadline < now - GIVE_UP_AFTER:
+        if error is not None:
+            # ЕИС не ответила — это не «договора нет»: повтор через сутки в любом возрасте,
+            # но не бесконечно.
+            row.next_check_at = now + timedelta(days=1) if row.attempts < 10 else None
+        elif deadline is not None and deadline < now - GIVE_UP_AFTER:
             row.next_check_at = None
         else:
             row.next_check_at = _next_check(row.attempts, now)
@@ -332,10 +389,16 @@ def after_protocols(db: Session, tender: Tender) -> None:
         logger.warning(f"Победитель из протоколов не записан: {exc}")
 
 
-def run(db: Session, *, limit: int = DEFAULT_LIMIT) -> dict[str, int]:
-    """Проход планировщика: `limit` закупок за раз, чтобы не нагружать ЕИС."""
+def run(db: Session, *, limit: int = DEFAULT_LIMIT, verbose: bool = False) -> dict[str, int]:
+    """Проход планировщика: `limit` закупок за раз, чтобы не нагружать ЕИС. Итог — в журнал
+    операций (компонент `tender_winners`): по нему видно, работает ли поиск на сервере и
+    что отвечает ЕИС (01.12.2026 — без журнала «ни одного победителя» было не объяснить)."""
+
+    from app.models.log import LogLevel
+    from app.services.audit import log_action
 
     checked = found = failed = 0
+    errors: list[str] = []
     for tender in candidates(db, limit=limit):
         try:
             row = check(db, tender)
@@ -347,9 +410,50 @@ def run(db: Session, *, limit: int = DEFAULT_LIMIT) -> dict[str, int]:
         checked += 1
         if row is not None and row.last_error:
             failed += 1
+            errors.append(f"{tender.registry_number or tender.external_id}: {row.last_error}")
         if row is not None and row.winner_name:
             found += 1
+        if verbose:
+            print(
+                f"{tender.registry_number or tender.external_id}\t{tender.status}\t"
+                f"{(row.winner_name if row else None) or '—'}\t{(row.source if row else None) or ''}\t"
+                f"{(row.last_error if row else None) or ''}"
+            )
+    if checked:
+        log_action(
+            db,
+            component="tender_winners",
+            action="check_winners",
+            result="error" if failed and not found else "success",
+            level=LogLevel.WARNING if failed else LogLevel.INFO,
+            details=(
+                f"Проверено закупок {checked}, победитель найден {found}, ЕИС не ответила {failed}"
+                + (f". Первая ошибка — {errors[0][:500]}" if errors else "")
+            ),
+        )
+        db.commit()
     return {"checked": checked, "found": found, "failed": failed}
+
+
+if __name__ == "__main__":
+    # Ручной прогон на сервере: python -m app.services.tender_winner_service --limit 20
+    import argparse
+
+    from app.db.session import SessionLocal
+
+    parser = argparse.ArgumentParser(description="Победители завершённых закупок (раздел 148)")
+    parser.add_argument("--limit", type=int, default=20)
+    parser.add_argument("--dry-run", action="store_true", help="только показать, кого проверим")
+    args = parser.parse_args()
+    session = SessionLocal()
+    try:
+        if args.dry_run:
+            for item in candidates(session, limit=args.limit):
+                print(f"{item.registry_number or item.external_id}\t{item.status}\t{item.application_end}")
+        else:
+            print(run(session, limit=args.limit, verbose=True))
+    finally:
+        session.close()
 
 
 # --- чтение -----------------------------------------------------------------------------------

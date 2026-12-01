@@ -97,9 +97,9 @@ class Settings(BaseSettings):
     customer_inn_lookup_enabled: bool = True
     customer_inn_lookup_limit: int = 40
     # Раздел «Завершённые» (раздел 148): победители завершённых закупок из реестра договоров
-    # ЕИС — раз в час, не больше стольких закупок за проход (2–3 страницы ЕИС на закупку).
+    # ЕИС — раз в полчаса, не больше стольких закупок за проход (2–3 страницы ЕИС на закупку).
     tender_winners_enabled: bool = True
-    tender_winners_limit: int = 40
+    tender_winners_limit: int = 60
 
     # Новая документация у закупки под наблюдением (раздел 118): повторный полный разбор и полная
     # выгрузка в Bitrix24. Расходует токены ИИ, поэтому отключается `MONITOR_AUTO_REANALYZE=false`.

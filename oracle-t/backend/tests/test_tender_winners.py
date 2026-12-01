@@ -77,7 +77,22 @@ def eis(monkeypatch):
         return answer["value"]
 
     monkeypatch.setattr(eis_registries, "fetch_winner_contract", fake)
-    return type("Eis", (), {"calls": calls, "answer": answer})
+    # Запасной путь 44-ФЗ — вкладка результатов извещения; по умолчанию победителя там нет.
+    from app.adapters import eis_results
+
+    outcome = {"winner": None}
+
+    def fake_outcome(number):
+        return eis_results.PurchaseOutcome(
+            registry_number=number,
+            winner_name=outcome["winner"],
+            contract_value=None,
+            contract_registry_number=None,
+            source_url=f"https://zakupki.gov.ru/results?regNumber={number}",
+        )
+
+    monkeypatch.setattr(eis_results, "fetch_outcome", fake_outcome)
+    return type("Eis", (), {"calls": calls, "answer": answer, "outcome": outcome})
 
 
 def test_contract_winner_is_recorded_and_closes_the_tender(db_session, eis):
@@ -186,8 +201,47 @@ def test_candidates_skip_foreign_cancelled_open_and_non_eis(db_session, eis):
 
     ids = {t.id for t in service.candidates(db_session, limit=10_000, now=NOW)}
 
-    assert {due.id, human.id} <= ids
-    assert not ids & {foreign.id, ai_rejected.id, cancelled.id, still_open.id, commercial.id, too_old.id}
+    assert {due.id, human.id, too_old.id} <= ids
+    assert not ids & {foreign.id, ai_rejected.id, cancelled.id, still_open.id, commercial.id}
+
+    # Старая закупка проверяется один раз: без договора повторов нет.
+    service.check(db_session, too_old, now=NOW)
+    later = {t.id for t in service.candidates(db_session, limit=10_000, now=NOW + timedelta(days=30))}
+    assert too_old.id not in later
+
+
+def test_tenders_with_contract_in_card_go_first(db_session, eis):
+    """Первыми проверяются закупки, у которых в карточке ЕИС уже есть договор, потом
+    «Завершено», потом просто с прошедшим сроком: свежие без договора — в конце."""
+
+    from app.models.tender_card import TenderCard
+
+    source = _source(db_session)
+    fresh = _tender(db_session, source, application_end=NOW - timedelta(days=4))
+    completed = _tender(db_session, source, status="completed", application_end=NOW - timedelta(days=200))
+    with_contract = _tender(db_session, source, registry_number="32616540101", application_end=NOW - timedelta(days=300))
+    db_session.add(
+        TenderCard(
+            tender_id=with_contract.id,
+            payload={"tables": {"contracts": {"rows": [["Договор №52702032110260001340000", "1", "Действующая", ""]]}}},
+        )
+    )
+    db_session.flush()
+
+    order = [t.id for t in service.candidates(db_session, limit=10_000, now=NOW)]
+
+    assert order.index(with_contract.id) < order.index(completed.id) < order.index(fresh.id)
+
+
+def test_old_tender_is_retried_after_eis_failure(db_session, eis):
+    source = _source(db_session)
+    old = _tender(db_session, source, status="completed", application_end=NOW - timedelta(days=300))
+    eis.answer["value"] = eis_registries.EisRegistryError("ЕИС ответил HTTP 503")
+
+    row = service.check(db_session, old, now=NOW)
+
+    assert row.next_check_at == NOW + timedelta(days=1)
+    assert old.id in {t.id for t in service.candidates(db_session, limit=10_000, now=NOW + timedelta(days=1))}
 
 
 def test_twin_records_share_the_winner_in_the_list(db_session, eis):
@@ -257,3 +311,16 @@ def test_finished_tender_cannot_be_reviewed_again(client, admin_token):
     )
     assert response.status_code == 409
     assert client.get(f"/tenders/{finished_id}/ai-score", headers=headers).status_code == 200
+
+
+def test_44_falls_back_to_results_tab(db_session, eis):
+    """44-ФЗ: реестр контрактов по номеру закупки ничего не дал — победитель с вкладки
+    «Результаты определения поставщика» извещения."""
+
+    tender = _tender(db_session, _source(db_session))
+    eis.outcome["winner"] = "ООО «Энергоучёт»"
+
+    row = service.check(db_session, tender, now=NOW)
+
+    assert row.winner_name == "ООО «Энергоучёт»"
+    assert row.source == WinnerSource.CONTRACT

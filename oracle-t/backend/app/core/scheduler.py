@@ -719,11 +719,11 @@ def start_scheduler() -> BackgroundScheduler | None:
         id="tender_monitoring",
         replace_existing=True,
     )
-    # Победители завершённых закупок — раз в час порцией: договор заключают через недели после
-    # итогов, чаще проверять нечего, а одним проходом все закупки — лишняя нагрузка на ЕИС.
+    # Победители завершённых закупок — раз в полчаса порцией: одним проходом все закупки —
+    # лишняя нагрузка на ЕИС, а раз в час по 40 первая проверка тысяч завершённых шла бы неделями.
     scheduler.add_job(
         _run_tender_winners_job,
-        IntervalTrigger(hours=1),
+        IntervalTrigger(minutes=30),
         id="tender_winners",
         replace_existing=True,
     )
