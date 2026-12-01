@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Ban,
@@ -163,8 +163,16 @@ function loadProfileSelection(): Partial<TendersFilters> {
       localStorage.removeItem(PROFILE_SELECTION_KEY);
       return {};
     }
+    const ids = saved.ids.filter((id): id is string => typeof id === "string");
+    // Пустой выбор («Без профилей») не восстанавливается (01.12.2026): он остаётся после
+    // «Искать во всех закупках», и страница неделю открывалась без отбора — тысячи чужих
+    // закупок, а человек не понимал, что поменялось.
+    if (ids.length === 0) {
+      localStorage.removeItem(PROFILE_SELECTION_KEY);
+      return {};
+    }
     return {
-      relevanceProfileIds: saved.ids.filter((id): id is string => typeof id === "string"),
+      relevanceProfileIds: ids,
       relevanceProfileMode: saved.mode === "all" ? "all" : "any",
     };
   } catch {
@@ -174,7 +182,8 @@ function loadProfileSelection(): Partial<TendersFilters> {
 
 function saveProfileSelection(ids: string[] | null, mode: "any" | "all"): void {
   try {
-    if (ids === null) localStorage.removeItem(PROFILE_SELECTION_KEY);
+    // «Без профилей» ([]) не хранится — см. `loadProfileSelection`.
+    if (ids === null || ids.length === 0) localStorage.removeItem(PROFILE_SELECTION_KEY);
     else localStorage.setItem(PROFILE_SELECTION_KEY, JSON.stringify({ ids, mode, at: Date.now() }));
   } catch {
     // не сохранили — выбор действует до перезагрузки
@@ -1392,12 +1401,20 @@ export function TendersPage() {
     direction: "desc",
   });
 
+  // Номер последнего запроса списка, доски и воронки (01.12.2026): ответ на устаревший запрос
+  // отбрасывается. Без этого медленный ответ по профилям приходил после быстрого «без
+  // профилей» (или наоборот) и затирал его — в списке оказывалась выдача не тех фильтров,
+  // что выбраны: «моментами нормальные, моментами 7 тысяч левых».
+  const listRequestSeq = useRef(0);
+  const funnelRequestSeq = useRef(0);
+
   const loadTenders = useCallback(
     async (
       activeFilters: TendersFilters,
       activeSort: { key: SortKey; direction: SortDirection },
       activeOffset: number,
     ) => {
+      const seq = ++listRequestSeq.current;
       try {
         const query = buildTendersQuery(
           activeFilters,
@@ -1405,11 +1422,13 @@ export function TendersPage() {
           activeOffset,
         );
         const page = await api.get<TenderPage>(`/tenders?${query}`);
+        if (seq !== listRequestSeq.current) return;
         setTenders(page.items);
         setTotal(page.total);
         setAnalyzedTotal(page.analyzed_total);
         setError(null);
       } catch (err) {
+        if (seq !== listRequestSeq.current) return;
         setError(
           err instanceof ApiError
             ? err.message
@@ -1434,11 +1453,15 @@ export function TendersPage() {
       activeFilters: TendersFilters,
       activeSort: { key: SortKey; direction: SortDirection },
     ) => {
+      const seq = ++listRequestSeq.current;
       try {
         const query = buildBoardQuery(activeFilters, activeSort);
-        setBoard(await api.get<TenderBoard>(`/tenders/board?${query}`));
+        const nextBoard = await api.get<TenderBoard>(`/tenders/board?${query}`);
+        if (seq !== listRequestSeq.current) return;
+        setBoard(nextBoard);
         setError(null);
       } catch (err) {
+        if (seq !== listRequestSeq.current) return;
         setError(
           err instanceof ApiError ? err.message : "Не удалось загрузить доску",
         );
@@ -1493,14 +1516,17 @@ export function TendersPage() {
 
   // Воронка отбора — по текущему каналу и фильтрам: «собрано» у Госплана своё, и общий
   // знаменатель выдавал бы «12 из 17 800» там, где в канале три сотни закупок.
-  const loadFunnel = useCallback(
-    (activeFilters: TendersFilters) =>
-      api
-        .get<SelectionFunnel>(`/tenders/funnel?${buildFilterParams(activeFilters).toString()}`)
-        .then(setFunnel)
-        .catch(() => setFunnel(null)),
-    [],
-  );
+  const loadFunnel = useCallback((activeFilters: TendersFilters) => {
+    const seq = ++funnelRequestSeq.current;
+    return api
+      .get<SelectionFunnel>(`/tenders/funnel?${buildFilterParams(activeFilters).toString()}`)
+      .then((nextFunnel) => {
+        if (seq === funnelRequestSeq.current) setFunnel(nextFunnel);
+      })
+      .catch(() => {
+        if (seq === funnelRequestSeq.current) setFunnel(null);
+      });
+  }, []);
 
   // Площадки стандартного канала: Госплан и Тендерплан — отдельные каналы со своей
   // кнопкой сбора, в фильтре «Площадки» и в «Площадках для синхронизации» им не место.
