@@ -322,6 +322,11 @@ def attach_analysis_fields(
         else {}
     )
 
+    # Победитель завершённой закупки (раздел 148) — у основной записи группы, как и разбор.
+    from app.services.tender_winner_service import winners_by_subject
+
+    winners = winners_by_subject(db, ids)
+
     enriched = []
     for tender in tenders:
         data = {
@@ -344,5 +349,6 @@ def attach_analysis_fields(
         )
         data["is_bookmarked"] = tender.id in bookmarked
         data["tags"] = tags_by_tender.get(tender.id, [])
+        data["winner"] = winners.get(analysed_id)
         enriched.append(data)
     return enriched

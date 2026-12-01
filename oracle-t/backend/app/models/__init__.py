@@ -103,6 +103,7 @@ from app.models.tender_contract_conditions import TenderContractConditions
 from app.models.tender_delivery import TenderDeliveryTerms
 from app.models.tender_protocol_results import TenderProtocolResults
 from app.models.tender_eis_registry import TenderEisRegistry, TenderGuarantee, TenderMailMessage
+from app.models.tender_winner import TenderWinner
 from app.models.tender_event import EventDelivery, TenderEvent, TenderEventView, TenderMonitor
 from app.models.tender_history import HistoryKind, TenderHistoryEntry
 from app.models.customer_inn_lookup import CustomerInnLookup
@@ -164,6 +165,7 @@ __all__ = [
     "TenderEvent",
     "TenderProtocolResults",
     "TenderEisRegistry",
+    "TenderWinner",
     "TenderGuarantee",
     "TenderMailMessage",
     "TenderMonitor",

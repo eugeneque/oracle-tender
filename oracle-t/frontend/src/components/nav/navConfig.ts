@@ -13,6 +13,7 @@ import {
   Settings,
   Star,
   Timer,
+  Trophy,
   Users as UsersIcon,
 } from "lucide-react";
 
@@ -79,6 +80,15 @@ export const NAV_ITEMS: NavItem[] = [
     to: "/tenders?marked=rejected",
     icon: Ban,
     hint: "Отмечены «Неактуально» — уже просмотрены",
+    group: "tenders",
+    parent: "/tenders",
+  },
+  {
+    // 01.12.2026: закончившиеся закупки и кто в них победил (раздел 148).
+    label: "Завершённые",
+    to: "/tenders?marked=finished",
+    icon: Trophy,
+    hint: "Закончившиеся закупки и их победители",
     group: "tenders",
     parent: "/tenders",
   },

@@ -576,6 +576,10 @@ def extract(db: Session, tender: Tender, *, actor: User | None = None) -> dict[s
         user_id=actor.id if actor else None,
     )
     db.commit()
+    # Победитель из итогового протокола — сразу в раздел «Завершённые» (раздел 148).
+    from app.services import tender_winner_service
+
+    tender_winner_service.after_protocols(db, tender)
     return {"protocols": len(payload["protocols"]), "participants": len(payload["participants"])}
 
 

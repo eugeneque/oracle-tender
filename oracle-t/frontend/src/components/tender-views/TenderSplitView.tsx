@@ -5,6 +5,7 @@ import type { Tender } from "../../api/types";
 import { DecisionMark } from "../DecisionMark";
 import { FoundInSources } from "../FoundInSources";
 import { RelevanceMark } from "../RelevanceMark";
+import { WinnerMark } from "../WinnerMark";
 import { useUnseenEvents } from "../../hooks/useUnseenEvents";
 import { newEventsDot } from "../tender-detail/TenderEventsJournal";
 import { TenderDetailPanel } from "../TenderDetailPanel";
@@ -123,6 +124,12 @@ function SplitListItem({
           )}
         </span>
       </div>
+
+      {tender.winner?.name && (
+        <div className="mt-1.5 flex pl-[30px]">
+          <WinnerMark tender={tender} />
+        </div>
+      )}
 
       {/* Канал «Все»: откуда закупка — ЕИС, Госплан, Тендерплан, площадка. */}
       <FoundInSources tender={tender} className="mt-1.5 pl-[30px]" />

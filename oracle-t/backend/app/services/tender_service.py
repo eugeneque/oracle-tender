@@ -545,6 +545,7 @@ class TenderFilters:
     same_day_deadline: bool = False
     # Раздел «Релевантные» / «Неактуальные» (06.10.2026): закупки, которые специалист уже
     # отметил. `relevant` — «Релевантна» и дальше по пайплайну, `rejected` — «Неактуально».
+    # `finished` — «Завершённые» (01.12.2026): закупка закончилась, победитель — в `winner`.
     marked: str | None = None
     # Только разобранные закупки (14.10.2026): у которых ИИ-разбор документации уже извлёк
     # требования. Разобранных единицы на тысячи собранных, и без отдельного раздела их
@@ -1059,6 +1060,13 @@ def _build_conditions(filters: TenderFilters) -> list:
         conditions.append(Tender.relevance_status == RelevanceStatus.CONFIRMED.value)
     elif filters.marked == "rejected":
         conditions.append(Tender.relevance_status == RelevanceStatus.REJECTED.value)
+    elif filters.marked == "finished":
+        # «Завершённые» (01.12.2026, раздел 148): закончившиеся закупки с победителем. Не
+        # отметка человека, как два соседних раздела, а состояние закупки — поэтому профили
+        # и модель продолжают действовать (иначе тысячи чужих завершённых закупок).
+        from app.services.tender_winner_service import finished_condition
+
+        conditions.append(finished_condition())
     if filters.analyzed:
         conditions.append(analyzed_condition())
     if filters.same_day_deadline:

@@ -1,8 +1,16 @@
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, Info, Loader2, Pencil, X } from "lucide-react";
+import { Check, ExternalLink, Info, Loader2, Pencil, RefreshCw, Trophy, X } from "lucide-react";
 
-import { api } from "../../api/client";
-import type { CustomerInnOrigin, FederalDistrict, PriceVat, Region, Tender, TenderUpdate } from "../../api/types";
+import { ApiError, api } from "../../api/client";
+import type {
+  CustomerInnOrigin,
+  FederalDistrict,
+  PriceVat,
+  Region,
+  Tender,
+  TenderUpdate,
+  TenderWinner,
+} from "../../api/types";
 import { Tooltip } from "../ui/Tooltip";
 import { meterKindsSummary } from "../../utils/meterKinds";
 import {
@@ -165,6 +173,118 @@ function PriceVatBlock({ vat, currency }: { vat: PriceVat; currency: string }) {
           «{vat.quote}»{vat.document ? ` — ${vat.document}` : ""}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Закупка закончилась или вот-вот закончится: срок подачи прошёл, или площадка пишет «Завершено». */
+function isFinishedLike(tender: Tender): boolean {
+  if (tender.status === "completed" || tender.winner?.name) return true;
+  if (tender.status === "cancelled") return false;
+  return tender.application_end !== null && new Date(tender.application_end).getTime() < Date.now();
+}
+
+/**
+ * Итог закупки (раздел «Завершённые», 01.12.2026): победитель из реестра договоров ЕИС или из
+ * итогового протокола. Проверяет планировщик раз в час порцией; кнопка — проверить сейчас.
+ */
+function WinnerBlock({ tender }: { tender: Tender }) {
+  const [winner, setWinner] = useState<TenderWinner | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .get<TenderWinner | null>(`/tenders/${tender.id}/winner`)
+      .then((row) => {
+        if (!cancelled) setWinner(row);
+      })
+      .catch(() => {
+        if (!cancelled) setWinner(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tender.id]);
+
+  const refresh = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setWinner(await api.post<TenderWinner | null>(`/tenders/${tender.id}/winner/refresh`));
+    } catch (exc) {
+      setError(exc instanceof ApiError ? exc.message : "Не удалось проверить итог закупки.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (winner === undefined) return null;
+  const price = winner?.price ? formatPrice(winner.price, tender.currency) : null;
+  const tone = winner?.is_ours ? "text-emerald-300" : "text-zinc-100";
+
+  return (
+    <div className="mb-5 rounded-lg border border-white/10 p-3">
+      <div className="mb-2 flex items-center gap-2 text-xs text-zinc-400">
+        <Trophy size={13} className={winner?.is_ours ? "text-emerald-400" : "text-amber-300"} />
+        <span className="font-medium text-zinc-300">Итог закупки</span>
+        {winner?.source_label && <span>по данным: {winner.source_label}</span>}
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={busy}
+          className="ml-auto inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
+          title="Проверить договор в реестре ЕИС и итоговый протокол сейчас"
+        >
+          {busy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
+          Проверить
+        </button>
+      </div>
+      {winner?.name ? (
+        <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+          <div className="col-span-2 sm:col-span-1">
+            <div className="text-xs text-zinc-500">Победитель</div>
+            <div className={`mt-0.5 text-sm ${tone}`}>
+              {winner.is_ours ? `Мы — ${winner.name}` : winner.name}
+            </div>
+          </div>
+          <MetaItem label="ИНН победителя" value={winner.inn} />
+          <MetaItem label="Цена победителя" value={price} />
+          {winner.contract_number && (
+            <div>
+              <div className="text-xs text-zinc-500">Договор</div>
+              <div className="mt-0.5 text-sm text-zinc-200">
+                {winner.source_url ? (
+                  <a
+                    href={winner.source_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 hover:text-indigo-300"
+                  >
+                    № {winner.contract_number}
+                    <ExternalLink size={11} />
+                  </a>
+                ) : (
+                  `№ ${winner.contract_number}`
+                )}
+              </div>
+            </div>
+          )}
+          <MetaItem
+            label={winner.source === "contract" ? "Заключён" : "Протокол от"}
+            value={formatDate(winner.concluded_on)}
+          />
+        </div>
+      ) : (
+        <div className="text-sm text-zinc-500">
+          Победитель пока не известен
+          {winner?.checked_at ? ` — проверено ${formatDateTime(winner.checked_at)}` : " — ещё не проверяли"}
+          {winner?.next_check_at ? `, следующая проверка ${formatDate(winner.next_check_at)}` : ""}.
+          {winner?.last_error && <span className="block text-xs text-amber-400">ЕИС: {winner.last_error}</span>}
+        </div>
+      )}
+      {error && <div className="mt-2 text-xs text-red-400">{error}</div>}
     </div>
   );
 }
@@ -367,6 +487,8 @@ export function TenderOverviewTab({
       </div>
 
       {tender.price_vat && <PriceVatBlock vat={tender.price_vat} currency={tender.currency} />}
+
+      {isFinishedLike(tender) && <WinnerBlock tender={tender} />}
 
       {isEditing ? (
         <ClassificationForm

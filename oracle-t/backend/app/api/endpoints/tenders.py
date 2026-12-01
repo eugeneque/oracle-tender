@@ -121,8 +121,11 @@ def tender_filters(  # noqa: PLR0913 - фильтры раздела 5.6 ТЗ, �
     same_day: bool = Query(default=False, description="Только «минутки»: срок подачи в день размещения"),
     marked: str | None = Query(
         default=None,
-        pattern="^(relevant|rejected)$",
-        description="Раздел «Релевантные» (relevant) или «Неактуальные» (rejected): уже отмеченные специалистами",
+        pattern="^(relevant|rejected|finished)$",
+        description=(
+            "Раздел «Релевантные» (relevant) или «Неактуальные» (rejected) — уже отмеченные "
+            "специалистами; «Завершённые» (finished) — закончившиеся закупки с победителем"
+        ),
     ),
     analyzed: bool = Query(default=False, description="Только разобранные: с извлечёнными требованиями"),
     region: list[str] | None = Query(default=None, description="Коды регионов (заказчика или поставки)"),

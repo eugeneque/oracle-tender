@@ -49,7 +49,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0127_codebook_design_phase`), докстринг миграции объясняет «зачем».
+  (последняя — `0128_tender_winners`), докстринг миграции объясняет «зачем».
 - Учёт токенов ИИ — `ai_usage_service` (пишут клиенты моделей), окно контекста моделей —
   `ai_provider_service.get_model_limits`/`input_budget_chars`; см. раздел 52 ARCHITECTURE.md.
 - Центр уведомлений в шапке — `GET /activity` (`activity_service`, задания планировщика —
@@ -80,6 +80,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Справочник «Расшифровка кодов» (`meter_market_code_entries`) — источник интерфейса, исполнения и типа ПУ написаний в отчёте и
   колонки «Расшифровка обозначения» детализации/Excel: разбор написания — `meter_market_code_decoder`,
   сведение с таблицей аналитика — `meter_market_interface.decode_with_codebook`; разделы 144–145.
+- Раздел «Завершённые» (`marked=finished`): победители закончившихся закупок — `tender_winner_service`
+  (договор в реестре ЕИС, иначе итоговый протокол; таблица `tender_winners`, задание планировщика раз в
+  час), поле `winner` в списке, `WinnerMark`, блок «Итог закупки» в «Основном»; раздел 148.
 - ИНН заказчика: площадка/карточка ЕИС (`customer_identity_service`), у 44-ФЗ — rusprofile по
   наименованию + индекс/регион (`customer_inn_lookup_service`, таблица `customer_inn_lookups`);
   ручное наблюдение проверяется раз в 6 часов, закрытие закупки его останавливает; раздел 143.

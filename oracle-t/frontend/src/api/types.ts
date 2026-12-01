@@ -964,12 +964,33 @@ export interface Tender {
   is_bookmarked: boolean;
   /** Теги закупки — общие для команды (замечание 17.09.2026). */
   tags: TenderTag[];
+  /** Победитель завершённой закупки (раздел «Завершённые», 01.12.2026); `null` — не известен. */
+  winner?: TenderWinner | null;
   /** Решение модели «это правда наша закупка». `null` — не проверяли (не то же, что false). */
   ai_relevant: boolean | null;
   ai_relevance_reason: string | null;
   ai_relevance_confidence: number | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Итог завершённой закупки (`tender_winner_service.serialize`, раздел 148 ARCHITECTURE.md):
+ * договор в реестре ЕИС (`contract`) — факт, итоговый протокол (`protocol`) — раньше договора. */
+export interface TenderWinner {
+  name: string | null;
+  inn: string | null;
+  price: string | null;
+  /** Победитель — одно из наших юрлиц («Моя компания»). */
+  is_ours: boolean;
+  source: "contract" | "protocol" | null;
+  source_label: string | null;
+  contract_number: string | null;
+  concluded_on: string | null;
+  source_url: string | null;
+  found_at: string | null;
+  checked_at: string | null;
+  next_check_at: string | null;
+  last_error: string | null;
 }
 
 // --- Анализ тендера (Этапы 5-6, разделы 5.4-5.5 ТЗ) ---

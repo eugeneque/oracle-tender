@@ -78,10 +78,11 @@ _JOB_LABELS = {
     "catalog_lookup_queue": "Подбор задач очереди справочника",
     "tender_monitoring": "Отслеживание изменений по закупкам",
     "mail_inbox": "Почта площадок: запросы по заявке",
+    "tender_winners": "Победители завершённых закупок",
 }
 # Ежеминутный пинг доступности в журнал о пропусках не пишется: следующий придёт через
 # минуту, а запись на каждый пропуск при подвисшем пуле засыпала бы журнал.
-_QUIET_JOBS = {"ping_sources", "tender_monitoring", "mail_inbox"}
+_QUIET_JOBS = {"ping_sources", "tender_monitoring", "mail_inbox", "tender_winners"}
 
 
 def _job_label(job_id: str) -> str:
@@ -517,6 +518,29 @@ def _run_tender_monitoring_job() -> None:
         db.close()
 
 
+def _run_tender_winners_job() -> None:
+    """Победители завершённых закупок для раздела «Завершённые» (раздел 148): договор в
+    реестре ЕИС, иначе итоговый протокол. Порцией — ЕИС отвечает секундами на страницу."""
+
+    from app.services import tender_winner_service
+
+    settings = get_settings()
+    if not settings.tender_winners_enabled:
+        return
+    db = SessionLocal()
+    try:
+        result = tender_winner_service.run(db, limit=settings.tender_winners_limit)
+        if result["checked"]:
+            logger.info(
+                f"Победители завершённых закупок: проверено {result['checked']}, "
+                f"с победителем {result['found']}, сбоев {result['failed']}"
+            )
+    except Exception as exc:  # noqa: BLE001 - сбой прохода не должен ронять планировщик
+        logger.warning(f"Проверка победителей завершённых закупок не выполнена: {exc}")
+    finally:
+        db.close()
+
+
 def _run_mail_inbox_job() -> None:
     """Запросы заказчика по нашей заявке из почты площадок (раздел 115). Без настроек IMAP —
     пустой проход."""
@@ -693,6 +717,14 @@ def start_scheduler() -> BackgroundScheduler | None:
         _run_tender_monitoring_job,
         IntervalTrigger(minutes=30),
         id="tender_monitoring",
+        replace_existing=True,
+    )
+    # Победители завершённых закупок — раз в час порцией: договор заключают через недели после
+    # итогов, чаще проверять нечего, а одним проходом все закупки — лишняя нагрузка на ЕИС.
+    scheduler.add_job(
+        _run_tender_winners_job,
+        IntervalTrigger(hours=1),
+        id="tender_winners",
         replace_existing=True,
     )
     scheduler.add_job(

@@ -353,6 +353,39 @@ def fetch_contracts(purchase_number: str, law: str | None, known: list[str] | No
     return out
 
 
+def fetch_winner_contract(purchase_number: str, law: str | None, known: list[str] | None = None) -> dict[str, Any] | None:
+    """Договор по закупке с поставщиком — для раздела «Завершённые» (01.12.2026, раздел 148).
+
+    Облегчённый `fetch_contracts`: только первая действующая запись реестра и её карточка, без
+    журнала редакций — планировщик проверяет сотни закупок, и восемь лишних страниц на каждую
+    ЕИС не нужны. 44-ФЗ — поиск по номеру закупки; 223-ФЗ — по номерам договоров из карточки
+    закупки (`known`): реестр договоров 223-ФЗ по номеру закупки не ищет. Нет договора — None."""
+
+    with client() as http:
+        entries: list[dict[str, Any]] = []
+        if law == "44":
+            soup = _get(http, CONTRACT_44_SEARCH, {"searchString": purchase_number, "fz44": "on"})
+            entries = _contract_entries(soup, "contractCard")
+            card_path, card_law = CONTRACT_44_CARD, "44"
+        else:
+            for number in (known or [])[:MAX_CONTRACTS]:
+                soup = _get(http, CONTRACT_223_SEARCH, {"searchString": number})
+                entries.extend(e for e in _contract_entries(soup, "contractfz223/card") if e["number"] == number)
+            card_path, card_law = CONTRACT_223_CARD, "223"
+        # Аннулированный договор — не итог: контракт с победителем мог быть расторгнут до
+        # исполнения, и победителем тогда показывать нечего.
+        entries = [e for e in entries if not re.search(r"аннулир", e.get("status") or "", re.IGNORECASE)]
+        if not entries:
+            return None
+        entry = entries[0]
+        card = _get(http, card_path, {"reestrNumber": entry["number"]})
+        header = _text(card.select_one(".cardMainInfo")) or _text(card)[:3000]
+        entry.update({k: v for k, v in _contract_card(card, header).items() if v is not None})
+        entry["law"] = card_law
+        entry.pop("text", None)
+        return entry
+
+
 # --- закупки заказчика -----------------------------------------------------------------------------
 
 

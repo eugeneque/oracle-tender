@@ -79,6 +79,10 @@ EXTRA_COLUMNS: list[tuple[str, int]] = [
     # есть только в карточке.
     ("НМЦК с НДС", 18),
     ("НМЦК без НДС", 18),
+    # Победитель завершённой закупки (01.12.2026, раздел 148): договор в ЕИС или итоговый протокол.
+    ("Победитель", 36),
+    ("ИНН победителя", 14),
+    ("Цена победителя", 18),
 ]
 
 # Номер колонки итоговой AI-оценки — по ней идёт условное форматирование (раздел 5.7 ТЗ).
@@ -86,6 +90,7 @@ AI_SCORE_COLUMN = len(COLUMNS) + 1
 _EXTRA_TITLES = [title for title, _ in EXTRA_COLUMNS]
 WIN_PERCENTAGE_COLUMN = len(COLUMNS) + _EXTRA_TITLES.index("% соответствия МИРТЕК") + 1
 PRICE_VAT_COLUMNS = tuple(len(COLUMNS) + _EXTRA_TITLES.index(t) + 1 for t in ("НМЦК с НДС", "НМЦК без НДС"))
+WINNER_PRICE_COLUMN = len(COLUMNS) + _EXTRA_TITLES.index("Цена победителя") + 1
 
 # Строка, с которой начинаются данные: 1-3 — шапка файла (название, дата, период),
 # 4 — пустая, 5 — заголовки таблицы, 6 — первая запись.
@@ -310,6 +315,9 @@ def build_tenders_workbook(
         if subject in by_subject_scores
     }
     assignees = _assignee_names(db, tenders)
+    from app.services.tender_winner_service import winners_by_subject
+
+    by_subject_winners = winners_by_subject(db, list(set(analysed.values())))
 
     workbook = Workbook()
     sheet = workbook.active
@@ -354,6 +362,10 @@ def build_tenders_workbook(
         vat = tender.price_vat or {}
         for key in ("price_with_vat", "price_without_vat"):
             values.append(float(vat[key]) if vat.get(key) else None)
+        winner = by_subject_winners.get(analysed[tender.id]) or {}
+        values.append(winner.get("name"))
+        values.append(winner.get("inn"))
+        values.append(float(winner["price"]) if winner.get("price") is not None else None)
 
         for index, value in enumerate(values, start=1):
             cell = sheet.cell(row=row_number, column=index, value=value)
@@ -367,7 +379,7 @@ def build_tenders_workbook(
         sheet.cell(row=row_number, column=6).number_format = "# ##0.00"
         sheet.cell(row=row_number, column=AI_SCORE_COLUMN).number_format = "0.0"
         sheet.cell(row=row_number, column=WIN_PERCENTAGE_COLUMN).number_format = "0.0"
-        for column in PRICE_VAT_COLUMNS:
+        for column in (*PRICE_VAT_COLUMNS, WINNER_PRICE_COLUMN):
             sheet.cell(row=row_number, column=column).number_format = "# ##0.00"
 
         # Гиперссылка на закупку (REQ-5.7-08) — на самой ячейке со ссылкой.

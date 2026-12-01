@@ -6,6 +6,7 @@ import { TruncatedText } from "./TruncatedText";
 import { TagRow } from "../tags/TagChip";
 import { DecisionMark } from "../DecisionMark";
 import { RelevanceMark } from "../RelevanceMark";
+import { WinnerMark } from "../WinnerMark";
 import {
   daysLeft,
   formatDate,
@@ -161,6 +162,11 @@ export function TenderTableView({
                     <TruncatedText text={tender.title} className="min-w-0 text-zinc-100" />
                   </div>
                   <TruncatedText text={metaLine(tender)} className="mt-0.5 text-[11px] text-zinc-600" />
+                  {tender.winner?.name && (
+                    <div className="mt-1 flex">
+                      <WinnerMark tender={tender} compact />
+                    </div>
+                  )}
                   {tender.tags.length > 0 && (
                     <div className="mt-1">
                       <TagRow tags={tender.tags} max={3} />

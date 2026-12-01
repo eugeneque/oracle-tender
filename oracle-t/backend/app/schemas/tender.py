@@ -99,6 +99,9 @@ class TenderOut(BaseModel):
     # Теги закупки (замечание 17.09.2026) — общие для команды, подставляются
     # `attach_analysis_fields` одним запросом на выдачу.
     tags: list[TenderTagOut] = Field(default_factory=list)
+    # Победитель завершённой закупки (раздел «Завершённые», 01.12.2026): кто, ИНН, цена,
+    # откуда — договор в ЕИС или итоговый протокол (`tender_winner_service.serialize`).
+    winner: dict | None = None
     # Решение модели «это правда наша закупка» (раздел 5.4 ТЗ). `None` — не проверяли;
     # это не то же самое, что `false`, и интерфейс показывает их по-разному.
     ai_relevant: bool | None = None

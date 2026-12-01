@@ -1,4 +1,5 @@
-"""Условия поставки (раздел 85), условия договора (раздел 95) и итоги из протоколов (раздел 96)."""
+"""Условия поставки (раздел 85), условия договора (раздел 95), итоги из протоколов (раздел 96)
+и победитель завершённой закупки (раздел 148)."""
 
 import uuid
 from typing import Any
@@ -10,7 +11,12 @@ from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.tender import Tender
 from app.models.user import User
-from app.services import contract_conditions_service, delivery_terms_service, protocol_results_service
+from app.services import (
+    contract_conditions_service,
+    delivery_terms_service,
+    protocol_results_service,
+    tender_winner_service,
+)
 from app.services.ai_provider_service import AiNotConfiguredError
 
 router = APIRouter(tags=["delivery"])
@@ -89,3 +95,24 @@ def extract_protocol_results(
             detail="У закупки нет протоколов с распознанным текстом — разбирать нечего.",
         )
     return protocol_results_service.get_results(db, tender)
+
+
+@router.get("/tenders/{tender_id}/winner")
+def get_winner(
+    tender_id: uuid.UUID, db: Session = Depends(get_db), _user: User = Depends(get_current_user)
+) -> dict[str, Any] | None:
+    return tender_winner_service.get(db, _tender(db, tender_id))
+
+
+@router.post("/tenders/{tender_id}/winner/refresh")
+def refresh_winner(
+    tender_id: uuid.UUID, db: Session = Depends(get_db), _user: User = Depends(get_current_user)
+) -> dict[str, Any] | None:
+    """Проверить победителя сейчас — договор в реестре ЕИС, затем итоговый протокол."""
+
+    tender = _tender(db, tender_id)
+    row = tender_winner_service.check(db, tender)
+    if row is None or (row.winner_name is None and row.last_error):
+        detail = (row.last_error if row is not None else None) or "Итог закупки не получен."
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"ЕИС не ответил: {detail}")
+    return tender_winner_service.serialize(row)

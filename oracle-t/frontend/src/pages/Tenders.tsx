@@ -23,6 +23,7 @@ import {
   Star,
   Tag as TagIcon,
   Timer,
+  Trophy,
   X,
 } from "lucide-react";
 
@@ -52,6 +53,7 @@ import { AppShell } from "../components/AppShell";
 import { ConfidenceBar } from "../components/ConfidenceBar";
 import { DecisionMark } from "../components/DecisionMark";
 import { RelevanceMark } from "../components/RelevanceMark";
+import { WinnerMark } from "../components/WinnerMark";
 import { DropdownMenu } from "../components/DropdownMenu";
 import { NewRequestModal } from "../components/NewRequestModal";
 import { OkpdPickerModal } from "../components/OkpdTreePicker";
@@ -274,6 +276,12 @@ function TenderCard({
         </div>
       )}
 
+      {tender.winner?.name && (
+        <div className="mb-2.5 flex">
+          <WinnerMark tender={tender} />
+        </div>
+      )}
+
       {tender.tags.length > 0 && (
         <div className="mb-2.5">
           <TagRow tags={tender.tags} max={3} />
@@ -447,6 +455,8 @@ interface TendersFilters {
    * скрытия просроченных: иначе у каждого был бы свой список, а смысл раздела в том, что
    * коллеги видят одно и то же. */
   markedList: MarkedList | null;
+  // «Завершённые» (01.12.2026) — тоже `markedList`, но это состояние закупки, а не отметка
+  // человека: профили и модель действуют, снимается только скрытие просроченных.
   /** Только разобранные закупки (14.10.2026): ИИ-разбор уже извлёк требования. Обычный
    * фильтр поверх текущей выборки — профили, срок подачи и раздел продолжают действовать. */
   analyzedOnly: boolean;
@@ -454,27 +464,35 @@ interface TendersFilters {
   tagIds: string[];
 }
 
-type MarkedList = "relevant" | "rejected";
+type MarkedList = "relevant" | "rejected" | "finished";
+
+const MARKED_LISTS: MarkedList[] = ["relevant", "rejected", "finished"];
 
 const MARKED_LIST_LABELS: Record<MarkedList, string> = {
   relevant: "Релевантные",
   rejected: "Неактуальные",
+  finished: "Завершённые",
 };
 const MARKED_LIST_HINTS: Record<MarkedList, string> = {
   relevant: "Закупки, которые специалисты отметили «Релевантна», — общий список для всех.",
   rejected: "Закупки, которые специалисты отметили «Неактуально», — общий список для всех.",
+  finished:
+    "Закончившиеся закупки и их победители: договор в реестре ЕИС или итоговый протокол. " +
+    "Профили отбора действуют, срок подачи — нет.",
 };
 const MARKED_LIST_ICONS: Record<MarkedList, typeof CheckCircle2> = {
   relevant: CheckCircle2,
   rejected: Ban,
+  finished: Trophy,
 };
 const MARKED_LIST_ACTIVE_CLASSES: Record<MarkedList, string> = {
   relevant: "border-emerald-400/40 bg-emerald-500/10 text-emerald-300",
   rejected: "border-zinc-400/40 bg-zinc-500/10 text-zinc-300",
+  finished: "border-amber-400/40 bg-amber-500/10 text-amber-300",
 };
 
 function parseMarkedList(value: string | null): MarkedList | null {
-  return value === "relevant" || value === "rejected" ? value : null;
+  return MARKED_LISTS.find((item) => item === value) ?? null;
 }
 
 // По умолчанию скрываем тендеры с истёкшим сроком подачи: собранные тендеры — это broad-поиск
@@ -581,9 +599,12 @@ function buildFilterParams(filters: TendersFilters): URLSearchParams {
   if (filters.analyzedOnly) params.set("analyzed", "true");
   // Разделы «Избранное», «Релевантные», «Неактуальные» — вне личных профилей, проверки
   // моделью и срока подачи: отмеченная закупка не должна пропадать из общего списка.
-  const sharedSection = filters.favouritesOnly || filters.markedList !== null;
+  // «Завершённые» — не отметка, а состояние закупки: профили и модель действуют (иначе в
+  // разделе тысячи чужих закупок), а скрытие просроченных выключено — иначе раздел пуст.
+  const finishedSection = filters.markedList === "finished";
+  const sharedSection = filters.favouritesOnly || (filters.markedList !== null && !finishedSection);
   for (const id of filters.tagIds) params.append("tag", id);
-  if (filters.hideExpired && !sharedSection) params.set("hide_expired", "true");
+  if (filters.hideExpired && !sharedSection && !finishedSection) params.set("hide_expired", "true");
   // «Избранное» — вне профилей и проверки моделью: отложенная вручную закупка не должна
   // исчезать из раздела, потому что не подошла под отбор.
   if (filters.hideAiRejected && !sharedSection) params.set("hide_ai_rejected", "true");
@@ -775,7 +796,7 @@ function FiltersPanel({
             <Timer size={11} />
             Минутки
           </button>
-          {(["relevant", "rejected"] as const).map((value) => {
+          {MARKED_LISTS.map((value) => {
             const Icon = MARKED_LIST_ICONS[value];
             const active = filters.markedList === value;
             return (
