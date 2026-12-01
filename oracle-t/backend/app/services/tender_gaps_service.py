@@ -138,7 +138,8 @@ def backfill_from_stored_cards(db: Session, *, limit: int | None = None) -> Gaps
 
 
 def _open_relevant_without_card(db: Session, limit: int) -> list[Tender]:
-    """Открытые закупки, прошедшие профиль, у которых карточки ещё нет, — свежие первыми."""
+    """Открытые закупки, прошедшие профиль, у которых карточки ещё нет, а ОКПД2, регион или ИНН
+    заказчика пусты, — свежие первыми."""
 
     return list(
         db.scalars(
@@ -152,7 +153,14 @@ def _open_relevant_without_card(db: Session, limit: int) -> list[Tender]:
                     Tender.status.is_(None),
                     Tender.status.notin_([TenderStatus.COMPLETED.value, TenderStatus.CANCELLED.value]),
                 ),
-                or_(Tender.okpd2_code.is_(None), Tender.region_organizer_code.is_(None)),
+                # ИНН заказчика (01.12.2026, раздел 143): у 223-ФЗ и Сбербанк-АСТ он есть только
+                # в карточке, и без этого условия закупка с уже известными ОКПД2 и регионом
+                # получала ИНН лишь после разбора или ручного открытия.
+                or_(
+                    Tender.okpd2_code.is_(None),
+                    Tender.region_organizer_code.is_(None),
+                    Tender.customer_inn.is_(None),
+                ),
             )
             .order_by(Tender.created_at.desc())
             .limit(limit)

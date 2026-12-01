@@ -16,7 +16,7 @@ from app.models.bitrix_deal import BitrixDealLink
 from app.models.source import Source
 from app.models.tender import Tender
 from app.models.tender_document import TenderDocument
-from app.models.tender_event import TenderMonitor
+from app.models.tender_event import TenderEvent, TenderMonitor
 from app.services import notification_service, tender_monitor_service as monitor
 
 
@@ -123,16 +123,72 @@ def test_completed_analyzed_gets_one_final_refresh_then_is_cached(db_session, mo
     assert db_session.get(Requirement, requirement.id) is not None
 
 
-def test_manual_monitor_is_not_cached_automatically(db_session, monkeypatch):
-    tender = _tender(db_session, status="completed")
-    db_session.add(TenderMonitor(tender_id=tender.id, enabled=True, auto=False))
+def _no_network(monkeypatch):
+    monkeypatch.setattr(monitor, "refresh_tender", lambda db, item: [])
+    monkeypatch.setattr(notification_service, "notify_tender_changed", lambda *a, **k: None)
+    monkeypatch.setattr("app.services.tender_event_service.send_pending", lambda db, item: None)
+
+
+def test_manual_monitor_stops_with_event_when_tender_closes(db_session, monkeypatch):
+    """01.12.2026 (раздел 143): закрытие закупки останавливает и ручное наблюдение, а в журнале
+    остаётся событие о закрытии с согласованным для Bitrix24 кодом."""
+
+    _no_network(monkeypatch)
+    tender = _tender(db_session)
+    db_session.add(
+        TenderMonitor(
+            tender_id=tender.id,
+            enabled=True,
+            auto=False,
+            snapshot=monitor.build_snapshot(db_session, tender),
+            last_checked_at=datetime.now(timezone.utc) - timedelta(hours=7),
+        )
+    )
+    tender.status = "completed"
     db_session.flush()
-    monkeypatch.setattr(monitor, "check_tender", lambda db, item: [])
+
+    result = monitor.run_all(db_session, delay=0)
+
+    state = monitor.get_monitor(db_session, tender.id)
+    events = db_session.query(TenderEvent).filter_by(tender_id=tender.id).all()
+    assert state.enabled is False and result["finished"] == 1
+    assert [(e.event_type, e.title, e.new_value) for e in events] == [
+        ("PROCEDURE_STATUS_CHANGED", "Закупка завершена — наблюдение остановлено", "завершена")
+    ]
+
+
+def test_tender_closed_before_monitoring_stops_without_invented_event(db_session, monkeypatch):
+    _no_network(monkeypatch)
+    tender = _tender(db_session, status="cancelled")
+
+    monitor.enable(db_session, tender, actor=None)
+
+    assert monitor.get_monitor(db_session, tender.id).enabled is False
+    assert db_session.query(TenderEvent).filter_by(tender_id=tender.id).count() == 0
+
+
+def test_manual_monitor_is_checked_every_six_hours(db_session, monkeypatch):
+    now = datetime.now(timezone.utc)
+    recent_manual = _tender(db_session)
+    stale_manual = _tender(db_session)
+    recent_auto = _tender(db_session)
+    for tender, auto, hours in ((recent_manual, False, 1), (stale_manual, False, 7), (recent_auto, True, 1)):
+        db_session.add(
+            TenderMonitor(
+                tender_id=tender.id, enabled=True, auto=auto, snapshot={}, last_checked_at=now - timedelta(hours=hours)
+            )
+        )
+    db_session.flush()
+    checked = []
+    monkeypatch.setattr(monitor, "check_tender", lambda db, item: checked.append(item.id) or [])
     monkeypatch.setattr("app.services.tender_event_service.send_pending", lambda db, item: None)
 
     monitor.run_all(db_session, delay=0)
 
-    assert monitor.get_monitor(db_session, tender.id).enabled is True
+    assert recent_manual.id not in checked
+    assert {stale_manual.id, recent_auto.id} <= set(checked)
+    assert monitor.next_check_at(monitor.get_monitor(db_session, recent_manual.id)) == now - timedelta(hours=1) + monitor.MANUAL_CHECK_INTERVAL
+    assert monitor.next_check_at(monitor.get_monitor(db_session, recent_auto.id)) is None
 
 
 def test_failed_final_refresh_keeps_auto_monitor_enabled(db_session, monkeypatch):

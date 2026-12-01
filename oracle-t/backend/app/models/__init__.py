@@ -105,6 +105,7 @@ from app.models.tender_protocol_results import TenderProtocolResults
 from app.models.tender_eis_registry import TenderEisRegistry, TenderGuarantee, TenderMailMessage
 from app.models.tender_event import EventDelivery, TenderEvent, TenderEventView, TenderMonitor
 from app.models.tender_history import HistoryKind, TenderHistoryEntry
+from app.models.customer_inn_lookup import CustomerInnLookup
 from app.models.tender_position import TenderPosition
 from app.models.software_integration import (
     SoftwareIntegration,
@@ -226,4 +227,5 @@ __all__ = [
     "RelevanceProfile",
     "RelevanceProfileMatch",
     "CollectionTerm",
+    "CustomerInnLookup",
 ]

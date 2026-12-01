@@ -11,7 +11,10 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import select
+
 from app.db.session import SessionLocal
+from app.models.region import Region
 from app.models.source import Source
 from app.models.tender import Tender, TenderType
 from app.models.tender_card import TenderCard
@@ -150,3 +153,25 @@ def test_new_tender_gets_type_from_title_on_collect(db_session):
     assert _upsert_tender(db_session, source, summary, groups=[]) is True
     tender = db_session.query(Tender).filter(Tender.external_id == summary.external_id).one()
     assert tender.tender_type == TenderType.REVERIFICATION.value
+
+
+def test_missing_card_is_fetched_when_only_customer_inn_is_empty(db_session):
+    """01.12.2026 (раздел 143): ОКПД2 и регион уже известны, а ИНН заказчика нет — карточку
+    всё равно забираем, иначе ИНН появлялся только после разбора или открытия тендера."""
+
+    region = db_session.scalar(select(Region.code).limit(1))
+    without_inn = _make_tender(
+        db_session, title="Поставка счётчиков", okpd2_code="26.51.63.130", region_organizer_code=region
+    )
+    with_inn = _make_tender(
+        db_session,
+        title="Поставка счётчиков",
+        okpd2_code="26.51.63.130",
+        region_organizer_code=region,
+        customer_inn="7701234567",
+    )
+
+    selected = {t.id for t in tender_gaps_service._open_relevant_without_card(db_session, 10_000)}  # noqa: SLF001
+
+    assert without_inn.id in selected
+    assert with_inn.id not in selected

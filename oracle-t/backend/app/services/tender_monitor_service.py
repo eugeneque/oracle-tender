@@ -16,6 +16,10 @@ Bitrix24 принимает изменения по тендерам в «Жур
 помечают разбор неактуальным, а новая документация и цена ставят повторный разбор с полной
 выгрузкой (разделы 118, 124).
 
+С 01.12.2026 (раздел 143) закупка, поставленная под наблюдение человеком, проверяется раз в
+6 часов, а закрытие закупки (завершена/отменена) останавливает любое наблюдение — событие об
+этом остаётся в журнале.
+
 События отдельных лотов маршрутизируются на сделки лотов (раздел 117). Документ, заменённый
 по тому же адресу без изменения карточки ЕИС, по-прежнему не замечается; статус приостановки
 берётся из официального этапа и журнала ЕИС, а не из общего статуса коммерческой площадки.
@@ -108,6 +112,21 @@ UNSEEN_EVENTS_DAYS = 30
 
 # Пауза между закупками при плановой проверке: каждая — несколько обращений к площадке и ЕИС.
 DELAY_BETWEEN_TENDERS_SECONDS = 2.0
+
+# Закупку, которую человек сам поставил «Отслеживать изменения», плановый проход проверяет раз
+# в 6 часов (01.12.2026, раздел 143): решение о наблюдении — за пользователем, и таких закупок
+# может быть много, а каждая проверка — заходы на площадку и в ЕИС. Автоматическое наблюдение
+# разобранных и выгруженных в Bitrix24 остаётся на получасовом цикле задания: от него зависит
+# «Журнал событий» Bitrix24.
+MANUAL_CHECK_INTERVAL = timedelta(hours=6)
+
+# Закупка закрыта — проверять дальше нечего: наблюдение (и ручное, и автоматическое)
+# останавливается после прохода, в котором это обнаружено.
+FINAL_STATUSES = frozenset({"completed", "cancelled"})
+_CLOSED_TITLES = {
+    "completed": "Закупка завершена — наблюдение остановлено",
+    "cancelled": "Процедура отменена — наблюдение остановлено",
+}
 
 
 # --- слепок -----------------------------------------------------------------------------------
@@ -1125,6 +1144,8 @@ def check_tender(db: Session, tender: Tender, *, refresh: bool = True) -> list[T
     monitor.last_checked_at = now
     monitor.checks_count = (monitor.checks_count or 0) + 1
     monitor.last_error = "; ".join(errors)[:2000] if errors else None
+    if tender.status in FINAL_STATUSES and monitor.enabled:
+        _stop_closed(monitor, tender, events)
     db.add(monitor)
     if events:
         log_action(
@@ -1140,6 +1161,21 @@ def check_tender(db: Session, tender: Tender, *, refresh: bool = True) -> list[T
         _notify(db, tender, events)
         _schedule_reanalysis(db, tender, events)
     return events
+
+
+def _stop_closed(monitor: TenderMonitor, tender: Tender, events: list[TenderEvent]) -> None:
+    """Закупка закрылась — наблюдение останавливается (01.12.2026, раздел 143).
+
+    Событие о закрытии — то самое изменение статуса, найденное этой проверкой: его заголовок
+    говорит, что наблюдение остановлено, а код (`PROCEDURE_STATUS_CHANGED`/`PROCEDURE_CANCELLED`)
+    остаётся согласованным с Bitrix24. Если закупка была закрыта ещё до начала наблюдения,
+    изменения не было и события не выдумываем: журнал покажет «Закупка закрыта» по статусу.
+    Проверка до остановки выполнена полностью — протоколы и итоги уже подтянуты."""
+
+    for event in events:
+        if event.field_key == "status":
+            event.title = _CLOSED_TITLES[tender.status]
+    monitor.enabled = False
 
 
 # События о документах, после которых разбор и выгрузка в Bitrix24 пересчитываются сами
@@ -1402,8 +1438,26 @@ def enroll_bitrix_tenders(db: Session) -> int:
     return enroll_tracked_tenders(db)
 
 
+def _due(monitor: TenderMonitor, now: datetime) -> bool:
+    """Пора ли проверять: автоматическое наблюдение — каждый проход, ручное — раз в 6 часов."""
+
+    if monitor.auto or monitor.last_checked_at is None:
+        return True
+    return monitor.last_checked_at <= now - MANUAL_CHECK_INTERVAL
+
+
+def next_check_at(monitor: TenderMonitor | None) -> datetime | None:
+    """Когда ручное наблюдение проверит закупку в следующий раз (для подписи в интерфейсе)."""
+
+    if monitor is None or not monitor.enabled or monitor.auto or monitor.last_checked_at is None:
+        return None
+    return monitor.last_checked_at + MANUAL_CHECK_INTERVAL
+
+
 def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dict[str, int]:
-    """Плановый проход: обновление, события, затем остановка завершённых автомониторов."""
+    """Плановый проход: обновление, события, затем остановка закрытых закупок.
+
+    Ручное наблюдение проверяется, только если с прошлой проверки прошло 6 часов (`_due`)."""
 
     from app.services import tender_event_service
 
@@ -1414,12 +1468,16 @@ def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dic
         logger.warning(f"Постановка разобранных и выгруженных закупок под наблюдение не удалась: {exc}")
     monitors = list(db.scalars(select(TenderMonitor).where(TenderMonitor.enabled.is_(True))))
     checked = new_events = failed = finished = 0
-    for index, monitor in enumerate(monitors):
+    started = False
+    for monitor in monitors:
+        if not _due(monitor, datetime.now(timezone.utc)):
+            continue
         tender = db.get(Tender, monitor.tender_id)
         if tender is None:
             continue
-        if index:
+        if started:
             time.sleep(delay)
+        started = True
         check_succeeded = False
         try:
             new_events += len(check_tender(db, tender))
@@ -1434,9 +1492,12 @@ def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dic
         except Exception as exc:  # noqa: BLE001
             db.rollback()
             logger.warning(f"Отправка событий {tender.external_id} не удалась: {exc}")
-        if check_succeeded and monitor.auto and _auto_finished(tender, datetime.now(timezone.utc)):
-            # «Кэш» завершённой закупки — её сохранённые карточка, разбор и события. Финальная
-            # проверка и попытка отправки уже выполнены выше; ручной монитор здесь не трогаем.
+        if check_succeeded and not monitor.enabled:
+            # Закрытую закупку `check_tender` уже остановил; события отправлены выше.
+            finished += 1
+        elif check_succeeded and monitor.auto and _auto_finished(tender, datetime.now(timezone.utc)):
+            # Без финального статуса: срок подачи прошёл давно. «Кэш» закупки — её сохранённые
+            # карточка, разбор и события; ручной монитор по давности не снимаем.
             monitor.enabled = False
             db.add(monitor)
             db.commit()

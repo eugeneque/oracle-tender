@@ -820,6 +820,9 @@ class SearchHit:
     address: str | None
     ceo_name: str | None
     inactive: bool
+    # Полное наименование, если поиск отдал его отдельно от краткого (поиск ИНН заказчика по
+    # наименованию, раздел 143): в извещении ЕИС заказчик записан полным.
+    full_name: str | None = None
 
 
 def _search(client: httpx.Client, query: str) -> list[SearchHit]:
@@ -856,9 +859,24 @@ def _search(client: httpx.Client, query: str) -> list[SearchHit]:
                 address=_norm(row.get("address")),
                 ceo_name=_norm(row.get("ceo_name")),
                 inactive=bool(row.get("inactive")),
+                full_name=_norm(row.get("full_name") or row.get("raw_name")),
             )
         )
     return hits
+
+
+def search(query: str, *, client: httpx.Client | None = None) -> list[SearchHit]:
+    """Поиск по наименованию без учётной записи — для подбора ИНН заказчика (раздел 143)."""
+
+    own_client = client is None
+    client = client or _new_client(user_agent=BROWSER_USER_AGENT)
+    try:
+        return _search(client, query)
+    except httpx.HTTPError as exc:
+        raise RusprofileError(f"Не удалось обратиться к rusprofile.ru: {exc}") from exc
+    finally:
+        if own_client:
+            client.close()
 
 
 def search_by_inn(inn: str, *, client: httpx.Client | None = None) -> SearchHit:

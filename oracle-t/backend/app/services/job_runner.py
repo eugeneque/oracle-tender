@@ -329,6 +329,13 @@ def _run_profile_score(db: Session, tender: Tender, actor: User | None) -> str:
     try:
         report_progress("Разделы «Дополнительно»: условия, сроки, требования к участнику…")
         card = tender_card_service.sync_card(db, tender, actor=actor)
+        if not tender.customer_inn:
+            # 44-ФЗ: в карточке ЕИС ИНН нет — ищем на rusprofile, он нужен выгрузке в Bitrix24
+            # (раздел 143). Сбой сайта разбор не останавливает: функция его не пробрасывает.
+            from app.services import customer_inn_lookup_service
+
+            customer_inn_lookup_service.lookup_for_tender(db, tender)
+            db.commit()
         sections = tender_insights.build_extra_sections(db, tender, card, actor=actor)
         if sections:
             tender_insights.store_extra_sections(db, tender, sections)

@@ -51,6 +51,11 @@ class MonitoringState(BaseModel):
     has_deal: bool
     events: list[EventOut]
     send_result: dict[str, Any] | None = None
+    # Закупка завершена или отменена: наблюдение остановлено и включать его заново незачем
+    # (раздел 143). Отличает «остановлено закрытием» от «снято человеком».
+    closed: bool = False
+    # Следующая плановая проверка ручного наблюдения (раз в 6 часов); у автоматического — пусто.
+    next_check_at: datetime | None = None
 
 
 class MonitoredTender(BaseModel):
@@ -111,6 +116,8 @@ def _state(
             for e in events
         ],
         send_result=send_result,
+        closed=tender.status in tender_monitor_service.FINAL_STATUSES,
+        next_check_at=tender_monitor_service.next_check_at(monitor),
     )
 
 

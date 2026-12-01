@@ -92,6 +92,10 @@ class Settings(BaseSettings):
     # порцией, с паузой между запросами.
     tender_gaps_fill_enabled: bool = True
     tender_gaps_fetch_limit: int = 100
+    # ИНН заказчика с rusprofile.ru, если ни площадка, ни карточка ЕИС его не дали (44-ФЗ, раздел
+    # 143): после дозаполнения карточек — не больше стольких запросов к сайту за проход.
+    customer_inn_lookup_enabled: bool = True
+    customer_inn_lookup_limit: int = 40
 
     # Новая документация у закупки под наблюдением (раздел 118): повторный полный разбор и полная
     # выгрузка в Bitrix24. Расходует токены ИИ, поэтому отключается `MONITOR_AUTO_REANALYZE=false`.

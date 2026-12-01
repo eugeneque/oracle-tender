@@ -24,19 +24,21 @@ export const newEventsDot = (
 );
 
 export function TenderEventsJournal({ state }: { state: TenderMonitoringState | null }) {
-  if (!state || (!state.enabled && state.events.length === 0)) return null;
+  if (!state || (!state.enabled && !state.closed && state.events.length === 0)) return null;
   return (
     <section className="mb-6">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h4 className="text-sm font-semibold text-white">Изменения по закупке</h4>
         <span className="text-[11px] text-zinc-500">
           {state.enabled
-            ? `${state.auto ? "Автоматическое наблюдение" : "Отслеживается"} · проверено ${
+            ? `${state.auto ? "Автоматическое наблюдение" : "Отслеживается раз в 6 часов"} · проверено ${
                 state.last_checked_at ? formatDateTime(state.last_checked_at) : "—"
-              }`
-            : state.auto
-              ? "Наблюдение остановлено · данные сохранены"
-              : "Наблюдение снято"}
+              }${state.next_check_at ? ` · следующая проверка ${formatDateTime(state.next_check_at)}` : ""}`
+            : state.closed
+              ? "Закупка закрыта — наблюдение остановлено · данные сохранены"
+              : state.auto
+                ? "Наблюдение остановлено · данные сохранены"
+                : "Наблюдение снято"}
         </span>
       </div>
       {state.events.length === 0 ? (

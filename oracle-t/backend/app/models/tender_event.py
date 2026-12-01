@@ -53,7 +53,8 @@ class TenderMonitor(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     checks_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # Наблюдение поставила система после разбора или выгрузки в Bitrix24: такое она сама и
-    # снимает после финального прохода по завершённой закупке. Ручное — только человек.
+    # снимает после финального прохода по завершённой закупке. Ручное снимает человек или
+    # закрытие закупки (01.12.2026, раздел 143); проверяется оно раз в 6 часов.
     auto: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     started_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True

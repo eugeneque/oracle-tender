@@ -2289,7 +2289,7 @@ export interface TenderMonitoringEvent {
 
 export interface TenderMonitoringState {
   enabled: boolean;
-  /** Поставлено системой при выгрузке в Bitrix24. */
+  /** Поставлено системой после разбора или выгрузки в Bitrix24. */
   auto: boolean;
   baseline_at: string | null;
   last_checked_at: string | null;
@@ -2298,6 +2298,10 @@ export interface TenderMonitoringState {
   has_deal: boolean;
   events: TenderMonitoringEvent[];
   send_result: { status: string; detail: string | null } | null;
+  /** Закупка завершена или отменена — наблюдение остановлено (раздел 143). */
+  closed: boolean;
+  /** Следующая проверка ручного наблюдения (раз в 6 часов); у автоматического — null. */
+  next_check_at: string | null;
 }
 
 /** Кнопка «Загрузить в Битрикс» на странице тендера (20.10.2026). */

@@ -218,6 +218,30 @@ def _run_gaps_job() -> None:
         logger.warning(f"Дозаполнение полей тендеров завершилось ошибкой: {exc}")
     finally:
         db.close()
+    _run_customer_inn_job()
+
+
+def _run_customer_inn_job() -> None:
+    """ИНН заказчика с rusprofile.ru для закупок, у которых его не дали ни площадка, ни
+    карточка ЕИС (44-ФЗ, раздел 143). После дозаполнения: сначала карточка, потом сайт."""
+
+    from app.services import customer_inn_lookup_service
+
+    settings = get_settings()
+    if not settings.customer_inn_lookup_enabled:
+        return
+    db = SessionLocal()
+    try:
+        result = customer_inn_lookup_service.fill_missing(db, limit=settings.customer_inn_lookup_limit)
+        if result["seen"]:
+            logger.info(
+                f"ИНН заказчиков с rusprofile: просмотрено {result['seen']}, найдено {result['found']}, "
+                f"запросов {result['requests']}"
+            )
+    except Exception as exc:  # noqa: BLE001 - сбой поиска не должен ронять планировщик
+        logger.warning(f"Поиск ИНН заказчиков на rusprofile завершился ошибкой: {exc}")
+    finally:
+        db.close()
 
 
 def _run_ping_job() -> None:
@@ -475,7 +499,7 @@ def _run_gap_repair_job() -> None:
 
 def _run_tender_monitoring_job() -> None:
     """Проверка разобранных и выгруженных закупок, отправка событий и остановка завершённых
-    (разделы 84, 100, 138 ARCHITECTURE.md). Без включённых закупок — пустой проход."""
+    (разделы 84, 100, 138, 143 ARCHITECTURE.md). Без включённых закупок — пустой проход."""
 
     from app.services import tender_monitor_service
 
@@ -663,7 +687,8 @@ def start_scheduler() -> BackgroundScheduler | None:
     )
 
     # Разобранные и выгруженные закупки — раз в полчаса. Чаще — лишняя нагрузка на площадки,
-    # реже — перенос аукциона замечается с задержкой. Завершённые получают один финальный проход.
+    # реже — перенос аукциона замечается с задержкой. Поставленные под наблюдение вручную —
+    # раз в 6 часов (`tender_monitor_service._due`). Закрытые получают один финальный проход.
     scheduler.add_job(
         _run_tender_monitoring_job,
         IntervalTrigger(minutes=30),
