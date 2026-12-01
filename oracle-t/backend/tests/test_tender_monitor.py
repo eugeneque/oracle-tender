@@ -483,3 +483,45 @@ def test_lot_events_go_to_lot_deal_package(db_session, client, admin_user):
     common = [b for b in receiver.bodies if b is not lot_body]
     assert common and all("lot_number" not in b["lookup"] and b["deal_id"] == 1984 for b in common)
     assert all(e["event_id"] != "sova-evt-lot2" for b in common for e in b["events"])
+
+
+def test_single_card_deal_gets_all_events_even_if_tender_turned_multi_lot(db_session, client, admin_user):
+    """01.12.2026, сделка 2058: заведена одиночной карточкой (до лотовых сделок), а закупка
+    многолотовая. Портал отклонял события, адресованные общей карточке процедуры
+    (IDENTITY_EVENT_SCOPE_CONFLICT). Теперь все события — на эту карточку как на SINGLE."""
+
+    import json
+
+    from app.models.bitrix_deal import BitrixAiRequest
+    from app.models.tender_card import TenderCard
+    from app.models.tender_event import TenderEvent
+
+    tender = _tender(db_session)
+    _ready(db_session, admin_user, tender)
+    db_session.add(BitrixAiRequest(
+        tender_id=tender.id, request_id=f"sova-{uuid.uuid4()}", analysis_id="a", deal_id_sent=0,
+        full_snapshot=True, body=json.dumps({"deal_fields": {"lot_number": "1"}}), accepted=True,
+        deal_id=1984, sent_at=datetime(2026, 11, 20, tzinfo=timezone.utc),
+    ))
+    card = db_session.get(TenderCard, tender.id) or TenderCard(tender_id=tender.id, payload={})
+    card.payload = {
+        **(card.payload or {}),
+        "tables": {"lots": {"headers": ["Номер, наименование лота"], "rows": [
+            ["1 Лот один", "Нет", "Цена: 1 ₽"], ["2 Лот два", "Нет", "Цена: 2 ₽"]]}},
+    }
+    db_session.merge(card)
+    db_session.add(TenderEvent(
+        tender_id=tender.id, event_id="sova-evt-lot2-single", event_type="TECHNICAL_REQUIREMENT_CHANGED",
+        field_key="positions", title="Изменилось количество в лоте 2", scope="LOT", lot_number="2",
+        detected_at=datetime(2026, 11, 23, 7, 0, tzinfo=timezone.utc), delivery="pending",
+    ))
+    db_session.flush()
+    receiver = _Receiver()
+
+    result = tender_event_service.send_pending(db_session, tender, transport=httpx.MockTransport(receiver))
+
+    assert result["status"] == "sent"
+    (body,) = receiver.bodies
+    assert body["deal_id"] == 1984 and body["lookup"]["lot_number"] == "1"
+    lot_event = next(e for e in body["events"] if e["event_id"] == "sova-evt-lot2-single")
+    assert lot_event["scope"] == "PROCEDURE" and "lot_number" not in lot_event

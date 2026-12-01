@@ -1619,6 +1619,20 @@ export function TendersPage() {
     setSort({ key, direction });
   };
 
+  // «Завершённые» открываются по дате итогов, свежие сверху (01.12.2026): по дате размещения
+  // вчерашние итоги терялись среди закупок, размещённых месяцы назад. Вне раздела сортировка
+  // по итогам смысла не имеет — возвращается обычная. Только на переходе в раздел и из него:
+  // выбор человека внутри раздела не перебивается.
+  const finishedSection = filters.markedList === "finished";
+  const wasFinishedSection = useRef(finishedSection);
+  useEffect(() => {
+    if (wasFinishedSection.current === finishedSection) return;
+    wasFinishedSection.current = finishedSection;
+    setOffset(0);
+    if (finishedSection) setSort({ key: "result_date", direction: "desc" });
+    else setSort((prev) => (prev.key === "result_date" ? { key: "publish_date", direction: "desc" } : prev));
+  }, [finishedSection]);
+
   /** Правка в карточке (релевантность, классификация) должна быть видна в списке сразу —
    * без перезапроса всей страницы. */
   const replaceTender = useCallback((updated: Tender) => {
@@ -1989,7 +2003,7 @@ export function TendersPage() {
             )}
           </button>
 
-          <SortMenu sort={sort} onChange={changeSort} />
+          <SortMenu sort={sort} onChange={changeSort} finished={filters.markedList === "finished"} />
 
           {/* «Разобранные» — переключатель в одном ряду с остальным управлением выдачей
               (14.10.2026): раньше маленьким чипом у правого края под строкой фильтров, где
@@ -2317,15 +2331,25 @@ const SORT_OPTIONS: { key: SortKey; direction: SortDirection; label: string }[] 
   { key: "application_end", direction: "asc", label: "По окончанию подачи — сначала ближайшие" },
   { key: "application_end", direction: "desc", label: "По окончанию подачи — сначала дальние" },
 ];
+/** «Завершённые» (01.12.2026): по дате итога — договора, итогового протокола или окончания
+ *  подачи; закупки с известным победителем — первыми. Раздел включает эту сортировку сам. */
+const RESULT_SORT_OPTIONS: { key: SortKey; direction: SortDirection; label: string }[] = [
+  { key: "result_date", direction: "desc", label: "По дате итогов — сначала свежие" },
+  { key: "result_date", direction: "asc", label: "По дате итогов — сначала давние" },
+];
 
 function SortMenu({
   sort,
   onChange,
+  finished = false,
 }: {
   sort: { key: SortKey; direction: SortDirection };
   onChange: (key: SortKey, direction: SortDirection) => void;
+  /** Раздел «Завершённые» — в меню добавляется сортировка по дате итогов. */
+  finished?: boolean;
 }) {
-  const current = SORT_OPTIONS.find(
+  const options = finished ? [...RESULT_SORT_OPTIONS, ...SORT_OPTIONS] : SORT_OPTIONS;
+  const current = options.find(
     (option) => option.key === sort.key && option.direction === sort.direction,
   );
   const Arrow = sort.direction === "asc" ? ArrowUp : ArrowDown;
@@ -2341,12 +2365,14 @@ function SortMenu({
             {current
               ? current.key === "publish_date"
                 ? "По дате размещения"
-                : "По окончанию подачи"
+                : current.key === "result_date"
+                  ? "По дате итогов"
+                  : "По окончанию подачи"
               : "Своя сортировка"}
           </span>
         </>
       }
-      items={SORT_OPTIONS.map((option) => ({
+      items={options.map((option) => ({
         key: `${option.key}-${option.direction}`,
         label: option.label,
         active: option.key === sort.key && option.direction === sort.direction,

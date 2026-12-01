@@ -75,7 +75,7 @@ def _typed(event_type: str, value: str | None) -> Any:
     return value
 
 
-def event_out(event: TenderEvent) -> dict[str, Any]:
+def event_out(event: TenderEvent, *, single_card: bool = False) -> dict[str, Any]:
     """Событие в формате `events[]` портала. `old_value` и `new_value` передаются всегда (по
     договорённости обмена), `effective_at` — только если известен; остальные пустые поля
     опускаются. Содержимое не должно меняться между повторами: тот же `event_id` с другим
@@ -85,8 +85,9 @@ def event_out(event: TenderEvent) -> dict[str, Any]:
         "event_id": event.event_id,
         "event_type": event.event_type,
         "title": event.title,
-        "scope": event.scope,
-        "lot_number": event.lot_number if event.scope == "LOT" else None,
+        # Карточка `SINGLE` (заведена до лотовых сделок) — всё, и события лотов, относится к ней.
+        "scope": "PROCEDURE" if single_card else event.scope,
+        "lot_number": event.lot_number if event.scope == "LOT" and not single_card else None,
         "detected_at": _z(event.detected_at),
         "effective_at": event.effective_at.isoformat(timespec="seconds") if event.effective_at else None,
         "source_document": (event.source_document or None) and event.source_document[:500],
@@ -182,8 +183,12 @@ def build_events_payload(
     *,
     request_id: str | None = None,
     lot: dict[str, Any] | None = None,
+    card_type: str | None = None,
 ) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
+    if card_type is None and lot is None:
+        card_type = bitrix.linked_record_type(db, tender)
+    single_card = lot is None and card_type == "SINGLE"
     # Пакет событий лота (23.11.2026): сделку лота портал ищет по `lookup` (deal_id = 0), поля
     # сделки не трогаем — даты и сумма относятся к процедуре, а не к лоту.
     if lot is None and any(event.event_type == "AMOUNT_CHANGED" for event in events):
@@ -200,12 +205,12 @@ def build_events_payload(
         "analysis_id": f"sova-evt-{tender.id.hex[:12]}-{now:%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}",
         "generated_at": _z(now),
         "full_snapshot": False,
-        "lookup": bitrix.build_lookup(db, tender, lot),
+        "lookup": bitrix.build_lookup(db, tender, lot, card_type=card_type),
         "deal_fields": fields,
         # Для журнала без изменений анализа — пустые разделы; документы — только по событиям о
         # них, участники и итог — по событиям о протоколе и результате.
         "sections": event_sections(db, tender, events),
-        "events": [event_out(event) for event in events],
+        "events": [event_out(event, single_card=single_card) for event in events],
     }
     # Цена закупки ушла в `amount` — вид цены и НДС идут с ней (API_CHANGE 17.11.2026, п. 4).
     if "amount" in fields:
@@ -266,7 +271,11 @@ def send_pending(
         event.delivery = EventDelivery.PENDING.value
     # События отдельных лотов многолотовой закупки — своими пакетами на сделки лотов; события
     # процедуры и закупки с одним лотом — на общую карточку.
-    lots = {item["lot_number"]: item for item in bitrix.procedure_lots(db, tender)} if len(bitrix.procedure_lots(db, tender)) > 1 else {}
+    # Сделка заведена одиночной карточкой (до лотовых сделок, 22.11.2026) — сделок лотов у неё
+    # нет, и все события идут на неё: иначе портал отвечает IDENTITY_EVENT_SCOPE_CONFLICT.
+    card_type = bitrix.linked_record_type(db, tender)
+    all_lots = bitrix.procedure_lots(db, tender)
+    lots = {item["lot_number"]: item for item in all_lots} if len(all_lots) > 1 and card_type != "SINGLE" else {}
     groups: list[tuple[dict[str, Any] | None, list[TenderEvent]]] = []
     common = [e for e in events if not (e.scope == "LOT" and e.lot_number in lots)]
     if common:

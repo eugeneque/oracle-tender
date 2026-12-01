@@ -366,12 +366,52 @@ def is_multi_lot(db: Session, tender: Tender) -> bool:
     return len(procedure_lots(db, tender)) > 1
 
 
-def build_lookup(db: Session, tender: Tender, lot: dict[str, Any] | None = None) -> dict[str, Any]:
+def linked_record_type(db: Session, tender: Tender) -> str | None:
+    """Вид карточки сделки закупки в портале — как её создали: `record_type` последней принятой
+    полной выгрузки на эту сделку (01.12.2026).
+
+    Пакет событий портал сверяет с видом карточки (`IDENTITY_EVENT_SCOPE_CONFLICT`). Сделки,
+    заведённые до лотовых сделок (раздел 116, 22.11.2026), — `SINGLE` с лотом «1», даже если
+    закупка многолотовая; а события по ним уходили адресованными общей карточке `PROCEDURE`,
+    которой в портале нет, — сделка 2058, «пакет события адресован другой карточке». Пакеты
+    без `record_type` (до 22.11) — тоже `SINGLE`. Выгрузки не было — None (решает число лотов)."""
+
+    deal_id = _deal_id(db, tender)
+    if deal_id <= 0:
+        return None
+    ids = list(dict.fromkeys((tender.id, tender_twins.subject(db, tender).id)))
+    rows = db.scalars(
+        select(BitrixAiRequest.body)
+        .where(
+            BitrixAiRequest.tender_id.in_(ids),
+            BitrixAiRequest.full_snapshot.is_(True),
+            BitrixAiRequest.accepted.is_(True),
+            BitrixAiRequest.deal_id == deal_id,
+        )
+        .order_by(BitrixAiRequest.sent_at.desc().nulls_last())
+    )
+    for body in rows:
+        try:
+            payload = json.loads(body)
+        except (TypeError, ValueError):
+            continue
+        fields = payload.get("deal_fields") or {}
+        if fields.get("record_type") == "LOT":
+            continue  # пакет сделки лота — не про общую карточку
+        return fields.get("record_type") or "SINGLE"
+    return None
+
+
+def build_lookup(
+    db: Session, tender: Tender, lot: dict[str, Any] | None = None, *, card_type: str | None = None
+) -> dict[str, Any]:
     # У общей карточки многолотовой закупки номера лота нет и в `lookup` (Bitrix24, 23.11.2026).
+    # `card_type` — вид уже созданной карточки (`linked_record_type`): `SINGLE` остаётся лотом «1».
+    multi = is_multi_lot(db, tender) if card_type != "SINGLE" else False
     return _compact(
         {
             "procedure_number": procedure_number(tender),
-            "lot_number": lot["lot_number"] if lot else (None if is_multi_lot(db, tender) else "1"),
+            "lot_number": lot["lot_number"] if lot else (None if multi else "1"),
             "customer_inn": customer_inn(db, tender),
             "customer_name": _clip(tender.customer_name, 500),
             "procedure_url": tender.source_url,

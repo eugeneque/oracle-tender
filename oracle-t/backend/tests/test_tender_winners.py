@@ -324,3 +324,27 @@ def test_44_falls_back_to_results_tab(db_session, eis):
 
     assert row.winner_name == "ООО «Энергоучёт»"
     assert row.source == WinnerSource.CONTRACT
+
+
+def test_finished_section_sorts_by_result_date_winners_first(db_session, eis):
+    """«Завершённые» — по дате итогов (договор, затем окончание подачи), свежие сверху;
+    закупки с известным победителем — первыми."""
+
+    source = _source(db_session)
+    no_winner_recent = _tender(db_session, source, status="completed", application_end=NOW - timedelta(days=1))
+    winner_old = _tender(db_session, source, status="completed", application_end=NOW - timedelta(days=90))
+    winner_new = _tender(db_session, source, status="completed", application_end=NOW - timedelta(days=60))
+    db_session.add_all([
+        TenderWinner(tender_id=winner_old.id, winner_name="А", source=WinnerSource.CONTRACT, concluded_on=date(2026, 9, 1)),
+        TenderWinner(tender_id=winner_new.id, winner_name="Б", source=WinnerSource.CONTRACT, concluded_on=date(2026, 11, 1)),
+    ])
+    db_session.flush()
+
+    order = [
+        t.id
+        for t in list_tenders(
+            db_session, filters=TenderFilters(source_keys=[source.key], marked="finished"), sort_by="result_date"
+        )
+    ]
+
+    assert order == [winner_new.id, winner_old.id, no_winner_recent.id]

@@ -90,6 +90,32 @@ def is_finished(db: Session, tender: Tender) -> bool:
     return row is not None and row.winner_name is not None
 
 
+def has_winner_expression():
+    """Победитель закупки известен — для сортировки раздела «Завершённые»."""
+
+    return (
+        select(TenderWinner.tender_id)
+        .where(TenderWinner.tender_id == _group_key(), TenderWinner.winner_name.is_not(None))
+        .exists()
+    )
+
+
+def result_date_expression():
+    """Дата итога закупки для сортировки «Завершённых» (01.12.2026): заключение договора или
+    дата итогового протокола; без них — окончание подачи, затем дата размещения. Раньше раздел
+    шёл по дате размещения, и закупки, закончившиеся вчера, терялись среди размещённых давно."""
+
+    from sqlalchemy import Date, cast
+
+    concluded = (
+        select(TenderWinner.concluded_on)
+        .where(TenderWinner.tender_id == _group_key())
+        .correlate(Tender)
+        .scalar_subquery()
+    )
+    return func.coalesce(concluded, cast(Tender.application_end, Date), Tender.publish_date)
+
+
 _EIS_NUMBER_SQL = func.length(
     func.regexp_replace(func.coalesce(Tender.registry_number, Tender.external_id, ""), r"\D", "", "g")
 )

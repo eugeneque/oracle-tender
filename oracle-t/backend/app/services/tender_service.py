@@ -1230,6 +1230,10 @@ def _ordering(sort_by: str, descending: bool):
 
     if sort_by == "win_percentage":
         sort_column = mirtek_win_percentage_subquery()
+    elif sort_by == "result_date":
+        from app.services.tender_winner_service import result_date_expression
+
+        sort_column = result_date_expression()
     elif sort_by == "ai_score":
         sort_column = ai_score_subquery()
     else:
@@ -1254,6 +1258,11 @@ def _ordering_keys(sort_by: str, descending: bool):
     keys = []
     if sort_by == DEFAULT_SORT:
         keys.append(Tender.ai_relevant.desc().nullslast())
+    if sort_by == "result_date":
+        # «Завершённые» (01.12.2026): закупки с известным победителем — первыми, раздел ради них.
+        from app.services.tender_winner_service import has_winner_expression
+
+        keys.append(has_winner_expression().desc())
     keys.append(_ordering(sort_by, descending))
     keys.append(Tender.created_at.desc())
     return keys

@@ -31,7 +31,9 @@ export type SortKey =
   | "application_end"
   | "price"
   | "ai_score"
-  | "win_percentage";
+  | "win_percentage"
+  /** Дата итога (договор / итоговый протокол / окончание подачи) — раздел «Завершённые». */
+  | "result_date";
 export type SortDirection = "asc" | "desc";
 
 /**
