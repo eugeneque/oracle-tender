@@ -36,6 +36,8 @@ from datetime import datetime, timezone
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from app.services import meter_market_code_decoder as codes
+
 NO_INTERFACE = "н/д"
 FROM_DESCRIPTION = "из описания типа"  # комментарий строки, взятой из описания типа, а не от аналитика
 NOTE_NO_CODE = (
@@ -44,7 +46,10 @@ NOTE_NO_CODE = (
 )
 # Порядок каналов в подписи: одно сочетание — одна подпись, иначе срез «Интерфейс» разъедется на «RS, RF»
 # и «RF, RS». Неизвестные подписи — в конце по алфавиту.
-ORDER = ("RS", "RS-232", "CAN", "RF", "PLC", "GSM", "NB-IoT", "LTE", "LoRaWAN", "NB-Fi", "ZigBee", "Bluetooth", "Wi-Fi", "Ethernet")
+ORDER = (
+    "RS", "RS-232", "CAN", "M-Bus", "USB", "RF", "PLC", "GSM", "NB-IoT", "LTE", "LoRaWAN", "LPWAN", "NB-Fi",
+    "ZigBee", "Bluetooth", "Wi-Fi", "Ethernet",
+)
 _CYR_TO_LAT = str.maketrans("АВЕКМНОРСТХ", "ABEKMHOPCTX")
 _SPLIT = re.compile(r"[-\s,;]+")
 _COUNT = re.compile(r"^\d+[X×]")  # «2×RS485» — два интерфейса RS-485
@@ -261,6 +266,70 @@ def decode(raw: str | None, table: CodeTable) -> Decision:
     return Decision(suggested, suggested, None, note, codes, from_description)
 
 
+def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable) -> Decision | None:
+    """Интерфейс написания по справочнику расшифровки кодов (раздел 144) с таблицей аналитика (раздел 122).
+
+    Код в написании ищется в справочнике; точная строка таблицы аналитика («RF2400/1 = ZigBee», «G/5 =
+    NB-IoT») главнее общего семейства справочника («RF2400/n — радиоинтерфейс 2400 МГц»), а явный канал
+    справочника главнее семейства таблицы. None — справочник кода интерфейса в написании не нашёл (решает
+    таблица кодов или модификация, как раньше)."""
+
+    hits = codes.interface_hits(raw, book) if book else []
+    if not hits:
+        return None
+    parts: list[str] = []
+    explained: list[str] = []
+    reviews: list[str] = []
+    matched_table: set[str] = set()
+    used_tokens: set[str] = set()
+    for hit in hits:
+        token = codes.normalize(hit.token)
+        used_tokens.add(token)
+        analyst = table.find(token) if table and hit.code is not None else None
+        if analyst and (not hit.channels or (analyst[0] == token and hit.code.family)):
+            code, entry = analyst
+            matched_table.add(code.upper())
+            if entry.label:
+                parts.extend(split_label(entry.label))
+            explained.append(f"{hit.token} — {entry.label or '?'} (таблица кодов" + (f": {entry.comment})" if entry.comment else ")"))
+            if entry.review:
+                reviews.append(f"код {hit.token}: канал зависит от номера модуля" + (f" — {entry.comment}" if entry.comment else ""))
+        elif hit.channels:
+            parts.extend(hit.channels)
+            explained.append(hit.note)
+        else:
+            explained.append(hit.note)
+            reviews.append(f"код {hit.token}: в справочнике расшифровок канал не назван («{hit.code.meaning if hit.code else ''}»)")
+    # коды таблицы аналитика и похожие на интерфейс токены вне найденной справочником серии
+    for token in interface_tokens(raw or ""):
+        if token in used_tokens:
+            continue
+        match = table.find(token) if table else None
+        if match:
+            code, entry = match
+            matched_table.add(code.upper())
+            if entry.label:
+                parts.extend(split_label(entry.label))
+            explained.append(f"{token} — {entry.label or '?'} (таблица кодов)")
+            if entry.review:
+                reviews.append(f"код {token}: канал зависит от номера модуля")
+        elif _LOOKS_LIKE.match(token) and not any(c.pattern.fullmatch(token) for c in book.codes):
+            reviews.append(f"код «{token}» не расшифрован ни в справочнике, ни в таблице кодов типа")
+    for combo in table.combos if table else []:
+        if combo.codes == matched_table:
+            reviews.append(
+                f"сочетание {' + '.join(sorted(c.replace('/N', '/n') for c in combo.codes))} ждёт подтверждения аналитика"
+                + (f" — {combo.comment}" if combo.comment else "")
+            )
+            if combo.label:
+                parts = split_label(combo.label)
+    suggested = join_label(parts) if parts else None
+    note = "по справочнику расшифровки кодов: " + "; ".join(explained)
+    if reviews:
+        return Decision(None, suggested, "; ".join(reviews), note, tuple(h.token for h in hits))
+    return Decision(suggested or NO_INTERFACE, suggested, None, note, tuple(h.token for h in hits))
+
+
 # ── Черновик таблицы из описания типа ──────────────────────────────────────────────────────
 
 _BLOCK_START = re.compile(
@@ -358,7 +427,8 @@ def codes_from_description(description: str | None) -> str:
 
 
 def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -> dict[str, int]:
-    """Выставить интерфейс написаний по таблице кодов их типа. Ручное решение не трогается; у типа без
+    """Выставить интерфейс написаний по справочнику расшифровки кодов (раздел 144) и таблице кодов типа.
+    Ручное решение не трогается. Где справочник кода интерфейса не нашёл, решает таблица кодов; у типа без
     таблицы значения правила снимаются (отчёт вернётся к модификации). Повторный запуск ничего не меняет."""
 
     where = "v.excluded_reason IS NULL AND v.interface_source IS DISTINCT FROM 'manual'"
@@ -376,11 +446,16 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
         params,
     ).mappings().all()
     tables: dict[int, CodeTable] = {}
+    books = codes.load_codebooks(conn, sorted({r["type_id"] for r in rows})) if rows else {}
     now = datetime.now(timezone.utc)
     stats = {"set": 0, "review": 0, "cleared": 0}
     for r in rows:
         table = tables.setdefault(r["type_id"], parse_table(r["interface_codes"]))
-        if not table:
+        book = books.get(r["type_id"])
+        d = decode_with_codebook(r["raw"], book, table) if book else None
+        if d is None and table:
+            d = decode(r["raw"], table)
+        if d is None:
             if r["interface_source"] == "rule" or r["interface_review"]:
                 conn.execute(
                     text("UPDATE meter_market_variants SET interface = NULL, interface_source = NULL, interface_note = NULL, "
@@ -389,7 +464,6 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
                 )
                 stats["cleared"] += 1
             continue
-        d = decode(r["raw"], table)
         label, review = d.label, d.review
         mod = r["mod_interface"]
         if (

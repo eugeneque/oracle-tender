@@ -2503,6 +2503,8 @@ export interface MarketExplainPosition {
   smart: { key: "yes" | "no" | "nodata"; status: string; reason: string };
   rpp: { in_rpp: boolean | null; score: number | null; requirement_year: number | null; included_at: string | null; record_number: string | null };
   rules: string[];
+  /** Расшифровка написания по справочнику кодов типа: «код — значение» построчно (раздел 144). */
+  decoding?: string;
   documents: { label: string; url?: string }[];
 }
 

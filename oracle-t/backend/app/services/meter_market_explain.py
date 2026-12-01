@@ -33,6 +33,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.meter_market import DESIGN_LABELS
+from app.services import meter_market_code_decoder as code_decoder
 from app.services import meter_market_report as report
 
 TOLERANCE_PCT = 2.0
@@ -151,7 +152,8 @@ def _interface_rule(row: dict[str, Any], unmapped: bool) -> str | None:
         return f"Интерфейс: {row.get('interface')} — {row.get('interface_note')}"
     if row.get("interface_attribute"):
         return _attribute_rule("Интерфейс", row.get("interface") or report.NO_DATA, row["interface_attribute"])
-    return "Интерфейс — из модификации справочника (у типа нет таблицы кодов интерфейсов)"
+    return ("Интерфейс — из модификации справочника (в написании нет кода интерфейса из справочника расшифровки "
+            "кодов, у типа нет таблицы кодов интерфейсов)")
 
 
 _ROW_SQL = (
@@ -482,13 +484,25 @@ def _result(
     }
 
 
+def attach_decodings(db: Session, result: dict[str, Any]) -> dict[str, Any]:
+    """Расшифровка каждого написания по справочнику кодов его типа (раздел 144) — в панель и в Excel."""
+
+    positions = result.get("positions") or []
+    type_ids = sorted({p["type_id"] for p in positions if p.get("type_id") is not None})
+    books = code_decoder.load_codebooks(db.connection(), type_ids) if type_ids else {}
+    for position in positions:
+        book = books.get(position.get("type_id"))
+        position["decoding"] = code_decoder.decoding(position.get("raw"), book) if book else ""
+    return result
+
+
 # ── Выгрузка детализации в Excel ───────────────────────────────────────────────────────────
 
 _HEADER = [
     "Производитель", "ГРСИ", "Тип СИ", "Модификация (результат сопоставления)", "Написание во ФГИС",
     "Тип ПУ", "Исполнение", "Интерфейс", "Учтено", "Исключено", "Основание включения / причина исключения",
     "ПП 890", "ПП 890: причина", "РПП, баллы", "Требования года", "Документ-основание", "Применённые правила",
-    "Комментарии",
+    "Расшифровка обозначения (справочник кодов)", "Комментарии",
 ]
 
 _COUNTRY_COMMENTS = tuple(
@@ -521,6 +535,7 @@ def _line(p: dict[str, Any], counted: int, excluded: int, reason: str) -> list[A
         p["smart"]["status"], p["smart"]["reason"], score, requirement,
         "; ".join(d["label"] for d in p["documents"]),
         "\n".join(p["rules"]),
+        p.get("decoding") or "",
         _export_comment(p),
     ]
 

@@ -580,6 +580,7 @@ def save_code_entry(
         entry.code = code
         entry.meaning = meaning
     db.flush()
+    _reapply_codebook(db, entry.type_id)
     return entry
 
 
@@ -587,7 +588,16 @@ def delete_code_entry(db: Session, entry_id: int) -> MeterMarketCodeEntry:
     entry = _get(db, MeterMarketCodeEntry, entry_id, "Расшифровка")
     db.delete(entry)
     db.flush()
+    _reapply_codebook(db, entry.type_id)
     return entry
+
+
+def _reapply_codebook(db: Session, type_id: int) -> None:
+    """Справочник расшифровки кодов — источник интерфейса написаний (раздел 144): правка сразу пересчитывает
+    интерфейс написаний типа в отчёте и детализации, не дожидаясь ночной загрузки."""
+
+    interface_rules.apply_interface_codes(db.connection(), [type_id])
+    interface_rules.apply_energomera_interfaces(db.connection(), [type_id])
 
 
 # ── Производители, группы, пороги ──────────────────────────────────────────────────────────

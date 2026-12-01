@@ -605,6 +605,16 @@ function ComparePanel({ positions, onClose }: { positions: MarketExplainPosition
                   <p className="font-mono text-zinc-300">{p.raw ? `«${p.raw}»` : "—"}</p>
                   <p className="text-zinc-500">{p.type_title ?? p.notation ?? ""}</p>
                 </section>
+                {p.decoding && (
+                  <section>
+                    <p className="mb-1 font-medium text-zinc-400">Расшифровка обозначения (справочник кодов)</p>
+                    {p.decoding.split("\n").map((line) => (
+                      <p key={line} className="text-zinc-400">
+                        · {line}
+                      </p>
+                    ))}
+                  </section>
+                )}
                 <section>
                   <p className="mb-1 font-medium text-zinc-400">Результат сопоставления</p>
                   <p className="text-zinc-300">

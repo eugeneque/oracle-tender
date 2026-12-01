@@ -177,13 +177,13 @@ def _explain(
     if kind == "localization":
         if quarter is not None and not re.fullmatch(r"\d{4}-[1-4]", quarter):
             raise HTTPException(status_code=422, detail="Квартал — в виде 2026-3")
-        return explain.explain_localization(
+        return explain.attach_decodings(db, explain.explain_localization(
             db, _edge(db), manufacturer_id=manufacturer_id, score=score, quarter=quarter, requirement=requirement,
             title=title or "",
-        )
-    return explain.explain_overview(
+        ))
+    return explain.attach_decodings(db, explain.explain_overview(
         db, _period(db, period), _filters(manufacturer_id, design, phase, interface, smart, group), title or ""
-    )
+    ))
 
 
 @router.get("/explain")
