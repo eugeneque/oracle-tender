@@ -136,3 +136,63 @@ def test_manual_inn_is_never_overwritten_and_failures_are_remembered(db_session)
     assert lookup.lookup_for_tender(db_session, failing, search=broken) is None
     entry = db_session.scalars(select(CustomerInnLookup).where(CustomerInnLookup.customer_name == failing.customer_name)).one()
     assert entry.status == lookup.ERROR and failing.customer_inn is None
+
+
+# --- Филиалы и закупки без карточки ЕИС (01.12.2026, раздел 146) ---
+
+BRANCH = 'Филиал ПАО "Россети Центр" - "Костромаэнерго"'
+
+
+def test_parent_of_branch_in_any_word_order():
+    assert lookup.parent_of_branch(BRANCH) == 'ПАО "РОССЕТИ ЦЕНТР"'
+    assert lookup.parent_of_branch("Филиал «Костромаэнерго» ПАО «Россети Центр»") == 'ПАО "РОССЕТИ ЦЕНТР"'
+    assert lookup.parent_of_branch("ПАО «Россети Центр» - филиал «Костромаэнерго»") == 'ПАО "РОССЕТИ ЦЕНТР"'
+    # Длинная форма в родительном падеже — без потерь: аббревиатура из неё та же, ПАО.
+    long_form = lookup.parent_of_branch("Костромской филиал ПУБЛИЧНОГО АКЦИОНЕРНОГО ОБЩЕСТВА «РОССЕТИ ЦЕНТР»")
+    assert long_form == 'ПУБЛИЧНОГО АКЦИОНЕРНОГО ОБЩЕСТВА "РОССЕТИ ЦЕНТР"'
+    assert lookup.parent_of_branch("Филиал № 3 ФГКУ «442 ВКГ»") == 'ФГКУ "442 ВКГ"'
+    assert lookup.parent_of_branch("ООО «Ромашка»") is None
+    assert lookup.parent_of_branch('Филиал "Костромаэнерго"') is None  # головная не названа
+
+
+def test_parent_is_found_without_place_only_when_unique():
+    rosseti = _hit('ПАО "!~~РОССЕТИ ЦЕНТР~~!"', "6901067107", region="Москва", address="119017, г. Москва")
+    parent = lookup.parent_of_branch(BRANCH)
+
+    alone = lookup.match_hits(parent, [rosseti], postal_index=None, region_name="Костромская область", parent=True)
+    namesake = _hit('ПАО "РОССЕТИ ЦЕНТР"', "4400000001", region="Костромская область")
+    by_region = lookup.match_hits(parent, [rosseti, namesake], postal_index=None, region_name="Костромская область", parent=True)
+    unclear = lookup.match_hits(parent, [rosseti, namesake], postal_index=None, region_name=None, parent=True)
+
+    assert (alone.status, alone.inn) == (lookup.FOUND, "6901067107")
+    assert (by_region.status, by_region.inn) == (lookup.FOUND, "4400000001")
+    assert unclear.status == lookup.AMBIGUOUS and unclear.inn is None
+
+
+def test_branch_gets_parent_inn_with_history(db_session):
+    tender = _tender(db_session, customer_name=BRANCH, external_id=f"RAD{uuid.uuid4().int % 10**9:09d}.lot1")
+    queries = []
+
+    def search(query):
+        queries.append(query)
+        return [_hit('ПАО "РОССЕТИ ЦЕНТР"', "6901067107", region="Москва", full_name='ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО "РОССЕТИ ЦЕНТР"')]
+
+    assert lookup.lookup_for_tender(db_session, tender, search=search) == "6901067107"
+    assert queries == ['ПАО "РОССЕТИ ЦЕНТР"']
+    history = db_session.scalars(
+        select(TenderHistoryEntry).where(TenderHistoryEntry.tender_id == tender.id, TenderHistoryEntry.field_name == "customer_inn")
+    ).one()
+    assert "головной организации" in history.comment
+
+
+def test_tender_without_possible_card_is_a_background_candidate(db_session):
+    """Lot-online с номером RAD… — карточки ЕИС нет и не будет: ждать её бессмысленно.
+    Закупка ЕИС без карточки по-прежнему ждёт карточку — в ней ИНН есть."""
+
+    platform = _tender(db_session, customer_name=BRANCH, external_id=f"RAD{uuid.uuid4().int % 10**9:09d}.lot1")
+    eis_waiting = _tender(db_session, customer_name=BRANCH, external_id=f"326{uuid.uuid4().int % 10**8:08d}")
+
+    ids = {tender.id for tender in lookup._candidates(db_session, 10_000)}
+
+    assert platform.id in ids
+    assert eis_waiting.id not in ids

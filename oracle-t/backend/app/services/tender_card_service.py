@@ -98,7 +98,9 @@ def _card_url(tender: Tender, number: str | None = None) -> str | None:
     if tender.source_url and "zakupki.gov.ru" in tender.source_url:
         return tender.source_url
 
-    number = number or normalize_eis_number(tender.external_id)
+    # Реестровый номер — запасной путь (01.12.2026): у закупки с площадки номер свой
+    # (Lot-online RAD…), а номер ЕИС мог прийти от двойника или из карточки площадки.
+    number = number or normalize_eis_number(tender.external_id) or normalize_eis_number(tender.registry_number)
     if number is None:
         return None
 
@@ -108,6 +110,17 @@ def _card_url(tender: Tender, number: str | None = None) -> str | None:
     return (
         f"{EIS_BASE_URL}/223/purchase/public/purchase/info/common-info.html?regNumber={number}"
     )
+
+
+def has_card_source(tender: Tender) -> bool:
+    """Можно ли вообще получить карточку: есть адрес ЕИС или карточка Сбербанк-АСТ.
+
+    Закупкам без того и другого (Lot-online с внутренним номером RAD…) ждать карточки
+    бессмысленно — ИНН заказчика ищется без неё (раздел 146)."""
+
+    from app.adapters.sberbank_ast import is_platform_card
+
+    return _card_url(tender) is not None or is_platform_card(tender.source_url)
 
 
 def _find_field(payload: dict, section_markers: tuple[str, ...], field_markers: tuple[str, ...]) -> str | None:

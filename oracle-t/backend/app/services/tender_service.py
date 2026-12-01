@@ -962,23 +962,54 @@ def _profiles_condition(profiles: list[ProfileScope], mode: str, strict: bool = 
     return or_(untouched, *matched_any)
 
 
+def search_word_condition(word: str):
+    """Условие «слово есть в закупке» для строки поиска — по полям блока «Основное» карточки.
+
+    22.10.2026 — наименование, заказчик, номер площадки. 01.12.2026 — номер ЕИС: у закупок с
+    коммерческих площадок `external_id` свой (RAD…, COM…, SBR…), а менеджер ищет по номеру из
+    Bitrix24 (32616501618 не находился, хотя запись была). Тогда же, по просьбе пользователя,
+    остальное, что видно в карточке и по чему ищут: ИНН заказчика, организатор, способ закупки
+    (223-ФЗ, «запрос котировок»), ОКПД2, регионы заказчика и поставки, площадка. Документация и
+    разделы «Дополнительно» сюда не входят — по ним поиск нашёл бы почти всё.
+
+    Регион и площадка — через `IN (подзапрос)`, а не названием в общей строке: подзапрос по
+    справочнику выполняется один раз, а коррелированный — на каждую закупку (в 3,5 раза дольше
+    на 21 тыс. закупок)."""
+
+    from app.models.region import Region
+
+    pattern = f"%{word}%"
+    haystack = _folded(
+        func.concat_ws(
+            " ",
+            Tender.title,
+            Tender.customer_name,
+            Tender.customer_inn,
+            Tender.organizer_name,
+            Tender.procurement_method,
+            Tender.external_id,
+            Tender.registry_number,
+            Tender.okpd2_code,
+        )
+    )
+    regions = select(Region.code).where(_folded(Region.name).ilike(pattern))
+    return or_(
+        haystack.ilike(pattern),
+        Tender.region_organizer_code.in_(regions),
+        Tender.region_delivery_code.in_(regions),
+        Tender.source_id.in_(select(Source.id).where(_folded(Source.name).ilike(pattern))),
+    )
+
+
 def _build_conditions(filters: TenderFilters) -> list:
     conditions = []
 
     if filters.search:
         # Е и Ё не различаются (14.10.2026): пользователь пишет «счетчик», а в наименовании
         # «счётчик» (или наоборот) — и закупка не находилась. Обе стороны приводятся к «е».
-        # Каждое слово — в наименовании, заказчике или номере закупки (22.10.2026).
-        # Номер — и площадки, и реестровый ЕИС (01.12.2026): у закупок с коммерческих площадок
-        # `external_id` свой (RAD…, COM…, SBR…), а менеджер ищет по номеру ЕИС из Bitrix24 —
-        # 32616501618 не находился, хотя запись в базе была.
-        haystack = _folded(
-            func.concat_ws(
-                " ", Tender.title, Tender.customer_name, Tender.external_id, Tender.registry_number
-            )
-        )
+        # Каждое слово — в любом поле блока «Основное» карточки (`search_word_condition`).
         for word in search_words(filters.search):
-            conditions.append(haystack.ilike(f"%{word}%"))
+            conditions.append(search_word_condition(word))
     if filters.customer:
         # Слова — в названии заказчика, форма и кавычки не мешают (как в общем поиске).
         customer_haystack = _folded(func.coalesce(Tender.customer_name, ""))

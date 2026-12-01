@@ -100,3 +100,30 @@ def test_search_finds_platform_tender_by_eis_registry_number(db_session):
     db_session.flush()
 
     assert tender.id in _found(db_session, number)
+
+
+def test_search_covers_main_block_of_card(db_session):
+    """01.12.2026: ищется не только наименование — всё, что видно в блоке «Основное»
+    карточки: ИНН заказчика, организатор, способ закупки, ОКПД2, регион, площадка."""
+
+    from sqlalchemy import select
+
+    from app.models.region import Region
+
+    region = db_session.scalar(select(Region).limit(1))
+    marker = uuid.uuid4().hex[:6]
+    tender = _tender(db_session, f"Ремонт оборудования {marker}")
+    tender.customer_inn = f"44{uuid.uuid4().int % 10**8:08d}"
+    tender.organizer_name = f"ООО «Организатор {marker}»"
+    tender.procurement_method = "223-ФЗ / Сравнение цен в электронной форме"
+    tender.okpd2_code = "26.51.63.130"
+    tender.region_delivery_code = region.code
+    db_session.flush()
+
+    assert tender.id in _found(db_session, tender.customer_inn)
+    assert tender.id in _found(db_session, f"организатор {marker}")
+    assert tender.id in _found(db_session, f"сравнение цен {marker}")
+    assert tender.id in _found(db_session, f"26.51.63 {marker}")
+    assert tender.id in _found(db_session, f"{region.name} {marker}")
+    assert tender.id in _found(db_session, f"Источник для теста поиска {marker}")
+    assert tender.id not in _found(db_session, f"запрос котировок {marker}")

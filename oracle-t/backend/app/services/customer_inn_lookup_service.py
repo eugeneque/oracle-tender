@@ -15,6 +15,12 @@
    у уполномоченного органа адрес чужой) или регион заказчика;
 3. после этого остался ровно один действующий кандидат.
 
+Филиал (01.12.2026, раздел 146). Своего ИНН у филиала нет — он у головной организации
+(«Филиал ПАО "Россети Центр" - "Костромаэнерго"» → ПАО «Россети Центр», 6901067107). Поиск
+идёт по наименованию головной организации, а место не проверяется: она зарегистрирована не там,
+где её филиал проводит закупку. Взамен — головная организация должна быть единственной
+действующей с таким наименованием в выдаче (регион закупки — только чтобы выбрать из нескольких).
+
 Иначе — «не найдено» или «неоднозначно», поле остаётся пустым и доступно для ручного ввода.
 Итог хранится по заказчику (`customer_inn_lookups`), повторная попытка — через 30 дней для
 ненайденного и через сутки после сбоя сайта. Найденный ИНН записывается в историю закупки с
@@ -92,6 +98,37 @@ def name_keys(name: str | None) -> set[str]:
     return keys
 
 
+_QUOTED_RE = re.compile(r"[«\"“„]([^«»\"“”„]+)[»\"”“]")
+_BRANCH_RE = re.compile(r"\b(?:ФИЛИАЛ|ОБОСОБЛЕННО\w*\s+ПОДРАЗДЕЛЕНИ)")
+# Слова «филиал» и «обособленное подразделение» с прилагательным перед ними («Костромской
+# филиал») — не часть формы головной организации. Только прилагательное прямо перед словом:
+# общий шаблон окончаний съел бы и «ПУБЛИЧНОГО АКЦИОНЕРНОГО» из длинной формы.
+_BRANCH_NOISE_RE = re.compile(
+    r"(?:\b[А-Я]+(?:СКИЙ|СКОЙ|ЦКИЙ|ЦКОЙ)\s+)?\b(?:ФИЛИАЛ\w*|ОБОСОБЛЕНН\w*\s+ПОДРАЗДЕЛЕНИ\w*)\b(?:\s*№\s*\d+)?"
+)
+
+
+def parent_of_branch(name: str | None) -> str | None:
+    """Наименование головной организации, если заказчик — её филиал, иначе `None`.
+
+    Головная — первое «форма + название в кавычках», у которого перед кавычками есть форма
+    (ПАО, АО, «публичного акционерного общества»). Название без формы — имя самого филиала:
+    «Филиал ПАО "Россети Центр" - "Костромаэнерго"», «Филиал "Костромаэнерго" ПАО "Россети
+    Центр"» и «ПАО "Россети Центр" - филиал "Костромаэнерго"» дают одно: ПАО "Россети Центр"."""
+
+    text = _upper(name)
+    if not _BRANCH_RE.search(text):
+        return None
+    start = 0
+    for match in _QUOTED_RE.finditer(text):
+        form = _plain(_BRANCH_NOISE_RE.sub(" ", text[start : match.start()]))
+        start = match.end()
+        core = _plain(match.group(1))
+        if form and core:
+            return f'{form} "{core}"'
+    return None
+
+
 def _card_fields(payload: dict | None) -> list[tuple[str, str, str]]:
     out = []
     for section in (payload or {}).get("sections", []) or []:
@@ -138,9 +175,17 @@ class LookupResult:
 
 
 def match_hits(
-    customer_name: str, hits: list[rusprofile.SearchHit], *, postal_index: str | None, region_name: str | None
+    customer_name: str,
+    hits: list[rusprofile.SearchHit],
+    *,
+    postal_index: str | None,
+    region_name: str | None,
+    parent: bool = False,
 ) -> LookupResult:
-    """Выбор организации из выдачи поиска. Чистая функция: без сети и базы."""
+    """Выбор организации из выдачи поиска. Чистая функция: без сети и базы.
+
+    `parent` — ищется головная организация филиала: место не обязательно (она зарегистрирована
+    в другом регионе), но одноимённая действующая должна быть одна."""
 
     wanted = name_keys(customer_name)
     named = [
@@ -151,6 +196,23 @@ def match_hits(
     if not named:
         return LookupResult(NOT_FOUND, note="Организация с таким наименованием не найдена.")
     by_inn = {hit.inn: hit for hit in named}
+    if parent:
+        if len(by_inn) == 1:
+            hit = next(iter(by_inn.values()))
+            return LookupResult(FOUND, inn=hit.inn, card_id=hit.card_id, candidates=1, note="головная организация филиала")
+        region_words = _region_words(region_name)
+        located = [
+            hit for hit in by_inn.values() if region_words & _region_words(f"{hit.region or ''} {hit.address or ''}")
+        ]
+        if len(located) == 1:
+            hit = located[0]
+            return LookupResult(
+                FOUND, inn=hit.inn, card_id=hit.card_id, candidates=len(by_inn),
+                note=f"головная организация филиала, регион «{region_name}»",
+            )
+        return LookupResult(
+            AMBIGUOUS, candidates=len(by_inn), note=f"{len(by_inn)} одноимённых головных организаций у филиала."
+        )
     if postal_index:
         located = [hit for hit in by_inn.values() if postal_index in (hit.address or "")]
         evidence = f"индекс {postal_index}"
@@ -172,7 +234,12 @@ def match_hits(
 
 
 def search_customer(
-    customer_name: str, *, postal_index: str | None, region_name: str | None, search=rusprofile.search
+    customer_name: str,
+    *,
+    postal_index: str | None,
+    region_name: str | None,
+    search=rusprofile.search,
+    parent: bool = False,
 ) -> LookupResult:
     """Поиск по полному наименованию, при неудаче — по названию в кавычках (поиск сайта
     полнотекстовый, длинная форма «Федеральное государственное…» может ему мешать)."""
@@ -183,7 +250,9 @@ def search_customer(
         queries.append(core)
     result = LookupResult(NOT_FOUND, note="Организация с таким наименованием не найдена.")
     for query in queries:
-        result = match_hits(customer_name, search(query), postal_index=postal_index, region_name=region_name)
+        result = match_hits(
+            customer_name, search(query), postal_index=postal_index, region_name=region_name, parent=parent
+        )
         if result.status in (FOUND, AMBIGUOUS):
             return result
     return result
@@ -209,21 +278,32 @@ def lookup_for_tender(db: Session, tender: Tender, *, search=rusprofile.search) 
     if tender.customer_inn or not (tender.customer_name or "").strip():
         return tender.customer_inn
     card = db.get(TenderCard, tender.id)
-    postal_index = customer_postal_index(card.payload if card else None)
     region = db.get(Region, tender.region_organizer_code) if tender.region_organizer_code else None
-    key = _lookup_key(tender.customer_name, postal_index, tender.region_organizer_code)
+    parent = parent_of_branch(tender.customer_name)
+    if parent:
+        # Индекс в карточке — адрес филиала, головной организации он не подтверждает; ключ —
+        # по головной: все её филиалы получают ИНН одним запросом.
+        name, postal_index, key = parent, None, _lookup_key(parent, None, None) + "|parent"
+    else:
+        name = tender.customer_name
+        postal_index = customer_postal_index(card.payload if card else None)
+        key = _lookup_key(name, postal_index, tender.region_organizer_code)
     entry = db.scalar(select(CustomerInnLookup).where(CustomerInnLookup.lookup_key == key))
     now = datetime.now(timezone.utc)
     if _due(entry, now):
         try:
             result = search_customer(
-                tender.customer_name, postal_index=postal_index, region_name=region.name if region else None, search=search
+                name,
+                postal_index=postal_index,
+                region_name=region.name if region else None,
+                search=search,
+                parent=bool(parent),
             )
         except Exception as exc:  # noqa: BLE001 - недоступность сайта: повторим через сутки
             logger.warning(f"ИНН заказчика «{tender.customer_name[:80]}» на rusprofile не найден: {exc}")
             result = LookupResult(ERROR, note=str(exc)[:500])
         if entry is None:
-            entry = CustomerInnLookup(lookup_key=key, customer_name=tender.customer_name[:2000], status=result.status)
+            entry = CustomerInnLookup(lookup_key=key, customer_name=name[:2000], status=result.status)
             db.add(entry)
         entry.status, entry.inn, entry.card_id = result.status, result.inn, result.card_id
         entry.candidates, entry.note, entry.checked_at = result.candidates, result.note, now
@@ -238,7 +318,8 @@ def lookup_for_tender(db: Session, tender: Tender, *, search=rusprofile.search) 
             field_name="customer_inn",
             new_value=entry.inn,
             comment=(
-                f"ИНН заказчика найден на rusprofile.ru по наименованию ({entry.note or 'место подтверждено'})"
+                (f"ИНН головной организации {parent} (заказчик — её филиал) найден на rusprofile.ru" if parent
+                 else f"ИНН заказчика найден на rusprofile.ru по наименованию ({entry.note or 'место подтверждено'})")
                 + (f": {rusprofile.BASE_URL}/id/{entry.card_id}" if entry.card_id else "")
             ),
         )
@@ -259,13 +340,17 @@ def _candidates(db: Session, limit: int) -> list[Tender]:
 
     Те, у кого карточки ещё нет, ждут `tender_gaps_service.fetch_missing_cards`: в карточке
     223-ФЗ ИНН есть, и сайт для них не нужен; без адреса из карточки совпадение подтверждается
-    только регионом. Повторно найденные по ключу заказчика сайт не нагружают."""
+    только регионом. Исключение (01.12.2026, раздел 146) — закупки, у которых карточки нет и не
+    будет: номер площадки не реестровый (Lot-online RAD…), ЕИС-номер неизвестен. Раньше они
+    сюда не попадали вовсе, и ИНН у них оставался пустым. Повторно найденные по ключу заказчика
+    сайт не нагружают."""
 
-    return list(
-        db.scalars(
-            select(Tender)
-            .join(TenderCard, TenderCard.tender_id == Tender.id)
-            .where(
+    from app.services.tender_card_service import has_card_source
+
+    rows = db.execute(
+        select(Tender, TenderCard.tender_id)
+        .outerjoin(TenderCard, TenderCard.tender_id == Tender.id)
+        .where(
                 Tender.customer_inn.is_(None),
                 Tender.customer_name.is_not(None),
                 or_(Tender.passed_relevance_filter.is_(None), Tender.passed_relevance_filter.is_(True)),
@@ -275,10 +360,10 @@ def _candidates(db: Session, limit: int) -> list[Tender]:
                     Tender.status.notin_([TenderStatus.COMPLETED.value, TenderStatus.CANCELLED.value]),
                 ),
             )
-            .order_by(Tender.created_at.desc())
-            .limit(limit)
-        )
-    )
+        .order_by(Tender.created_at.desc())
+        .limit(limit * 3)
+    ).all()
+    return [tender for tender, card_id in rows if card_id is not None or not has_card_source(tender)][:limit]
 
 
 def fill_missing(db: Session, *, limit: int = 40, delay: float = LOOKUP_DELAY_SECONDS) -> dict[str, int]:

@@ -1777,7 +1777,7 @@ export function TendersPage() {
             <input
               value={filters.search}
               onChange={(e) => updateFilters({ search: e.target.value })}
-              placeholder="Поиск закупок по названию или заказчику"
+              placeholder="Название, заказчик, ИНН, номер, организатор, регион, ОКПД2…"
               className="h-9 w-full rounded-lg border border-white/[0.08] bg-white/[0.03] pl-9 pr-8 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
             />
             {filters.search && (
