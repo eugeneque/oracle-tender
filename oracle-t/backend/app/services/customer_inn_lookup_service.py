@@ -108,15 +108,17 @@ _BRANCH_NOISE_RE = re.compile(
 )
 
 
-def parent_of_branch(name: str | None) -> str | None:
-    """Наименование головной организации, если заказчик — её филиал, иначе `None`.
+def _branch_parent(name: str | None) -> tuple[str, str] | None:
+    """Головная организация филиала: (ключ для поиска прописными, название для показа).
 
     Головная — первое «форма + название в кавычках», у которого перед кавычками есть форма
     (ПАО, АО, «публичного акционерного общества»). Название без формы — имя самого филиала:
     «Филиал ПАО "Россети Центр" - "Костромаэнерго"», «Филиал "Костромаэнерго" ПАО "Россети
-    Центр"» и «ПАО "Россети Центр" - филиал "Костромаэнерго"» дают одно: ПАО "Россети Центр"."""
+    Центр"» и «ПАО "Россети Центр" - филиал "Костромаэнерго"» дают одно: ПАО "Россети Центр".
+    Разбор — по тексту прописными той же длины, название для показа вырезается из исходного."""
 
-    text = _upper(name)
+    original = _MARKERS_RE.sub("", name or "")
+    text = original.upper().replace("Ё", "Е")
     if not _BRANCH_RE.search(text):
         return None
     start = 0
@@ -125,8 +127,23 @@ def parent_of_branch(name: str | None) -> str | None:
         start = match.end()
         core = _plain(match.group(1))
         if form and core:
-            return f'{form} "{core}"'
+            shown = " ".join(original[match.start(1) : match.end(1)].split())
+            return f'{form} "{core}"', f"{form} «{shown}»"
     return None
+
+
+def parent_of_branch(name: str | None) -> str | None:
+    """Наименование головной организации для поиска, если заказчик — её филиал, иначе `None`."""
+
+    found = _branch_parent(name)
+    return found[0] if found else None
+
+
+def parent_display(name: str | None) -> str | None:
+    """Головная организация филиала для показа в карточке («ПАО «Россети Центр»»)."""
+
+    found = _branch_parent(name)
+    return found[1] if found else None
 
 
 def _card_fields(payload: dict | None) -> list[tuple[str, str, str]]:
@@ -389,3 +406,51 @@ def fill_missing(db: Session, *, limit: int = 40, delay: float = LOOKUP_DELAY_SE
             db.rollback()
             logger.warning(f"Поиск ИНН заказчика {tender.external_id} не выполнен: {exc}")
     return {"seen": seen, "found": found, "requests": requests}
+
+
+def inn_origin(db: Session, tender: Tender) -> dict:
+    """Откуда ИНН заказчика — для подсказки у ИНН в карточке (01.12.2026, раздел 147).
+
+    Источник восстанавливается по истории закупки и её двойников (`share_fields` копирует ИНН
+    без своей записи): ручная правка — запись `customer_inn` с пользователем; rusprofile —
+    запись `customer_inn` от поиска (раздел 143/146); карточка ЕИС — `card_autofill` с «ИНН
+    заказчика — …»; без записей — пришёл с площадки при сборе. `parent_name` — головная
+    организация, если заказчик — филиал: у филиала своего ИНН нет, и это надо видеть рядом
+    с номером, иначе ИНН выглядит чужим."""
+
+    from app.models.user import User
+    from app.services import tender_twins
+
+    origin: dict = {"source": "none", "parent_name": parent_display(tender.customer_name), "note": None, "by": None, "at": None}
+    inn = tender.customer_inn
+    if not inn:
+        return origin
+    primary = tender_twins.subject(db, tender)
+    ids = [record.id for record in (primary, *tender_twins.twins(db, primary))] or [tender.id]
+    entry = db.scalars(
+        select(TenderHistoryEntry)
+        .where(
+            TenderHistoryEntry.tender_id.in_(ids),
+            or_(
+                (TenderHistoryEntry.field_name == "customer_inn") & (TenderHistoryEntry.new_value == inn),
+                (TenderHistoryEntry.field_name == "card_autofill")
+                & TenderHistoryEntry.new_value.contains(f"ИНН заказчика — {inn}"),
+            ),
+        )
+        .order_by(TenderHistoryEntry.created_at.desc())
+        .limit(1)
+    ).first()
+    origin["source"] = "platform"
+    if entry is None:
+        return origin
+    origin["at"] = entry.created_at
+    if entry.field_name == "card_autofill":
+        origin["source"] = "card"
+    elif entry.user_id is not None:
+        user = db.get(User, entry.user_id)
+        origin["source"], origin["by"] = "manual", (user.full_name or user.username) if user else None
+    else:
+        origin["source"] = "rusprofile"
+        match = re.search(r"\(([^()]*)\)", entry.comment or "")
+        origin["note"] = match.group(1) if match and "филиал" not in match.group(1) else None
+    return origin

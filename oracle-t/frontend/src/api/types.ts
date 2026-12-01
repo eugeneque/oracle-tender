@@ -894,6 +894,16 @@ export interface PriceVat {
   quote?: string;
 }
 
+/** Откуда ИНН заказчика (раздел 147): подсказка у ИНН во вкладке «Основное». */
+export interface CustomerInnOrigin {
+  source: "platform" | "card" | "rusprofile" | "manual" | "none";
+  /** Головная организация, если заказчик — филиал: у филиала своего ИНН нет. */
+  parent_name: string | null;
+  note: string | null;
+  by: string | null;
+  at: string | null;
+}
+
 export interface Tender {
   id: string;
   external_id: string;

@@ -196,3 +196,46 @@ def test_tender_without_possible_card_is_a_background_candidate(db_session):
 
     assert platform.id in ids
     assert eis_waiting.id not in ids
+
+
+# --- Подсказка у ИНН: источник и филиал (01.12.2026, раздел 147) ---
+
+
+def test_parent_display_keeps_original_case():
+    assert lookup.parent_display(BRANCH) == "ПАО «Россети Центр»"
+    assert lookup.parent_display("ООО «Ромашка»") is None
+
+
+def test_inn_origin_by_history(client, db_session, admin_user):
+    from app.models.tender_history import HistoryKind
+    from app.services.tender_edit_service import update_tender
+
+    def history(tender, **values):
+        db_session.add(TenderHistoryEntry(tender_id=tender.id, kind=HistoryKind.FIELD_CHANGE.value, **values))
+        db_session.flush()
+
+    empty_branch = _tender(db_session, customer_name=BRANCH)
+    platform = _tender(db_session, customer_inn="7810000002")
+    card = _tender(db_session, customer_inn="7810000003")
+    history(card, field_name="card_autofill", new_value="ИНН заказчика — 7810000003; регион — 78")
+    found = _tender(db_session, customer_name=BRANCH)
+    lookup.lookup_for_tender(db_session, found, search=lambda _q: [_hit('ПАО "РОССЕТИ ЦЕНТР"', "6901067107")])
+    manual = _tender(db_session)
+    update_tender(db_session, manual, {"customer_inn": "7810000004"}, actor=admin_user)
+
+    assert lookup.inn_origin(db_session, empty_branch) == {
+        "source": "none", "parent_name": "ПАО «Россети Центр»", "note": None, "by": None, "at": None,
+    }
+    assert lookup.inn_origin(db_session, platform)["source"] == "platform"
+    assert lookup.inn_origin(db_session, card)["source"] == "card"
+    by_site = lookup.inn_origin(db_session, found)
+    assert (by_site["source"], by_site["parent_name"], by_site["note"]) == ("rusprofile", "ПАО «Россети Центр»", None)
+    by_hand = lookup.inn_origin(db_session, manual)
+    assert by_hand["source"] == "manual" and by_hand["by"] == (admin_user.full_name or admin_user.username)
+
+
+def test_inn_origin_endpoint_404(client, admin_token):
+    response = client.get(
+        f"/tenders/{uuid.uuid4()}/customer-inn-origin", headers={"Authorization": f"Bearer {admin_token}"}
+    )
+    assert response.status_code == 404

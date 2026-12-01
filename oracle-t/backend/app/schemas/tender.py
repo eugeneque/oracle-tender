@@ -22,6 +22,17 @@ class TenderTagOut(BaseModel):
     color: str
 
 
+class CustomerInnOriginOut(BaseModel):
+    """Откуда ИНН заказчика (раздел 147): `platform` | `card` | `rusprofile` | `manual` | `none`.
+    `parent_name` — головная организация, если заказчик — филиал."""
+
+    source: str
+    parent_name: str | None = None
+    note: str | None = None
+    by: str | None = None
+    at: datetime | None = None
+
+
 class TenderOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

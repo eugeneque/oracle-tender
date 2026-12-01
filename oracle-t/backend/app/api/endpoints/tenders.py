@@ -20,6 +20,7 @@ from app.models.user import User
 from app.schemas.job import BackgroundJobOut
 from app.schemas.tender import (
     ComplianceReviewCreate,
+    CustomerInnOriginOut,
     AiFeedbackCreate,
     AiFeedbackPrecedentUpdate,
     AiFeedbackCreated,
@@ -426,6 +427,21 @@ def get_tender(
 
     tender = _get_tender_or_404(db, tender_id)
     return attach_analysis_fields(db, [tender], user_id=user.id)[0]
+
+
+@router.get("/{tender_id}/customer-inn-origin", response_model=CustomerInnOriginOut)
+def get_customer_inn_origin(
+    tender_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Откуда ИНН заказчика и не филиал ли заказчик — подсказка у ИНН в «Основном» (раздел 147).
+    Отдельным запросом, а не полем закупки: карточку перечитывают не всегда (у Lot-online
+    карточки ЕИС нет), а в списке запрос к истории на каждую строку был бы лишним."""
+
+    from app.services.customer_inn_lookup_service import inn_origin
+
+    return inn_origin(db, _get_tender_or_404(db, tender_id))
 
 
 @router.put("/{tender_id}/bookmark", response_model=TenderOut)

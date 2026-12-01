@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, Loader2, Pencil, X } from "lucide-react";
+import { Check, ExternalLink, Info, Loader2, Pencil, X } from "lucide-react";
 
 import { api } from "../../api/client";
-import type { FederalDistrict, PriceVat, Region, Tender, TenderUpdate } from "../../api/types";
+import type { CustomerInnOrigin, FederalDistrict, PriceVat, Region, Tender, TenderUpdate } from "../../api/types";
+import { Tooltip } from "../ui/Tooltip";
 import { meterKindsSummary } from "../../utils/meterKinds";
 import {
   formatDate,
@@ -26,6 +27,86 @@ function MetaItem({ label, value }: { label: string; value: string | null | unde
     <div>
       <div className="text-xs text-zinc-500">{label}</div>
       <div className="mt-0.5 text-sm text-zinc-200">{value}</div>
+    </div>
+  );
+}
+
+/** Короткое пояснение к ИНН: откуда он и, у филиала, чей это ИНН. */
+function innHint(origin: CustomerInnOrigin): string {
+  const lines: string[] = [];
+  if (origin.parent_name) {
+    lines.push(
+      origin.source === "none"
+        ? `Заказчик — филиал ${origin.parent_name}. У филиала нет своего ИНН — нужен ИНН головной организации.`
+        : `Заказчик — филиал ${origin.parent_name}. У филиала нет своего ИНН, поэтому указан ИНН головной организации.`,
+    );
+  }
+  switch (origin.source) {
+    case "platform":
+      lines.push("Источник — данные площадки.");
+      break;
+    case "card":
+      lines.push("Источник — карточка закупки в ЕИС.");
+      break;
+    case "rusprofile":
+      lines.push(`Найден на rusprofile.ru по наименованию${origin.note ? ` (${origin.note})` : ""}.`);
+      break;
+    case "manual":
+      lines.push(
+        ["Указан вручную", origin.by, formatDate(origin.at)].filter(Boolean).join(", ") + ".",
+      );
+      break;
+    default:
+      lines.push(
+        "Не найден ни у площадки, ни в ЕИС, ни на rusprofile.ru. Укажите его через «Исправить классификацию» — он нужен для выгрузки в Bitrix24.",
+      );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * ИНН заказчика с подсказкой об источнике (01.12.2026, раздел 147). Если заказчик — филиал,
+ * рядом с номером короткая пометка: ИНН головной организации, иначе номер выглядит чужим.
+ * Источник — отдельным запросом и заново при смене ИНН (после ручной правки или поиска).
+ */
+function CustomerInnItem({ tender }: { tender: Tender }) {
+  const [origin, setOrigin] = useState<CustomerInnOrigin | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<CustomerInnOrigin>(`/tenders/${tender.id}/customer-inn-origin`)
+      .then((data) => {
+        if (!cancelled) setOrigin(data);
+      })
+      .catch(() => {
+        if (!cancelled) setOrigin(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tender.id, tender.customer_inn]);
+
+  return (
+    <div>
+      <div className="text-xs text-zinc-500">ИНН заказчика</div>
+      <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm text-zinc-200">
+        <span>{tender.customer_inn ?? "—"}</span>
+        {tender.customer_inn && origin?.parent_name && (
+          <span className="text-xs text-zinc-500">· ИНН головной организации</span>
+        )}
+        {origin && (
+          <Tooltip content={innHint(origin)}>
+            <button
+              type="button"
+              aria-label="Откуда ИНН"
+              className="rounded text-zinc-500 outline-none hover:text-zinc-300 focus-visible:text-zinc-300"
+            >
+              <Info size={13} />
+            </button>
+          </Tooltip>
+        )}
+      </div>
     </div>
   );
 }
@@ -273,7 +354,7 @@ export function TenderOverviewTab({
         <MetaItem label="Способ закупки" value={tender.procurement_method} />
         <MetaItem label="Сумма" value={formatPrice(tender.price, tender.currency)} />
         <MetaItem label="Заказчик" value={tender.customer_name} />
-        <MetaItem label="ИНН заказчика" value={tender.customer_inn ?? "—"} />
+        <CustomerInnItem tender={tender} />
         <MetaItem label="Организатор" value={tender.organizer_name} />
         <MetaItem label="Размещён" value={formatDate(tender.publish_date)} />
         <MetaItem label="Срок подачи заявок" value={formatDateTime(tender.application_end)} />
