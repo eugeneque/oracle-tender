@@ -14,6 +14,7 @@ const DELIVERY_LABELS: Record<string, string> = {
   held: "ждёт согласования кода",
   sent: "в Bitrix24",
   error: "Bitrix24 не принял",
+  duplicate: "в Bitrix24 событием другой записи закупки",
 };
 
 export const newEventsDot = (

@@ -1475,6 +1475,7 @@ def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dic
     monitors = list(db.scalars(select(TenderMonitor).where(TenderMonitor.enabled.is_(True))))
     checked = new_events = failed = finished = 0
     started = False
+    processed: set[uuid.UUID] = set()
     for monitor in monitors:
         if not _due(monitor, datetime.now(timezone.utc)):
             continue
@@ -1498,6 +1499,7 @@ def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dic
         except Exception as exc:  # noqa: BLE001
             db.rollback()
             logger.warning(f"Отправка событий {tender.external_id} не удалась: {exc}")
+        processed.add(tender.id)
         if check_succeeded and not monitor.enabled:
             # Закрытую закупку `check_tender` уже остановил; события отправлены выше.
             finished += 1
@@ -1508,4 +1510,35 @@ def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dic
             db.add(monitor)
             db.commit()
             finished += 1
+    _send_leftovers(db, done=processed)
     return {"checked": checked, "events": new_events, "failed": failed, "finished": finished}
+
+
+def _send_leftovers(db: Session, *, done: set[uuid.UUID]) -> int:
+    """Очередь событий закупок, которые плановый проход уже не проверяет (02.12.2026, раздел 150).
+
+    Отправка шла только внутри цикла по включённым мониторам. Закрытая закупка останавливает
+    наблюдение (раздел 143) — и всё, что осталось у неё в очереди (возвращённое миграцией после
+    отказа портала, неотправленное из-за сбоя), не уходило никогда: сделка 2058 — пять событий в
+    `pending` с 27.11. Здесь такие закупки отправляются без новой проверки площадки."""
+
+    from app.services import tender_event_service
+
+    waiting = db.scalars(
+        select(TenderEvent.tender_id)
+        .where(TenderEvent.delivery == EventDelivery.PENDING.value)
+        .distinct()
+    ).all()
+    sent = 0
+    for tender_id in waiting:
+        if tender_id in done:
+            continue
+        tender = db.get(Tender, tender_id)
+        if tender is None:
+            continue
+        try:
+            sent += (tender_event_service.send_pending(db, tender) or {}).get("sent", 0)
+        except Exception as exc:  # noqa: BLE001 - одна закупка не должна останавливать остальные
+            db.rollback()
+            logger.warning(f"Отправка событий {tender.external_id} не удалась: {exc}")
+    return sent

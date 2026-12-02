@@ -13,7 +13,10 @@
 * технический сбой (нет ответа, 5xx) оставляет события в очереди — уйдут при следующем проходе;
   отказ портала по данным (4xx) переводит события в `error` и сам не повторяется — нужен
   разбор и ручная повторная отправка;
-* повторная доставка несёт те же `event_id`, поэтому дубля в журнале портала быть не должно.
+* повторная доставка несёт те же `event_id`, поэтому дубля в журнале портала быть не должно;
+* пакет адресуется от записи, с которой заведена сделка (`bitrix_ai_service.deal_owner`), даже
+  если событие нашёл её двойник, а изменение, уже доставленное событием двойника, второй раз не
+  отправляется (`duplicate`) — 02.12.2026, раздел 150, сделка 2018.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from app.models.tender_document import TenderDocument
 from app.models.tender_event import EventDelivery, TenderEvent
 from app.services import bitrix_ai_service as bitrix
 from app.services.audit import log_action
-from app.services.tender_monitor_service import EVENT_TYPES
+from app.services.tender_monitor_service import EVENT_TYPES, _group_ids, _same_instant
 
 # Сколько событий в одном пакете: пакет портала ограничен 5 МБ, а события короткие, но
 # значения обеспечения и названия документов бывают длинными.
@@ -184,10 +187,15 @@ def build_events_payload(
     request_id: str | None = None,
     lot: dict[str, Any] | None = None,
     card_type: str | None = None,
+    owner: Tender | None = None,
 ) -> dict[str, Any]:
+    """`owner` — запись, с которой заведена сделка: от неё `deal_id`, `lookup` и вид карточки.
+    Значения полей, документы и итоги — от записи, нашедшей события (`tender`): она свежее."""
+
     now = datetime.now(timezone.utc)
+    owner = owner or bitrix.deal_owner(db, tender)
     if card_type is None and lot is None:
-        card_type = bitrix.linked_record_type(db, tender)
+        card_type = bitrix.linked_record_type(db, owner)
     single_card = lot is None and card_type == "SINGLE"
     # Пакет событий лота (23.11.2026): сделку лота портал ищет по `lookup` (deal_id = 0), поля
     # сделки не трогаем — даты и сумма относятся к процедуре, а не к лоту.
@@ -201,11 +209,11 @@ def build_events_payload(
     payload = {
         "schema_version": bitrix.SCHEMA_VERSION,
         "request_id": request_id or f"sova-{uuid.uuid4()}",
-        "deal_id": 0 if lot is not None else bitrix._deal_id(db, tender),  # noqa: SLF001
+        "deal_id": 0 if lot is not None else bitrix._deal_id(db, owner),  # noqa: SLF001
         "analysis_id": f"sova-evt-{tender.id.hex[:12]}-{now:%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}",
         "generated_at": _z(now),
         "full_snapshot": False,
-        "lookup": bitrix.build_lookup(db, tender, lot, card_type=card_type),
+        "lookup": bitrix.build_lookup(db, owner, lot, card_type=card_type),
         "deal_fields": fields,
         # Для журнала без изменений анализа — пустые разделы; документы — только по событиям о
         # них, участники и итог — по событиям о протоколе и результате.
@@ -234,6 +242,43 @@ def pending_events(db: Session, tender_id: uuid.UUID) -> list[TenderEvent]:
     return [event for event in rows if EVENT_TYPES.get(event.event_type, False)][:MAX_EVENTS_PER_PACKAGE]
 
 
+def _same_value(event_type: str, left: str | None, right: str | None) -> bool:
+    if event_type in _DATE_TYPES:
+        return _same_instant(left, right)
+    return left == right
+
+
+def mark_twin_duplicates(db: Session, tender: Tender, events: list[TenderEvent]) -> list[TenderEvent]:
+    """Отбрасывает события, чьё изменение уже доставлено в сделку событием другой записи той же
+    закупки: тот же тип, поле и новое значение (даты — тот же момент). Двойники наблюдаются
+    независимо и находят одни и те же переносы сроков; в журнале портала второй записи о том же
+    быть не должно. Возвращает оставшиеся к отправке."""
+
+    others = [item for item in _group_ids(db, tender) if item != tender.id]
+    if not others or not events:
+        return events
+    delivered = [
+        (row.event_type, row.field_key, row.new_value)
+        for row in db.scalars(
+            select(TenderEvent).where(
+                TenderEvent.tender_id.in_(others), TenderEvent.delivery == EventDelivery.SENT.value
+            )
+        )
+    ]
+    keep: list[TenderEvent] = []
+    for event in events:
+        if any(
+            kind == event.event_type and key == event.field_key and _same_value(kind, value, event.new_value)
+            for kind, key, value in delivered
+        ):
+            event.delivery = EventDelivery.DUPLICATE.value
+            event.error = None
+        else:
+            keep.append(event)
+    db.flush()
+    return keep
+
+
 def preview(db: Session, tender: Tender) -> dict[str, Any]:
     events = pending_events(db, tender.id)
     payload = build_events_payload(db, tender, events)
@@ -260,7 +305,8 @@ def send_pending(
             "sent": 0,
             "detail": "Отправка в Bitrix24 выключена («Приложения → Bitrix24»). События накоплены.",
         }
-    if bitrix._deal_id(db, tender) <= 0:  # noqa: SLF001
+    owner = bitrix.deal_owner(db, tender)
+    if bitrix._deal_id(db, owner) <= 0:  # noqa: SLF001
         return {
             "status": "skipped",
             "sent": 0,
@@ -269,12 +315,16 @@ def send_pending(
 
     for event in events:  # задержанные с согласованным теперь типом возвращаются в очередь
         event.delivery = EventDelivery.PENDING.value
+    events = mark_twin_duplicates(db, tender, events)
+    if not events:
+        db.commit()
+        return {"status": "empty", "sent": 0, "detail": "Эти изменения уже переданы в сделку событиями другой записи закупки."}
     # События отдельных лотов многолотовой закупки — своими пакетами на сделки лотов; события
     # процедуры и закупки с одним лотом — на общую карточку.
     # Сделка заведена одиночной карточкой (до лотовых сделок, 22.11.2026) — сделок лотов у неё
     # нет, и все события идут на неё: иначе портал отвечает IDENTITY_EVENT_SCOPE_CONFLICT.
-    card_type = bitrix.linked_record_type(db, tender)
-    all_lots = bitrix.procedure_lots(db, tender)
+    card_type = bitrix.linked_record_type(db, owner)
+    all_lots = bitrix.procedure_lots(db, owner)
     lots = {item["lot_number"]: item for item in all_lots} if len(all_lots) > 1 and card_type != "SINGLE" else {}
     groups: list[tuple[dict[str, Any] | None, list[TenderEvent]]] = []
     common = [e for e in events if not (e.scope == "LOT" and e.lot_number in lots)]
@@ -284,7 +334,7 @@ def send_pending(
         mine = [e for e in events if e.scope == "LOT" and e.lot_number == number]
         if mine:
             groups.append((lot, mine))
-    results = [_send_group(db, tender, group, lot, settings, actor_id, transport) for lot, group in groups]
+    results = [_send_group(db, tender, group, lot, settings, actor_id, transport, owner) for lot, group in groups]
     failed = [r for r in results if r["status"] != "sent"]
     sent = sum(r["sent"] for r in results)
     return {
@@ -304,8 +354,9 @@ def _send_group(
     settings: Any,
     actor_id: uuid.UUID | None,
     transport: httpx.BaseTransport | None,
+    owner: Tender,
 ) -> dict[str, Any]:
-    payload = build_events_payload(db, tender, events, lot=lot)
+    payload = build_events_payload(db, tender, events, lot=lot, owner=owner)
     body = bitrix.serialize(payload)
     if len(body) > bitrix.MAX_BODY_BYTES:
         return {"status": "error", "sent": 0, "detail": "Пакет событий больше предела портала 5 МБ."}
@@ -331,7 +382,9 @@ def _send_group(
             event.sent_at = now
             event.error = None
         if record.deal_id and lot is None:  # связь закупки — со сделкой общей карточки
-            link = db.get(BitrixDealLink, tender.id) or BitrixDealLink(tender_id=tender.id)
+            # У записи-хозяйки сделки, а не у двойника, нашедшего событие: иначе у двойника
+            # появилась бы своя «сделка» и полная выгрузка с него ушла бы с его площадкой.
+            link = db.get(BitrixDealLink, owner.id) or BitrixDealLink(tender_id=owner.id)
             link.deal_id = record.deal_id
             link.pushed_at = record.sent_at
             link.last_error = None

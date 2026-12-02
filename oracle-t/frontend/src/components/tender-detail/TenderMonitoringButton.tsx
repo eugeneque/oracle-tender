@@ -21,6 +21,7 @@ const DELIVERY_LABELS: Record<string, string> = {
   held: "ждёт согласования кода",
   sent: "отправлено",
   error: "отклонено порталом",
+  duplicate: "уже передано другой записью закупки",
 };
 
 export function TenderMonitoringButton({ tenderId }: { tenderId: string }) {

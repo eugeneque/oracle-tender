@@ -2308,7 +2308,7 @@ export interface TenderMonitoringEvent {
   old_value: string | null;
   new_value: string | null;
   detected_at: string;
-  delivery: "pending" | "held" | "sent" | "error";
+  delivery: "pending" | "held" | "sent" | "error" | "duplicate";
   type_agreed: boolean;
   error: string | null;
   sent_at: string | null;

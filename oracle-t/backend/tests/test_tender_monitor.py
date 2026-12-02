@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import httpx
+from sqlalchemy import select
 
 from app.models.bitrix_deal import BitrixDealLink
 from app.models.source import Source
@@ -525,3 +526,85 @@ def test_single_card_deal_gets_all_events_even_if_tender_turned_multi_lot(db_ses
     assert body["deal_id"] == 1984 and body["lookup"]["lot_number"] == "1"
     lot_event = next(e for e in body["events"] if e["event_id"] == "sova-evt-lot2-single")
     assert lot_event["scope"] == "PROCEDURE" and "lot_number" not in lot_event
+
+
+def test_twin_events_go_to_deal_as_its_owner_without_duplicates(db_session, client, admin_user):
+    """02.12.2026, сделка 2018 (раздел 150): сделка заведена с записи ЭТП ГПБ, а изменения нашла
+    запись Тендерплана той же закупки. Пакет уходил с `lookup` двойника (адрес ЕИС) — портал
+    отвечал IDENTITY_SOURCE_MISMATCH. Теперь адресат и реквизиты — от хозяйки сделки, а перенос
+    срока, уже доставленный событием хозяйки, второй раз не отправляется."""
+
+    from app.models.bitrix_deal import BitrixAiRequest
+
+    owner = _tender(db_session)
+    owner.source_url = "https://etp.gpb.ru/#com/procedure/view/procedure/1301944"
+    twin = _tender(db_session)
+    twin.source_url = "https://zakupki.gov.ru/223/purchase/public/purchase/info/common-info.html?regNumber=1"
+    twin.analysis_tender_id = owner.id
+    bitrix_ai_service.update_settings(
+        db_session, {"receiver_url": URL, "secret": SECRET, "push_enabled": True}, actor=admin_user
+    )
+    db_session.add(BitrixDealLink(tender_id=owner.id, deal_id=2018))
+    db_session.add(BitrixAiRequest(
+        tender_id=owner.id, request_id=f"sova-{uuid.uuid4()}", analysis_id="a", deal_id_sent=0,
+        full_snapshot=True, body=json.dumps({"deal_fields": {"record_type": "SINGLE"}}), accepted=True,
+        deal_id=2018, sent_at=datetime(2026, 10, 23, tzinfo=timezone.utc),
+    ))
+    at = datetime(2026, 11, 12, 12, 52, tzinfo=timezone.utc)
+    db_session.add(TenderEvent(
+        tender_id=owner.id, event_id="sova-evt-owner-deadline", event_type="APPLICATION_END_CHANGED",
+        field_key="application_end", title="Изменился срок", new_value="2026-11-06T10:00+07:00",
+        detected_at=at, delivery="sent",
+    ))
+    db_session.add(TenderEvent(
+        tender_id=twin.id, event_id="sova-evt-twin-deadline", event_type="APPLICATION_END_CHANGED",
+        field_key="application_end", title="Изменился срок", new_value="2026-11-06T03:00:00+00:00",
+        detected_at=at, delivery="error", error="IDENTITY_SOURCE_MISMATCH",
+    ))
+    db_session.add(TenderEvent(
+        tender_id=twin.id, event_id="sova-evt-twin-status", event_type="PROCEDURE_STATUS_CHANGED",
+        field_key="status", title="Изменился статус процедуры", old_value="приём заявок",
+        new_value="завершена", detected_at=at, delivery="pending",
+    ))
+    db_session.flush()
+    assert tender_event_service.retry_errors(db_session, twin) == 1
+    receiver = _Receiver()
+
+    result = tender_event_service.send_pending(db_session, twin, transport=httpx.MockTransport(receiver))
+
+    assert result["status"] == "sent" and result["sent"] == 1
+    (body,) = receiver.bodies
+    assert body["deal_id"] == 2018
+    assert body["lookup"]["procedure_url"] == owner.source_url
+    assert [e["event_id"] for e in body["events"]] == ["sova-evt-twin-status"]
+    statuses = {e.event_id: e.delivery for e in db_session.scalars(
+        select(TenderEvent).where(TenderEvent.tender_id == twin.id))}
+    assert statuses == {"sova-evt-twin-deadline": "duplicate", "sova-evt-twin-status": "sent"}
+    assert db_session.get(BitrixDealLink, twin.id) is None  # у двойника своей «сделки» не появилось
+
+
+def test_pending_events_of_stopped_monitor_are_still_sent(db_session, monkeypatch):
+    """02.12.2026, сделка 2058 (раздел 150): закрытая закупка остановила наблюдение, и события,
+    возвращённые в очередь после отказа портала, не уходили — отправка шла только в цикле по
+    включённым мониторам. Теперь плановый проход отправляет и такую очередь, без проверки площадки."""
+
+    tender = _tender(db_session)
+    db_session.add(BitrixDealLink(tender_id=tender.id, deal_id=2058))
+    db_session.add(monitor.TenderMonitor(tender_id=tender.id, enabled=False, auto=True, snapshot={}))
+    db_session.add(TenderEvent(
+        tender_id=tender.id, event_id=f"sova-evt-{uuid.uuid4().hex}", event_type="PROTOCOL_PUBLISHED",
+        field_key="card-protocol:Протокол", title="Опубликован протокол", detected_at=datetime.now(timezone.utc),
+        delivery="pending",
+    ))
+    db_session.flush()
+    checked, sent = [], []
+    monkeypatch.setattr(monitor, "check_tender", lambda db, item: checked.append(item.id) or [])
+    monkeypatch.setattr(
+        "app.services.tender_event_service.send_pending",
+        lambda db, item: sent.append(item.id) or {"sent": 1},
+    )
+
+    monitor.run_all(db_session, delay=0)
+
+    assert tender.id not in checked
+    assert sent.count(tender.id) == 1

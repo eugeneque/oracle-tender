@@ -1497,6 +1497,23 @@ def _brand_lock_signal(lock: "BrandLock | None", sections: dict[str, list]) -> N
 # --- пакет и отправка ----------------------------------------------------------------------------
 
 
+def deal_owner(db: Session, tender: Tender) -> Tender:
+    """Запись закупки, с которой заведена сделка Bitrix24 (02.12.2026, раздел 150).
+
+    События находит любая запись группы (раздел 138 ставит под наблюдение и разобранных
+    двойников), но портал сверяет `lookup` пакета с карточкой сделки: пакет от записи
+    Тендерплана с адресом ЕИС на сделку, заведённую с ЭТП ГПБ, отклоняется
+    `IDENTITY_SOURCE_MISMATCH: площадка не совпадает` (сделка 2018). Поэтому адресат и
+    реквизиты пакета событий — всегда от этой записи. Сделки нет — сама запись."""
+
+    subject = tender_twins.subject(db, tender)
+    for item in dict.fromkeys((tender, subject, *tender_twins.twins(db, subject))):
+        link = db.get(BitrixDealLink, item.id)
+        if link and link.deal_id:
+            return item
+    return tender
+
+
 def _deal_id(db: Session, tender: Tender) -> int:
     """Сделка закупки: выгружена с этой записи или с основной записи той же закупки."""
 
