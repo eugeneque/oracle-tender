@@ -271,3 +271,20 @@ def test_protocol_results_api(client, admin_token):
     assert response.status_code == 200 and response.json()["lots"] == []
     response = client.post(f"/tenders/{tender_id}/protocol-results/extract", headers=headers)
     assert response.status_code == 409 and "нет протоколов" in response.json()["detail"]
+
+
+def test_procedure_status_is_separate_from_result_status(db_session, client, monkeypatch):
+    """Статус процедуры — своим полем (Bitrix24, 02.12.2026, раздел 151): закупку признали
+    несостоявшейся — `procedure_status = FAILED`, а результат нашей заявки остаётся PENDING."""
+
+    _ours(db_session)
+    tender = _tender(db_session)
+    tender.status = "evaluation"
+    assert bitrix_ai_service.build_deal_fields(db_session, tender)["procedure_status"] == "EVALUATION"
+    failed = [_prot(FIRST), _prot(procedure_outcome="FAILED", failed_reason="Подана одна заявка")]
+    monkeypatch.setattr(service, "run_structured", lambda *a, **k: _answer(protocols=failed, participants=[]))
+    service.extract(db_session, tender)
+    fields = bitrix_ai_service.build_deal_fields(db_session, tender)
+    assert fields["procedure_status"] == "FAILED" and fields["result_status"] == "PENDING"
+    tender.status = "cancelled"
+    assert bitrix_ai_service.build_deal_fields(db_session, tender)["procedure_status"] == "CANCELLED"

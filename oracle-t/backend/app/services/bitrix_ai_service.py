@@ -349,6 +349,60 @@ def _result_status(db: Session, tender: Tender) -> str:
     return our_result(db, tender) or "PENDING"
 
 
+# Статус самой процедуры — отдельно от `result_status` (итог НАШЕЙ заявки): просьба Bitrix24
+# 02.12.2026, раздел 151 ARCHITECTURE.md. Коды — по этапам ЕИС; «не состоялась» (FAILED) —
+# только по прямой записи итогового протокола, по косвенным признакам не выводится.
+_STAGE_CODES = (
+    ("приостан", "SUSPENDED"),
+    ("отмен", "CANCELLED"),
+    ("подача заявок", "COLLECTING"),
+    ("работа комиссии", "EVALUATION"),
+    ("заверш", "COMPLETED"),
+)
+_STATUS_CODES = {
+    TenderStatus.COLLECTING_BIDS.value: "COLLECTING",
+    TenderStatus.EVALUATION.value: "EVALUATION",
+    TenderStatus.COMPLETED.value: "COMPLETED",
+    TenderStatus.CANCELLED.value: "CANCELLED",
+}
+
+
+def procedure_stage(db: Session, tender: Tender) -> str | None:
+    """«Этап закупки» карточки ЕИС дословно (карточка — у основной записи группы двойников)."""
+
+    from app.services import eis_card_tables
+
+    card = db.get(TenderCard, tender_twins.subject(db, tender).id)
+    return eis_card_tables.official_stage(card.payload if card else None)
+
+
+def procedure_status(db: Session, tender: Tender, lot: dict[str, Any] | None = None) -> str | None:
+    """Статус процедуры: COLLECTING, EVALUATION, COMPLETED, SUSPENDED, CANCELLED, FAILED.
+
+    Порядок: приостановка/отмена по этапу ЕИС (или отмена в Сове) → исход итогового протокола
+    (FAILED — признана несостоявшейся; у сделки лота — по этому лоту, у закупки — если
+    несостоявшимися признаны все лоты с итогом) → этап ЕИС → статус Совы. Не определён — None,
+    поле не передаётся."""
+
+    from app.services.protocol_results_service import get_results
+
+    stage = (procedure_stage(db, tender) or "").lower()
+    by_stage = next((code for marker, code in _STAGE_CODES if marker in stage), None)
+    if by_stage in ("SUSPENDED", "CANCELLED"):
+        return by_stage
+    if tender.status == TenderStatus.CANCELLED.value:
+        return "CANCELLED"
+    lots = get_results(db, tender)["lots"]
+    if lot is not None:
+        lots = [item for item in lots if item.get("lot_number") == lot["lot_number"]]
+    outcomes = {item.get("outcome") for item in lots if item.get("final") and item.get("outcome")}
+    if outcomes == {"FAILED"}:
+        return "FAILED"
+    if outcomes == {"CANCELLED"}:
+        return "CANCELLED"
+    return by_stage or _STATUS_CODES.get(tender.status or "")
+
+
 def procedure_lots(db: Session, tender: Tender) -> list[dict[str, Any]]:
     """Лоты закупки из «Списка лотов» карточки ЕИС (номер, наименование, цена). Пусто, если
     карточки нет — тогда лот считается единственным. Отдельные сделки лотов (`record_type=LOT`,
@@ -530,6 +584,9 @@ def build_deal_fields(db: Session, tender: Tender, lot: dict[str, Any] | None = 
             "lot_name": _clip(lot.get("name"), 500) if lot else None,
             "record_type": "LOT" if lot else ("PROCEDURE" if multi else "SINGLE"),
             "result_status": result_status,
+            # Состояние процедуры — отдельно от результата заявки (раздел 151).
+            "procedure_status": procedure_status(db, tender, lot),
+            "procedure_stage": _clip(procedure_stage(db, tender), 255),
         }
     )
     return fields

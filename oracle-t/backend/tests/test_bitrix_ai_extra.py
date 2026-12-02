@@ -153,7 +153,8 @@ def test_protocol_revision_contract_and_customer_request():
     changes = diff_snapshots(old, new)
     revision = next(c for c in changes if c["event_type"] == "PROTOCOL_PUBLISHED")
     assert revision["source_version"] == "2" and revision["data"]["is_revision"] is True
-    assert sum(c["event_type"] == "CONTRACT_CHANGED" for c in changes) == 2
+    contracts = {c["source_document"]: c["event_type"] for c in changes if c["event_type"].startswith("CONTRACT_")}
+    assert contracts == {"Договор №5": "CONTRACT_CHANGED", "Договор №6": "CONTRACT_CONCLUDED"}
     request = next(c for c in changes if c["event_type"] == "DOCUMENT_ADDED")
     assert request["data"] == {"customer_request": True}
 

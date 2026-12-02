@@ -66,6 +66,8 @@ EVENT_TYPES: dict[str, bool] = {
     "DOCUMENT_REMOVED": True,
     "TECHNICAL_REQUIREMENT_CHANGED": True,
     "CONTRACT_CHANGED": True,
+    # Заключение договора — отдельно от изменения его условий (Bitrix24, 02.12.2026, раздел 151).
+    "CONTRACT_CONCLUDED": True,
     "AMOUNT_CHANGED": True,
     "SECURITY_CHANGED": True,
     "CLARIFICATION_PUBLISHED": True,
@@ -631,8 +633,10 @@ def _card_changes(old: dict[str, Any], new: dict[str, Any], found: list[dict[str
         for name, doc in (new.get("card_contracts") or {}).items():
             prev = before_all.get(name)
             if prev is None:
+                # Первое появление сведений — факт заключения (`CONTRACT_CONCLUDED`, 02.12.2026);
+                # `CONTRACT_CHANGED` — только новые редакции, то есть изменение условий.
                 out.append(_change(
-                    "CONTRACT_CHANGED", f"card-contract:{name}"[:300], f"Опубликованы сведения о заключённом договоре: {name}",
+                    "CONTRACT_CONCLUDED", f"card-contract:{name}"[:300], f"Опубликованы сведения о заключённом договоре: {name}",
                     None, name, source_document=name, source_version=doc.get("revision"), effective_at=doc.get("placed"),
                     note="Реестр договоров ЕИС: договор по закупке заключён (сведения размещены)."))
             elif doc.get("revision") and doc.get("revision") != prev.get("revision"):

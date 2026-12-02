@@ -272,8 +272,9 @@ def test_send_payload_matches_portal_profile(db_session, client, admin_user):
     assert protocol["new_value"] == "Протокол.pdf" and protocol["source_url"] == "https://example.test/p.pdf"
     assert "lot_number" not in protocol and "effective_at" not in protocol
     assert protocol["event_id"].startswith("sova-evt-")
-    # В сделку — только поля самих событий: сумма и валюта; результат и прочее не трогаются.
-    assert set(body["deal_fields"]) == {"amount", "currency"}
+    # В сделку — только поля самих событий: сумма и валюта, а с протоколом — статус процедуры
+    # (раздел 151); результат заявки и прочее не трогаются.
+    assert set(body["deal_fields"]) == {"amount", "currency", "procedure_status"}
     assert body["deal_fields"]["amount"] == 900000
     assert {e.delivery for e in db_session.query(TenderEvent).filter_by(tender_id=tender.id)} == {"sent"}
     assert tender_event_service.send_pending(db_session, tender, transport=httpx.MockTransport(receiver))["status"] == "empty"

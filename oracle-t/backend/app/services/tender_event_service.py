@@ -117,6 +117,14 @@ _EVENT_DEAL_FIELDS: dict[str, tuple[str, ...]] = {
     "AMOUNT_CHANGED": ("amount", "currency"),
     # Результат нашей заявки — только своим событием (пример `events_06` Bitrix24, раздел 96).
     "RESULT_CHANGED": ("result_status",),
+    # Статус процедуры — отдельным полем от `result_status` (Bitrix24, 02.12.2026, раздел 151):
+    # уходит с событиями, которые его меняют; протокол может сделать закупку несостоявшейся.
+    "PROCEDURE_STATUS_CHANGED": ("procedure_status", "procedure_stage"),
+    "PROCEDURE_SUSPENDED": ("procedure_status", "procedure_stage"),
+    "PROCEDURE_RESUMED": ("procedure_status", "procedure_stage"),
+    "PROCEDURE_CANCELLED": ("procedure_status", "procedure_stage"),
+    "PROTOCOL_PUBLISHED": ("procedure_status", "procedure_stage"),
+    "CONTRACT_CONCLUDED": ("procedure_status", "procedure_stage"),
 }
 
 

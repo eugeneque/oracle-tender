@@ -7118,3 +7118,27 @@ Ethernet). Запись вида «(нет символа E/S) — внутре�
 
 Регрессии — `test_twin_events_go_to_deal_as_its_owner_without_duplicates`,
 `test_pending_events_of_stopped_monitor_are_still_sent`.
+
+## 151. Bitrix24: статус процедуры отдельно от результата заявки; CONTRACT_CONCLUDED (02.12.2026)
+
+Просьба Bitrix24 (Алия Бикбулатова, 02.12.2026): передавать структурированный статус самой процедуры
+отдельно от `result_status` и завести событие о факте заключения договора.
+
+**`deal_fields.procedure_status`** (`bitrix_ai_service.procedure_status`) — `COLLECTING` (приём заявок),
+`EVALUATION` (рассмотрение), `COMPLETED`, `SUSPENDED`, `CANCELLED`, `FAILED` (не состоялась). Порядок:
+приостановка/отмена по «Этапу закупки» карточки ЕИС (или отмена в Сове) → исход итоговых протоколов
+(`tender_protocol_results.lots[].outcome`: `FAILED` — признана несостоявшейся; у сделки лота — по этому лоту,
+у закупки — когда несостоявшимися признаны все лоты с итогом) → этап ЕИС → `tenders.status`. Не определён —
+поле не передаётся. «Не состоялась» ставится только по прямой записи протокола. Рядом —
+`procedure_stage`: этап ЕИС дословно. `result_status` не менялся (в нём по-прежнему и `CANCELLED`).
+В пакетах событий поля уходят с `PROCEDURE_*`, `PROTOCOL_PUBLISHED` и `CONTRACT_CONCLUDED`
+(`_EVENT_DEAL_FIELDS`).
+
+**`CONTRACT_CONCLUDED`** — первое появление сведений о договоре в карточке ЕИС (раньше это был
+`CONTRACT_CHANGED` «Опубликованы сведения о заключённом договоре»). `CONTRACT_CHANGED` остаётся для новых
+редакций сведений и проекта договора — изменения условий. Заключение договора не входит в
+`ANALYSIS_AFFECTING_EVENTS`/`REANALYSIS_EVENTS`: разбор от него не устаревает и не пересчитывается.
+Уже записанные события не перекодируются.
+
+Регрессии — `test_procedure_status_is_separate_from_result_status`,
+`test_protocol_revision_contract_and_customer_request`.
