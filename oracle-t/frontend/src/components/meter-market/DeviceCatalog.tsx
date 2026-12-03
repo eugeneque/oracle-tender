@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, MoreHorizontal, Pencil, RefreshCw, Search, S
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api/client";
-import type { MarketDeviceRow, MarketManufacturer, MarketSpelling, MarketType } from "../../api/types";
+import type { MarketDeviceRow, MarketManufacturer, MarketType } from "../../api/types";
 import { DropdownMenu } from "../DropdownMenu";
 import { AttributeCell } from "./AttributeCell";
 import { CatalogJobs } from "./CatalogJobs";
@@ -48,7 +48,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   const [data, setData] = useState<DevicePage | null>(null);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const requestRef = useRef(0);
   const tableRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -117,8 +117,8 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
       return next;
     });
   }, []);
-  const toggleEditing = useCallback((id: number) => setEditing((current) => (current === id ? null : id)), []);
-  const openEditing = useCallback((id: number) => setEditing(id), []);
+  const toggleEditing = useCallback((key: string) => setEditing((current) => (current === key ? null : key)), []);
+  const openEditing = useCallback((key: string) => setEditing(key), []);
   const cellDone = useCallback(
     (message: string) => {
       report(message);
@@ -155,7 +155,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   return (
     <Panel
       title="Производители и приборы"
-      subtitle="Каждая строка — модификация прибора. «Опрос недостающих данных» вызывает ИИ только по пустым ячейкам; «Полный опрос» использует полную схему строки. Ручные значения сохраняются."
+      subtitle="Каждая строка — обозначение прибора, как в Аршине; характеристики — по коду в обозначении, иначе по модификации. «Опрос недостающих данных» вызывает ИИ только по пустым ячейкам; «Полный опрос» использует полную схему строки. Ручные значения сохраняются."
     >
       <div className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
         <aside className="flex flex-col rounded-xl border border-white/[0.06] p-2 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
@@ -171,7 +171,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
               <button key={item.id} type="button" className={`w-full rounded-lg px-2 py-1.5 text-left text-sm ${manufacturerId === item.id ? "bg-indigo-500/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5"}`} onClick={() => setManufacturerId(item.id)}>
                 <span className="block truncate">{item.name}</span>
                 <span className="block text-xs text-zinc-600">
-                  типов {item.types} · приборов {item.modifications}
+                  типов {item.types} · модификаций {item.modifications}
                   {item.attribute_review > 0 && <span className="text-amber-400"> · проверить {item.attribute_review}</span>}
                 </span>
               </button>
@@ -250,7 +250,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
                   <tr>
                     <th className="w-8 px-2 py-2"><input type="checkbox" className="accent-indigo-500" checked={allVisibleSelected} onChange={toggleAll} aria-label="Выбрать все типы на странице" /></th>
                     <th className="px-4 py-3 text-left font-medium">ГРСИ / тип</th>
-                    <th className="min-w-[320px] px-4 py-3 text-left font-medium">Модификация</th>
+                    <th className="min-w-[320px] px-4 py-3 text-left font-medium">Обозначение в Аршине</th>
                     <th className="px-4 py-3 text-left font-medium">Тип ПУ</th>
                     <th className="px-4 py-3 text-left font-medium">Исполнение</th>
                     <th className="px-4 py-3 text-left font-medium">Интерфейс</th>
@@ -263,7 +263,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
                 </thead>
                 <tbody>
                   {rows.map((row) => (
-                    <Fragment key={row.id}>
+                    <Fragment key={row.key}>
                       <DeviceRow
                         row={row}
                         checked={selected.has(row.type_id)}
@@ -275,12 +275,16 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
                         onDone={cellDone}
                         onError={fail}
                       />
-                      {editing === row.id && (
+                      {editing === row.key && row.modification && (
                         <tr>
                           <td colSpan={COLUMNS} className="px-3 pb-3">
-                            <ModificationForm initial={row} submitLabel="Сохранить" onCancel={() => setEditing(null)} onSubmit={async (values) => {
+                            <p className="mt-2 text-xs text-zinc-500">
+                              Правка модификации «{row.modification.name}» — изменится у всех её обозначений, кроме значений, заданных по коду в самом обозначении.
+                            </p>
+                            <ModificationForm initial={row.modification} submitLabel="Сохранить" onCancel={() => setEditing(null)} onSubmit={async (values) => {
+                              const modificationId = row.modification!.id;
                               try {
-                                await api.patch(`/meter-market/modifications/${row.id}`, values);
+                                await api.patch(`/meter-market/modifications/${modificationId}`, values);
                                 setEditing(null);
                                 report(`«${values.name}» сохранена`);
                                 load();
@@ -330,74 +334,13 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   );
 }
 
-/**
- * Полное обозначение модификации, как в Аршине, и её имя в справочнике (03.12.2026).
- *
- * Главное — самое частое написание из поверок («МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-S-RF433/1-P1-…»):
- * так прибор записан в Аршине, аналитик сверяет по нему. Имя записи справочника («МИРТЕК-12-РУ D1») —
- * наша группировка, под ней собраны все написания; оно ниже, мелко. Отображение только: имя
- * по-прежнему ключ модификации (форма «Изменить», привязка написаний, РПП), а расшифровки кодов
- * разбирают сами написания (`variants.raw`), не эту ячейку.
- */
-function ModificationName({ row, onError }: { row: MarketDeviceRow; onError: (err: unknown, fallback: string) => void }) {
-  const [all, setAll] = useState<MarketSpelling[] | null>(null);
-  const [open, setOpen] = useState(false);
-  const spellings = open && all ? all : row.spellings;
-  const [main, ...others] = spellings;
-  const rest = row.variants - row.spellings.length;
-  const toggle = async () => {
-    if (open) return setOpen(false);
-    if (!all) {
-      try {
-        setAll(await api.get<MarketSpelling[]>(`/meter-market/modifications/${row.id}/variants`));
-      } catch (err) {
-        return onError(err, "Не удалось загрузить написания модификации");
-      }
-    }
-    setOpen(true);
-  };
-  if (!main) {
-    return (
-      <div>
-        <div className="text-zinc-100">{row.name}</div>
-        <div className="text-xs text-zinc-600">в Аршине написаний нет</div>
-      </div>
-    );
-  }
+/** Значение, заданное у самого обозначения (по коду в нём или решением аналитика), — не правится из строки модификации. */
+function VariantValue({ value, label, note }: { value: string; label: string; note?: string | null }) {
   return (
-    <div>
-      <div className="flex items-baseline gap-2">
-        <span className="break-all font-mono text-zinc-100" title="Обозначение, как в Аршине (самое частое)">{main.raw}</span>
-        <span className="shrink-0 text-xs tabular-nums text-zinc-500">{fmt(main.count)}</span>
-      </div>
-      <div className="text-xs text-zinc-500" title="Имя модификации в справочнике — под ним собраны все написания">
-        в справочнике: {row.name}
-      </div>
-      {others.length > 0 && (
-        <ul className="mt-1 space-y-0.5">
-          {others.map((s) => (
-            <li key={s.id} className="flex items-baseline gap-2 text-xs">
-              <span className="break-all font-mono text-zinc-400" title="Обозначение, как в Аршине">{s.raw}</span>
-              <span className="shrink-0 tabular-nums text-zinc-600">{fmt(s.count)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {rest > 0 && (
-        <button type="button" className="mt-1 text-xs text-indigo-400 hover:text-indigo-300" onClick={toggle}>
-          {open ? "свернуть" : `ещё ${fmt(rest)} ${plural(rest)}`}
-        </button>
-      )}
+    <div className="min-w-[7rem] px-1.5 py-1" title={note ?? undefined}>
+      <span>{value}</span> <span className="text-[10px] text-zinc-600">{label}</span>
     </div>
   );
-}
-
-function plural(n: number): string {
-  const d = n % 10;
-  const h = n % 100;
-  if (d === 1 && h !== 11) return "написание";
-  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return "написания";
-  return "написаний";
 }
 
 const DeviceRow = memo(function DeviceRow({
@@ -416,16 +359,23 @@ const DeviceRow = memo(function DeviceRow({
   showManufacturer: boolean;
   canEdit: boolean;
   onToggle: (typeId: number) => void;
-  onEdit: (id: number) => void;
-  onToggleEdit: (id: number) => void;
+  onEdit: (key: string) => void;
+  onToggleEdit: (key: string) => void;
   onDone: (message: string) => void;
   onError: (err: unknown, fallback: string) => void;
 }) {
-  const cell = (field: string, value: string) => (
-    <AttributeCell modificationId={row.id} field={field} value={value} metadata={row.attributes[field]} canEdit={canEdit} onEdit={() => onEdit(row.id)} onDone={onDone} onError={onError} />
-  );
+  const mod = row.modification;
+  // Без своего значения у обозначения — значение модификации с её проверкой (ИИ/скрипт/вручную).
+  const cell = (field: string, value: string) =>
+    mod ? (
+      <AttributeCell modificationId={mod.id} field={field} value={value} metadata={mod.attributes[field]} canEdit={canEdit} onEdit={() => onEdit(row.key)} onDone={onDone} onError={onError} />
+    ) : (
+      <div className="min-w-[7rem] px-1.5 py-1 text-zinc-500">{value}</div>
+    );
+  const yesNo = (value: boolean | null) => (value === null ? "нет данных" : value ? "да" : "нет");
+  const design = row.design === null ? "нет данных" : DESIGN_LABEL[row.design] ?? row.design;
   return (
-    <tr className="border-t border-white/[0.05] text-zinc-300">
+    <tr className={`border-t border-white/[0.05] ${row.excluded_reason ? "text-zinc-500" : "text-zinc-300"}`}>
       <td className="px-2 py-3">
         <input type="checkbox" className="accent-indigo-500" checked={checked} onChange={() => onToggle(row.type_id)} aria-label={`Выбрать ${row.mit_number}`} />
       </td>
@@ -436,19 +386,50 @@ const DeviceRow = memo(function DeviceRow({
         <div className="text-xs text-zinc-600">{REVIEW_LABEL[row.review_status]}</div>
       </td>
       <td className="min-w-[320px] max-w-[440px] px-4 py-3">
-        <ModificationName row={row} onError={onError} />
+        {row.raw ? (
+          <div className="break-all font-mono text-zinc-100">{row.raw}</div>
+        ) : (
+          <div className="text-zinc-500">в Аршине нет</div>
+        )}
+        <div className="text-xs text-zinc-500">{mod ? `модификация: ${mod.name}` : "не привязано к модификации"}</div>
+        {row.excluded_reason && <div className="text-xs text-amber-300/80">не в отчёте: {row.excluded_reason}</div>}
       </td>
-      <td className="px-4 py-3">{cell("phase", row.phase ?? "нет данных")}</td>
-      <td className="px-4 py-3">{cell("design", DESIGN_LABEL[row.design] ?? row.design)}</td>
-      <td className="px-4 py-3">{cell("interface", row.interface ?? "нет данных")}</td>
-      <td className="px-4 py-3">{cell("mpi_years", row.mpi_years === null ? "нет данных" : `${row.mpi_years} лет`)}</td>
-      <td className="px-4 py-3">{cell("smart_890", row.smart_890 === null ? "нет данных" : row.smart_890 ? "да" : "нет")}</td>
-      <td className="whitespace-nowrap px-4 py-3">{row.in_rpp ? `${row.score ?? "?"} б.${row.rpp_included_at ? ` с ${row.rpp_included_at.split("-").reverse().join(".")}` : ""}` : "нет"}</td>
+      <td className="px-4 py-3">
+        {row.phase_by_variant ? <VariantValue value={row.phase ?? "нет данных"} label="по коду" note={row.phase_note} /> : cell("phase", row.phase ?? "нет данных")}
+      </td>
+      <td className="px-4 py-3">
+        {row.design_by_variant ? <VariantValue value={design} label="по коду" note={row.design_note} /> : cell("design", design)}
+      </td>
+      <td className="px-4 py-3">
+        {row.interface_by_variant ? (
+          <VariantValue value={row.interface ?? "нет данных"} label={row.interface_source === "manual" ? "вручную" : "по коду"} note={row.interface_note} />
+        ) : (
+          cell("interface", row.interface ?? "нет данных")
+        )}
+        {row.interface_review && (
+          <div className="px-1.5 text-[10px] text-amber-300" title={row.interface_review}>
+            на согласовании{row.interface_suggested ? `: ${row.interface_suggested}` : ""}
+          </div>
+        )}
+      </td>
+      <td className="px-4 py-3">{cell("mpi_years", mod?.mpi_years == null ? "нет данных" : `${mod.mpi_years} лет`)}</td>
+      <td className="px-4 py-3">
+        {row.smart_by_variant ? (
+          <VariantValue value={yesNo(row.smart_890)} label={row.variant_smart_source === "manual" ? "вручную" : "по коду"} note={row.variant_smart_note} />
+        ) : (
+          cell("smart_890", yesNo(row.smart_890))
+        )}
+      </td>
+      <td className="whitespace-nowrap px-4 py-3">
+        {mod?.in_rpp ? `${mod.score ?? "?"} б.${mod.rpp_included_at ? ` с ${mod.rpp_included_at.split("-").reverse().join(".")}` : ""}` : "нет"}
+      </td>
       <td className="px-4 py-3 text-right tabular-nums">{fmt(row.count)}</td>
       <td className="px-4 py-3">
-        <button type="button" className={`${BUTTON} whitespace-nowrap`} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => onToggleEdit(row.id)}>
-          <Pencil size={12} /> Изменить
-        </button>
+        {mod && (
+          <button type="button" className={`${BUTTON} whitespace-nowrap`} disabled={!canEdit} title={canEdit ? `Изменить модификацию «${mod.name}»` : NO_RIGHT} onClick={() => onToggleEdit(row.key)}>
+            <Pencil size={12} /> Изменить
+          </button>
+        )}
       </td>
     </tr>
   );

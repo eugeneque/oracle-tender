@@ -2651,21 +2651,41 @@ export interface MarketCodeEntry {
   updated_at?: string;
 }
 
-export interface MarketDeviceRow extends MarketModification {
+/**
+ * Строка «Производители и приборы» — одно обозначение из Аршина (03.12.2026, раздел 153).
+ * Характеристики — как в отчёте: у написания, иначе у модификации (`*_by_variant` — откуда).
+ * Строка без написания (`variant_id === null`) — модификация, которой в поверках нет.
+ */
+export interface MarketDeviceRow {
+  key: string;
+  variant_id: number | null;
+  raw: string | null;
+  excluded_reason: string | null;
+  count: number;
+  type_id: number;
   mit_number: string;
   notation: string | null;
   type_title: string | null;
   manufacturer: string | null;
   in_report: boolean;
   review_status: "new" | "included" | "excluded";
-  /** Самые частые написания из Аршина — полные обозначения (остальные — /modifications/{id}/variants). */
-  spellings: MarketSpelling[];
-}
-
-export interface MarketSpelling {
-  id: number;
-  raw: string;
-  count: number;
+  modification: (Omit<MarketModification, "variants" | "count"> & { variants?: number; count?: number }) | null;
+  phase: string | null;
+  design: string | null;
+  interface: string | null;
+  smart_890: boolean | null;
+  phase_by_variant: boolean;
+  phase_note: string | null;
+  design_by_variant: boolean;
+  design_note: string | null;
+  interface_by_variant: boolean;
+  interface_source: string | null;
+  interface_note: string | null;
+  interface_suggested: string | null;
+  interface_review: string | null;
+  smart_by_variant: boolean;
+  variant_smart_source: string | null;
+  variant_smart_note: string | null;
 }
 
 export interface MarketManufacturer {

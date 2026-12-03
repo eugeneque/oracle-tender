@@ -47,6 +47,8 @@ _SMART_PICK = (
     "(CASE WHEN v.smart_890_source = 'manual' THEN 'v' WHEN m.smart_890_source = 'manual' THEN 'm' "
     "WHEN v.smart_890 IS NOT NULL THEN 'v' ELSE 'm' END)"
 )
+# Откуда ПП 890 строки: 'v' — у написания, 'm' — у модификации (таблица приборов, раздел 153).
+SMART_PICK_SQL = _SMART_PICK
 SMART_SQL = f"(CASE WHEN {_SMART_PICK} = 'v' THEN v.smart_890 ELSE m.smart_890 END)"
 SMART_SOURCE_SQL = f"(CASE WHEN {_SMART_PICK} = 'v' THEN v.smart_890_source ELSE m.smart_890_source END)"
 SMART_NOTE_SQL = f"(CASE WHEN {_SMART_PICK} = 'v' THEN v.smart_890_note ELSE m.smart_890_note END)"

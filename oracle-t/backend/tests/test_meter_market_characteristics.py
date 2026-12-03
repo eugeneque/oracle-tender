@@ -359,33 +359,45 @@ def test_devices_route_returns_flat_rows_and_review_filter(client, admin_token):
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["total"] >= 1
-        row = next(item for item in body["items"] if item["id"] == modification_id)
+        row = next(item for item in body["items"] if item["modification"] and item["modification"]["id"] == modification_id)
         assert row["mit_number"] == mit_number
-        assert row["attributes"]["design"]["status"] == "pending"
+        assert row["modification"]["attributes"]["design"]["status"] == "pending"
         excluded = client.get("/meter-market/devices?review=unresolved", headers={"Authorization": f"Bearer {admin_token}"})
-        assert modification_id not in [item["id"] for item in excluded.json()["items"]]
+        assert modification_id not in [item["modification"]["id"] for item in excluded.json()["items"] if item["modification"]]
     finally:
         with SessionLocal() as session:
             _delete_type(session, type_id)
 
 
-def test_devices_show_full_arshin_spellings_and_search_by_them(db_session):
-    """03.12.2026: в колонке «Модификация» — полные обозначения из Аршина, поиск по ним."""
+def test_devices_one_row_per_arshin_spelling_with_its_own_attributes(db_session):
+    """03.12.2026: строка таблицы — одно обозначение из Аршина, а не модификация.
+
+    В модификацию «МИРТЕК-12-РУ D1» попали приборы с RS и с GSM — в таблице это разные строки,
+    у каждой свой интерфейс (по коду в обозначении), а без своего значения — модификации.
+    """
 
     meter_type, modification = _modification(db_session, raw="МИРТЕК-12-РУ D1")
-    names = [f"МИРТЕК-12-РУ-D1-A1R1-230-5-60A-S-RF433/{n}-P1-HKLMOQ1V3-D" for n in range(7)]
-    for name in names:
-        db_session.add(MeterMarketVariant(type_id=meter_type.id, raw=name, norm_key=name, modification_id=modification.id))
+    modification.interface = "RF"
+    rs = MeterMarketVariant(type_id=meter_type.id, raw="МИРТЕК-12-РУ-D1-RS485-P1", norm_key="a", modification_id=modification.id, interface="RS")
+    gsm = MeterMarketVariant(type_id=meter_type.id, raw="МИРТЕК-12-РУ-D1-G1-P1", norm_key="b", modification_id=modification.id, interface="GSM")
+    plain = MeterMarketVariant(type_id=meter_type.id, raw="МИРТЕК-12-РУ-D1", norm_key="c", modification_id=modification.id)
+    empty = MeterMarketModification(type_id=meter_type.id, name="МИРТЕК-12-РУ без поверок")
+    db_session.add_all([rs, gsm, plain, empty])
     db_session.flush()
 
     page = dictionary.devices(db_session, type_ids=[meter_type.id])
-    row = page["items"][0]
-    assert row["variants"] == 7
-    assert len(row["spellings"]) == dictionary.TOP_SPELLINGS
-    assert all(s["raw"] in names for s in row["spellings"])
+    assert page["total"] == 4
+    by_raw = {item["raw"]: item for item in page["items"]}
+    assert by_raw[rs.raw]["interface"] == "RS" and by_raw[rs.raw]["interface_by_variant"]
+    assert by_raw[gsm.raw]["interface"] == "GSM"
+    assert by_raw[plain.raw]["interface"] == "RF" and not by_raw[plain.raw]["interface_by_variant"]
+    assert by_raw[rs.raw]["modification"]["name"] == "МИРТЕК-12-РУ D1"
+    assert by_raw[rs.raw]["key"] == f"v{rs.id}"
+    assert by_raw[None]["modification"]["name"] == "МИРТЕК-12-РУ без поверок"
+    assert by_raw[None]["key"] == f"m{empty.id}"
 
-    found = dictionary.devices(db_session, search="RF433/6-P1")
-    assert modification.id in [item["id"] for item in found["items"]]
+    found = dictionary.devices(db_session, search="D1-G1-P1")
+    assert [item["variant_id"] for item in found["items"]] == [gsm.id]
 
 
 def test_selected_types_markup_route_processes_only_requested_ids(client, admin_token, monkeypatch):

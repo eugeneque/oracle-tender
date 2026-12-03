@@ -31,6 +31,7 @@ from app.models.meter_market import (
 from app.models.user import User, UserRole
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_interface as interface_rules
+from app.services import meter_market_report as report
 from app.services import meter_market_rules as rules
 from app.services.meter_market_normalize import (
     ModificationMatcher,
@@ -378,12 +379,19 @@ def devices(
     limit: int | None = None,
     offset: int = 0,
 ) -> dict[str, Any]:
-    """Плоская таблица приборов: тип и модификация в одной строке, без вложенных экранов.
+    """Плоская таблица приборов: одна строка — одно обозначение, как в Аршине.
 
-    Страницами (30.11.2026): во «Всех производителях» ~8 тыс. модификаций, и выдача целиком
-    вешала вкладку — тысячи строк с ячейками характеристик браузер перерисовывал на каждый
-    клик. Теперь отдаём страницу (`limit`/`offset`) и общее число строк; поверки и метаданные
+    Страницами (30.11.2026): во «Всех производителях» тысячи строк, и выдача целиком вешала
+    вкладку. Отдаём страницу (`limit`/`offset`) и общее число строк; поверки и метаданные
     характеристик считаются только для строк страницы.
+
+    03.12.2026, замечание аналитика: раньше строка была модификацией справочника, и в одну
+    строку попадали разные приборы — с RS, с GSM, с RS+RF. Теперь строка — написание
+    (`meter_market_variants.raw`) со своими поверками; исполнение, тип ПУ, интерфейс и ПП 890 —
+    как в отчёте (`report.*_SQL`): у написания (по коду в обозначении или решение аналитика),
+    иначе у модификации. Модификация остаётся группой: её имя, МПИ и РПП показаны в строке,
+    «Изменить» правит её (и все её написания). Модификации без единого написания — отдельной
+    строкой, чтобы их можно было найти и поправить.
     """
 
     where = ["true"]
@@ -395,21 +403,24 @@ def devices(
         where.append("t.id = ANY(:type_ids)")
         params["type_ids"] = type_ids
     if search:
-        # 03.12.2026: и по написаниям из Аршина — в таблице теперь видны полные обозначения,
-        # и искать естественно по ним («...-RF433/1-P1...»), а не только по короткому имени.
         where.append(
-            "(m.name ILIKE :q OR t.mit_number ILIKE :q OR t.notation ILIKE :q OR mf.name ILIKE :q "
-            "OR EXISTS (SELECT 1 FROM meter_market_variants sv WHERE sv.modification_id = m.id AND sv.raw ILIKE :q))"
+            "(r.raw ILIKE :q OR m.name ILIKE :q OR t.mit_number ILIKE :q OR t.notation ILIKE :q OR mf.name ILIKE :q)"
         )
         params["q"] = f"%{search}%"
     if review in ("pending", "unresolved"):
         where.append(
-            "EXISTS (SELECT 1 FROM meter_market_modification_attribute_reviews r "
-            "WHERE r.modification_id = m.id AND r.status = :review)"
+            "EXISTS (SELECT 1 FROM meter_market_modification_attribute_reviews ar "
+            "WHERE ar.modification_id = m.id AND ar.status = :review)"
         )
         params["review"] = review
+    # r — строки таблицы: все написания и модификации без написаний.
     base = (
-        "FROM meter_market_modifications m JOIN meter_market_types t ON t.id = m.type_id "
+        "FROM (SELECT v.id AS variant_id, v.type_id, v.modification_id, v.raw FROM meter_market_variants v "
+        " UNION ALL SELECT NULL, mm.type_id, mm.id, NULL FROM meter_market_modifications mm "
+        " WHERE NOT EXISTS (SELECT 1 FROM meter_market_variants vv WHERE vv.modification_id = mm.id)) r "
+        "JOIN meter_market_types t ON t.id = r.type_id "
+        "LEFT JOIN meter_market_modifications m ON m.id = r.modification_id "
+        "LEFT JOIN meter_market_variants v ON v.id = r.variant_id "
         "LEFT JOIN meter_market_manufacturers mf ON mf.id = t.manufacturer_id "
         f"WHERE {' AND '.join(where)}"
     )
@@ -421,53 +432,44 @@ def devices(
         params["offset"] = max(offset, 0)
     rows = db.execute(
         text(
-            "SELECT m.*, t.mit_number, t.notation, t.title AS type_title, t.in_report, t.review_status, "
-            "mf.name AS manufacturer, (SELECT count(*) FROM meter_market_variants v WHERE v.modification_id = m.id) AS variants, "
-            "(SELECT coalesce(sum(mv.count), 0) FROM meter_market_variants v "
-            " JOIN meter_verification_monthly mv ON mv.variant_id = v.id WHERE v.modification_id = m.id) AS count "
-            f"{base} ORDER BY mf.name NULLS LAST, t.mit_number, m.name, m.id{page}"
+            "SELECT r.variant_id, r.raw, v.excluded_reason, t.id AS type_id, t.mit_number, t.notation, "
+            "t.title AS type_title, t.in_report, t.review_status, mf.name AS manufacturer, "
+            "CASE WHEN m.id IS NULL THEN NULL ELSE to_jsonb(m) END AS modification, "
+            f"{report.PHASE_SQL} AS phase, {report.DESIGN_SQL} AS design, {report.INTERFACE_SQL} AS interface, "
+            f"{report.SMART_SQL} AS smart_890, "
+            "(v.phase IS NOT NULL) AS phase_by_variant, v.phase_note, "
+            "(v.design IS NOT NULL) AS design_by_variant, v.design_note, "
+            "(v.interface IS NOT NULL) AS interface_by_variant, v.interface_source, v.interface_note, "
+            "v.interface_suggested, v.interface_review, "
+            f"({report.SMART_PICK_SQL} = 'v' AND v.id IS NOT NULL) AS smart_by_variant, "
+            "v.smart_890_source AS variant_smart_source, v.smart_890_note AS variant_smart_note "
+            f"{base} ORDER BY mf.name NULLS LAST, t.mit_number, r.raw NULLS LAST, m.name, r.variant_id{page}"
         ),
         params,
     ).mappings()
     items = [dict(r) for r in rows]
-    metadata = characteristics.attributes_for(db, [item["id"] for item in items])
-    spellings = _top_spellings(db, [item["id"] for item in items])
+    variant_ids = [item["variant_id"] for item in items if item["variant_id"] is not None]
+    counts = (
+        dict(
+            db.execute(
+                text(
+                    "SELECT variant_id, sum(count) FROM meter_verification_monthly "
+                    "WHERE variant_id = ANY(:ids) GROUP BY variant_id"
+                ),
+                {"ids": variant_ids},
+            ).all()
+        )
+        if variant_ids
+        else {}
+    )
+    modification_ids = list({item["modification"]["id"] for item in items if item["modification"]})
+    metadata = characteristics.attributes_for(db, modification_ids)
     for item in items:
-        item["attributes"] = metadata.get(item["id"], {})
-        item["spellings"] = spellings.get(item["id"], [])
+        item["key"] = f"v{item['variant_id']}" if item["variant_id"] is not None else f"m{item['modification']['id']}"
+        item["count"] = int(counts.get(item["variant_id"], 0))
+        if item["modification"]:
+            item["modification"]["attributes"] = metadata.get(item["modification"]["id"], {})
     return {"items": items, "total": total}
-
-
-TOP_SPELLINGS = 5
-
-
-def _top_spellings(db: Session, modification_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
-    """Самые частые написания модификации — полные обозначения, как в Аршине.
-
-    03.12.2026, замечание аналитика: в колонке «Модификация» было только короткое имя записи
-    справочника («МИРТЕК-12-РУ D1»), а не обозначение из поверок («МИРТЕК-12-РУ-SP1-A1R1-230-5-
-    60A-S-RF433/1-P1-…»). Имя модификации — наша группировка, одной строке соответствует много
-    написаний, поэтому показываем верхние по числу поверок, остальные — по запросу
-    (`variants_of`).
-    """
-
-    if not modification_ids:
-        return {}
-    rows = db.execute(
-        text(
-            "SELECT modification_id, id, raw, count FROM ("
-            " SELECT v.modification_id, v.id, v.raw, coalesce(sum(mv.count), 0) AS count,"
-            "  row_number() OVER (PARTITION BY v.modification_id ORDER BY coalesce(sum(mv.count), 0) DESC, v.raw) AS rn"
-            " FROM meter_market_variants v LEFT JOIN meter_verification_monthly mv ON mv.variant_id = v.id"
-            " WHERE v.modification_id = ANY(:ids) GROUP BY v.modification_id, v.id, v.raw"
-            ") ranked WHERE rn <= :top ORDER BY modification_id, rn"
-        ),
-        {"ids": modification_ids, "top": TOP_SPELLINGS},
-    ).mappings()
-    result: dict[int, list[dict[str, Any]]] = {}
-    for row in rows:
-        result.setdefault(row["modification_id"], []).append({"id": row["id"], "raw": row["raw"], "count": row["count"]})
-    return result
 
 
 def variants_of(db: Session, modification_id: int) -> list[dict[str, Any]]:
