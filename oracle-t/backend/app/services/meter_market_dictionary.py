@@ -395,7 +395,12 @@ def devices(
         where.append("t.id = ANY(:type_ids)")
         params["type_ids"] = type_ids
     if search:
-        where.append("(m.name ILIKE :q OR t.mit_number ILIKE :q OR t.notation ILIKE :q OR mf.name ILIKE :q)")
+        # 03.12.2026: и по написаниям из Аршина — в таблице теперь видны полные обозначения,
+        # и искать естественно по ним («...-RF433/1-P1...»), а не только по короткому имени.
+        where.append(
+            "(m.name ILIKE :q OR t.mit_number ILIKE :q OR t.notation ILIKE :q OR mf.name ILIKE :q "
+            "OR EXISTS (SELECT 1 FROM meter_market_variants sv WHERE sv.modification_id = m.id AND sv.raw ILIKE :q))"
+        )
         params["q"] = f"%{search}%"
     if review in ("pending", "unresolved"):
         where.append(
@@ -426,9 +431,43 @@ def devices(
     ).mappings()
     items = [dict(r) for r in rows]
     metadata = characteristics.attributes_for(db, [item["id"] for item in items])
+    spellings = _top_spellings(db, [item["id"] for item in items])
     for item in items:
         item["attributes"] = metadata.get(item["id"], {})
+        item["spellings"] = spellings.get(item["id"], [])
     return {"items": items, "total": total}
+
+
+TOP_SPELLINGS = 5
+
+
+def _top_spellings(db: Session, modification_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    """Самые частые написания модификации — полные обозначения, как в Аршине.
+
+    03.12.2026, замечание аналитика: в колонке «Модификация» было только короткое имя записи
+    справочника («МИРТЕК-12-РУ D1»), а не обозначение из поверок («МИРТЕК-12-РУ-SP1-A1R1-230-5-
+    60A-S-RF433/1-P1-…»). Имя модификации — наша группировка, одной строке соответствует много
+    написаний, поэтому показываем верхние по числу поверок, остальные — по запросу
+    (`variants_of`).
+    """
+
+    if not modification_ids:
+        return {}
+    rows = db.execute(
+        text(
+            "SELECT modification_id, id, raw, count FROM ("
+            " SELECT v.modification_id, v.id, v.raw, coalesce(sum(mv.count), 0) AS count,"
+            "  row_number() OVER (PARTITION BY v.modification_id ORDER BY coalesce(sum(mv.count), 0) DESC, v.raw) AS rn"
+            " FROM meter_market_variants v LEFT JOIN meter_verification_monthly mv ON mv.variant_id = v.id"
+            " WHERE v.modification_id = ANY(:ids) GROUP BY v.modification_id, v.id, v.raw"
+            ") ranked WHERE rn <= :top ORDER BY modification_id, rn"
+        ),
+        {"ids": modification_ids, "top": TOP_SPELLINGS},
+    ).mappings()
+    result: dict[int, list[dict[str, Any]]] = {}
+    for row in rows:
+        result.setdefault(row["modification_id"], []).append({"id": row["id"], "raw": row["raw"], "count": row["count"]})
+    return result
 
 
 def variants_of(db: Session, modification_id: int) -> list[dict[str, Any]]:

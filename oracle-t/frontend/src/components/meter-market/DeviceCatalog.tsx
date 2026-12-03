@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, MoreHorizontal, Pencil, RefreshCw, Search, S
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api/client";
-import type { MarketDeviceRow, MarketManufacturer, MarketType } from "../../api/types";
+import type { MarketDeviceRow, MarketManufacturer, MarketSpelling, MarketType } from "../../api/types";
 import { DropdownMenu } from "../DropdownMenu";
 import { AttributeCell } from "./AttributeCell";
 import { CatalogJobs } from "./CatalogJobs";
@@ -184,7 +184,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
               <Search size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
               <input
                 className={`${INPUT} w-full pl-7`}
-                placeholder={selectedManufacturer ? `Поиск: ${selectedManufacturer.name} — ГРСИ, тип, модификация` : "ГРСИ, тип, модификация, производитель"}
+                placeholder={selectedManufacturer ? `Поиск: ${selectedManufacturer.name} — ГРСИ, тип, модификация, обозначение` : "ГРСИ, тип, модификация, обозначение, производитель"}
                 value={draftSearch}
                 onChange={(e) => setDraftSearch(e.target.value)}
                 aria-label="Поиск по таблице приборов"
@@ -322,6 +322,61 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   );
 }
 
+/**
+ * Имя модификации и её полные обозначения из Аршина (03.12.2026).
+ *
+ * Имя — наша группировка из справочника аналитика («МИРТЕК-12-РУ D1»), а в поверках прибор
+ * записан целиком («МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-S-RF433/1-P1-…»). Показываем самые частые
+ * написания сразу, остальные — по «ещё N».
+ */
+function ModificationName({ row, onError }: { row: MarketDeviceRow; onError: (err: unknown, fallback: string) => void }) {
+  const [all, setAll] = useState<MarketSpelling[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const spellings = open && all ? all : row.spellings;
+  const rest = row.variants - row.spellings.length;
+  const toggle = async () => {
+    if (open) return setOpen(false);
+    if (!all) {
+      try {
+        setAll(await api.get<MarketSpelling[]>(`/meter-market/modifications/${row.id}/variants`));
+      } catch (err) {
+        return onError(err, "Не удалось загрузить написания модификации");
+      }
+    }
+    setOpen(true);
+  };
+  return (
+    <div>
+      <div className="text-zinc-100">{row.name}</div>
+      {spellings.length === 0 ? (
+        <div className="text-xs text-zinc-600">в Аршине написаний нет</div>
+      ) : (
+        <ul className="mt-1 space-y-0.5">
+          {spellings.map((s) => (
+            <li key={s.id} className="flex items-baseline gap-2 text-xs">
+              <span className="break-all font-mono text-zinc-400" title="Обозначение, как в Аршине">{s.raw}</span>
+              <span className="shrink-0 tabular-nums text-zinc-600">{fmt(s.count)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {rest > 0 && (
+        <button type="button" className="mt-1 text-xs text-indigo-400 hover:text-indigo-300" onClick={toggle}>
+          {open ? "свернуть" : `ещё ${fmt(rest)} ${plural(rest)}`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function plural(n: number): string {
+  const d = n % 10;
+  const h = n % 100;
+  if (d === 1 && h !== 11) return "написание";
+  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return "написания";
+  return "написаний";
+}
+
 const DeviceRow = memo(function DeviceRow({
   row,
   checked,
@@ -357,7 +412,9 @@ const DeviceRow = memo(function DeviceRow({
         {showManufacturer && <div className="text-xs text-zinc-600">{row.manufacturer ?? "производитель не указан"}</div>}
         <div className="text-xs text-zinc-600">{REVIEW_LABEL[row.review_status]}</div>
       </td>
-      <td className="px-4 py-3 text-zinc-100">{row.name}</td>
+      <td className="max-w-[420px] px-4 py-3">
+        <ModificationName row={row} onError={onError} />
+      </td>
       <td className="px-4 py-3">{cell("phase", row.phase ?? "нет данных")}</td>
       <td className="px-4 py-3">{cell("design", DESIGN_LABEL[row.design] ?? row.design)}</td>
       <td className="px-4 py-3">{cell("interface", row.interface ?? "нет данных")}</td>

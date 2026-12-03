@@ -2658,6 +2658,14 @@ export interface MarketDeviceRow extends MarketModification {
   manufacturer: string | null;
   in_report: boolean;
   review_status: "new" | "included" | "excluded";
+  /** Самые частые написания из Аршина — полные обозначения (остальные — /modifications/{id}/variants). */
+  spellings: MarketSpelling[];
+}
+
+export interface MarketSpelling {
+  id: number;
+  raw: string;
+  count: number;
 }
 
 export interface MarketManufacturer {

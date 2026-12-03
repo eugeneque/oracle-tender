@@ -369,6 +369,25 @@ def test_devices_route_returns_flat_rows_and_review_filter(client, admin_token):
             _delete_type(session, type_id)
 
 
+def test_devices_show_full_arshin_spellings_and_search_by_them(db_session):
+    """03.12.2026: в колонке «Модификация» — полные обозначения из Аршина, поиск по ним."""
+
+    meter_type, modification = _modification(db_session, raw="МИРТЕК-12-РУ D1")
+    names = [f"МИРТЕК-12-РУ-D1-A1R1-230-5-60A-S-RF433/{n}-P1-HKLMOQ1V3-D" for n in range(7)]
+    for name in names:
+        db_session.add(MeterMarketVariant(type_id=meter_type.id, raw=name, norm_key=name, modification_id=modification.id))
+    db_session.flush()
+
+    page = dictionary.devices(db_session, type_ids=[meter_type.id])
+    row = page["items"][0]
+    assert row["variants"] == 7
+    assert len(row["spellings"]) == dictionary.TOP_SPELLINGS
+    assert all(s["raw"] in names for s in row["spellings"])
+
+    found = dictionary.devices(db_session, search="RF433/6-P1")
+    assert modification.id in [item["id"] for item in found["items"]]
+
+
 def test_selected_types_markup_route_processes_only_requested_ids(client, admin_token, monkeypatch):
     from app.db.session import SessionLocal
     from app.services import meter_market_markup
