@@ -51,6 +51,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   const [editing, setEditing] = useState<number | null>(null);
   const requestRef = useRef(0);
   const tableRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   // Поиск — по мере ввода, с паузой: запрос на каждую букву по 8 тыс. строк не нужен.
   useEffect(() => {
@@ -128,6 +129,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   const goTo = (next: number) => {
     setPage(Math.min(Math.max(next, 0), pages - 1));
     tableRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    scrollRef.current?.scrollTo({ top: 0 });
   };
 
   const markupAll = () => {
@@ -236,13 +238,19 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
           ) : rows.length === 0 ? (
             <p className="py-8 text-center text-sm text-zinc-500">По текущим фильтрам приборов нет</p>
           ) : (
-            <div className={`overflow-x-auto rounded-xl border border-white/[0.06] transition-opacity ${loading ? "opacity-60" : ""}`}>
-              <table className="w-full min-w-[1350px] text-sm">
-                <thead className="bg-white/[0.02] text-zinc-500">
+            // 03.12.2026: таблица — своя область прокрутки высотой с экран. Раньше горизонтальная
+            // полоса была под последней из 100–200 строк, и правые колонки («Статус») выглядели
+            // обрезанными; теперь обе полосы под рукой, а шапка закреплена при прокрутке вниз.
+            <div
+              ref={scrollRef}
+              className={`max-h-[calc(100vh-6rem)] overflow-auto rounded-xl border border-white/[0.06] transition-opacity ${loading ? "opacity-60" : ""}`}
+            >
+              <table className="w-full min-w-[1500px] text-sm">
+                <thead className="sticky top-0 z-10 whitespace-nowrap bg-zinc-950 text-zinc-500 shadow-[0_1px_0_rgba(255,255,255,0.06)]">
                   <tr>
                     <th className="w-8 px-2 py-2"><input type="checkbox" className="accent-indigo-500" checked={allVisibleSelected} onChange={toggleAll} aria-label="Выбрать все типы на странице" /></th>
                     <th className="px-4 py-3 text-left font-medium">ГРСИ / тип</th>
-                    <th className="px-4 py-3 text-left font-medium">Модификация</th>
+                    <th className="min-w-[320px] px-4 py-3 text-left font-medium">Модификация</th>
                     <th className="px-4 py-3 text-left font-medium">Тип ПУ</th>
                     <th className="px-4 py-3 text-left font-medium">Исполнение</th>
                     <th className="px-4 py-3 text-left font-medium">Интерфейс</th>
@@ -427,7 +435,7 @@ const DeviceRow = memo(function DeviceRow({
         {showManufacturer && <div className="text-xs text-zinc-600">{row.manufacturer ?? "производитель не указан"}</div>}
         <div className="text-xs text-zinc-600">{REVIEW_LABEL[row.review_status]}</div>
       </td>
-      <td className="max-w-[420px] px-4 py-3">
+      <td className="min-w-[320px] max-w-[440px] px-4 py-3">
         <ModificationName row={row} onError={onError} />
       </td>
       <td className="px-4 py-3">{cell("phase", row.phase ?? "нет данных")}</td>
@@ -438,7 +446,7 @@ const DeviceRow = memo(function DeviceRow({
       <td className="whitespace-nowrap px-4 py-3">{row.in_rpp ? `${row.score ?? "?"} б.${row.rpp_included_at ? ` с ${row.rpp_included_at.split("-").reverse().join(".")}` : ""}` : "нет"}</td>
       <td className="px-4 py-3 text-right tabular-nums">{fmt(row.count)}</td>
       <td className="px-4 py-3">
-        <button type="button" className={BUTTON} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => onToggleEdit(row.id)}>
+        <button type="button" className={`${BUTTON} whitespace-nowrap`} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => onToggleEdit(row.id)}>
           <Pencil size={12} /> Изменить
         </button>
       </td>
