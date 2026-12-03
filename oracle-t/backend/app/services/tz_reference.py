@@ -36,9 +36,26 @@ TRADEMARK_CLAUSE_RE = re.compile(
     r"|несовместимост\w*\s+с\s+товарами)[^.;]{0,200}",
     re.IGNORECASE,
 )
-EQUIVALENT_ALLOWED_RE = re.compile(r"или\s+эквивалент", re.IGNORECASE)
+# «или эквивалент», «или аналог», «либо эквивалент», «(или аналогичный)», «или равнозначный» —
+# допускается альтернативная продукция. До 03.12.2026 искали только «или эквивалент», и у
+# «МИР С-07.05S-… или аналог» (сделка Bitrix24 2092) матрица писала «допустим ли эквивалент,
+# документация не говорит — проверить». «Аналогичн» в «аналогичных договоров» сюда не попадает:
+# нужен союз «или/либо» прямо перед словом.
+EQUIVALENT_ALLOWED_RE = re.compile(
+    r"(?:\bили|\bлибо)\s+(?:его\s+|их\s+)?(?:эквивалент\w*|аналог(?:и|ов|ом|а)?\b|аналогичн\w+(?=\s*[)»\]]|\s*$)|"
+    r"равнозначн\w+|равноценн\w+)",
+    re.IGNORECASE,
+)
 
 MODEL_REQUIREMENT_PREFIX = "модель прибора"
+
+
+def _clause_around(text: str, match: re.Match[str]) -> str:
+    """Фраза с оговоркой об эквиваленте — для цитаты в выжимке и матрице."""
+
+    start = max(text.rfind(".", 0, match.start()), text.rfind(";", 0, match.start()), match.start() - 160, 0)
+    end = min([i for i in (text.find(".", match.end()), text.find(";", match.end())) if i != -1] or [len(text)])
+    return re.sub(r"\s+", " ", text[start:min(end, match.end() + 200)]).strip(" .;")[:400]
 
 # Кириллица ↔ латиница для сравнения имён производителей, набранных вперемешку.
 _LOOKALIKES = str.maketrans("авекмнорстух", "abekmhopctyx")
@@ -279,9 +296,16 @@ def find_reference(
         if is_model_requirement(item)
     )
     clause = TRADEMARK_CLAUSE_RE.search(named_text) or TRADEMARK_CLAUSE_RE.search(model_texts)
-    if clause:
+    allowed = EQUIVALENT_ALLOWED_RE.search(model_texts)
+    if allowed:
+        # Оговорка у самого обозначения («МИР С-07… или аналог») точнее общей фразы
+        # документации о товарных знаках — та часто типовая и описывает исключения закона.
+        best.clause = _clause_around(model_texts, allowed)
+        best.equivalent_allowed = True
+    elif clause:
         best.clause = re.sub(r"\s+", " ", clause.group(0)).strip()[:400]
         best.equivalent_allowed = False
-    elif EQUIVALENT_ALLOWED_RE.search(model_texts) or EQUIVALENT_ALLOWED_RE.search(named_text):
+    elif allowed := EQUIVALENT_ALLOWED_RE.search(named_text):
+        best.clause = _clause_around(named_text, allowed)
         best.equivalent_allowed = True
     return best

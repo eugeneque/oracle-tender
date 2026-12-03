@@ -66,6 +66,7 @@ from app.models.user import User
 from app.services import qualification_service, tender_positions, tender_twins
 from app.services.audit import log_action
 from app.services.tender_key_facts import KeyFact, is_generic_norm, key_facts, priority, split_requirement
+from app.services.tz_reference import EQUIVALENT_ALLOWED_RE
 
 if TYPE_CHECKING:
     from app.services.ai_conclusion_service import BrandLock
@@ -719,6 +720,16 @@ def _row(
     return row
 
 
+def _equivalent_allowed(requirement: Requirement) -> str | None:
+    """«Нет» — фирменное ПО/сервис без оговорки; «Да» — в самом требовании «или эквивалент» /
+    «или аналог» (сделка 2092, 03.12.2026: «МИР С-07.05S-… или аналог»)."""
+
+    if requirement.vendor_exclusive:
+        return "Нет"
+    text = f"{requirement.text or ''} {requirement.normalized_text or ''}"
+    return "Да" if EQUIVALENT_ALLOWED_RE.search(text) else None
+
+
 def _requirement_title(requirement: Requirement) -> str:
     # Полный текст — в `data.requirement`; заголовок строки во вкладке короткий.
     return _clip(requirement.field_name or requirement.category or requirement.text, 120) or "Требование"
@@ -1086,6 +1097,75 @@ def _document_rows(
         sections["documents"].append(document_row(tender, doc, lot_numbers=numbers or None))
 
 
+# Тип строки по виду требования к участнику (замечание Bitrix24 по сделке 2092, 03.12.2026):
+# раньше все требования «к участнику» уходили `qualification`. Новый `type` портал принимает
+# без изменений своей базы (раздел 95), строка обновляется по `section + type + key`.
+PARTICIPANT_ROW_TYPES = {
+    qualification_service.CLASS_QUALIFICATION: "qualification",
+    qualification_service.CLASS_EVALUATION: "evaluation_criterion",
+    qualification_service.CLASS_PARTICIPATION: "participation_condition",
+    qualification_service.CLASS_INFORMATION: "participation_info",
+}
+
+
+def _participant_row(
+    db: Session,
+    requirement: Requirement,
+    key: str,
+    evidence: list[dict[str, Any]],
+    company_cache: dict[str, Any],
+) -> dict[str, Any]:
+    """Строка требования к участнику: вид, обязательность, критичность, этап (раздел 152).
+
+    Сверка с «Моей компанией» (раздел 113, пп. 9–13) — только там, где речь о самой компании:
+    у квалификации и у оценочного критерия (дополнительный опыт приносит баллы). У условий
+    участия и сведений о процедуре сверять нечего: «вправе направить представителя» — не
+    требование к персоналу.
+    """
+
+    term = qualification_service.classify_term(requirement.text or "", requirement.criticality)
+    data: dict[str, Any] = {"requirement": _clip(requirement.text), **term.data()}
+    status = STATUS_EXTRACTED if evidence else STATUS_REVIEW
+    if term.klass in (qualification_service.CLASS_QUALIFICATION, qualification_service.CLASS_EVALUATION):
+        if "facts" not in company_cache:
+            company_cache["facts"] = qualification_service.company_facts(db)
+        assessed = qualification_service.assess(requirement.text or "", company_cache["facts"])
+        assessed_data = assessed.data()
+        if term.klass == qualification_service.CLASS_EVALUATION:
+            # Нехватка по критерию — меньше баллов, а не отказ: «не хватает» не пишем.
+            assessed_data.pop("missing", None)
+            assessed_data["result"] = (
+                "Баллы по данным «Моей компании» — сверить" if assessed.basis else "Подготовить подтверждения для баллов"
+            )
+            assessed_data.pop("deadline", None)
+        else:
+            if not (assessed.status in ("meets", "declaration") and evidence):
+                status = STATUS_REVIEW
+        data = {**data, **{k: v for k, v in assessed_data.items() if k not in data or not data[k]}}
+    if term.klass == qualification_service.CLASS_INFORMATION:
+        # Права и сведения о порядке не требуют действия — критичность у них не передаётся,
+        # иначе «критическое» право направить представителя читается как условие допуска.
+        criticality = None
+    elif term.klass == qualification_service.CLASS_EVALUATION:
+        criticality = None
+    else:
+        criticality = _CRITICALITY.get(requirement.criticality)
+    data["criticality"] = criticality
+    if term.klass == qualification_service.CLASS_PARTICIPATION and term.stage is None:
+        data["stage"] = "Этап в документации не указан — проверить"
+        status = STATUS_REVIEW
+    return _row(
+        key,
+        PARTICIPANT_ROW_TYPES[term.klass],
+        _requirement_title(requirement),
+        data,
+        evidence=evidence,
+        updated_at=requirement.created_at,
+        status=status,
+    )
+
+
+
 def build_sections(db: Session, tender: Tender) -> dict[str, list[dict[str, Any]]]:
     sections: dict[str, list[dict[str, Any]]] = {name: [] for name in SECTIONS}
     documents = _documents(db, tender)
@@ -1111,7 +1191,7 @@ def build_sections(db: Session, tender: Tender) -> dict[str, list[dict[str, Any]
     # передаются, если только прибор по ним не проходит. Требования к участнику — квалификация
     # в «Подготовке заявки».
     requirement_rows: list[tuple[tuple[int, int, str], tuple[int, int, int], int, dict[str, Any]]] = []
-    company: dict[str, Any] | None = None
+    company_cache: dict[str, Any] = {}
     for index, requirement in enumerate(requirements):
         cell = cells.get(requirement.id)
         entry, model = cell if cell else (None, None)
@@ -1122,27 +1202,8 @@ def build_sections(db: Session, tender: Tender) -> dict[str, list[dict[str, Any]
         criticality = _CRITICALITY.get(requirement.criticality)
         key = _key("req", requirement.kind, requirement.position, requirement.normalized_text or requirement.text)
         if requirement.kind == RequirementKind.PARTICIPANT.value:
-            # Вид, порог, период, подтверждение, срок и сверка с «Моей компанией» — кодом по
-            # тексту требования (раздел 113, пп. 9–13). «Соответствует» — только по данным
-            # компании; всё прочее остаётся на проверку.
-            if company is None:
-                company = qualification_service.company_facts(db)
-            assessed = qualification_service.assess(requirement.text, company)
             sections["preparation"].append(
-                _row(
-                    key,
-                    "qualification",
-                    _requirement_title(requirement),
-                    {
-                        "requirement": _clip(requirement.text),
-                        "criticality": criticality,
-                        "blocking": "Да" if requirement.criticality == "critical" else None,
-                        **assessed.data(),
-                    },
-                    evidence=evidence,
-                    updated_at=requirement.created_at,
-                    status=STATUS_EXTRACTED if assessed.status in ("meets", "declaration") and evidence else STATUS_REVIEW,
-                )
+                _participant_row(db, requirement, key, evidence, company_cache)
             )
             continue
         # Портал 1.4.1 показывает параметр и требуемое значение раздельно (`required_value`);
@@ -1158,7 +1219,7 @@ def build_sections(db: Session, tender: Tender) -> dict[str, list[dict[str, Any]
                 "requirement": _clip(subject),
                 "required_value": _clip(required),
                 "criticality": criticality,
-                "equivalent_allowed": "Нет" if requirement.vendor_exclusive else None,
+                "equivalent_allowed": _equivalent_allowed(requirement),
                 "manufacturer": requirement.vendor,
                 "proposed_model": model,
                 "result": _COMPLIANCE.get(entry.status) if entry else None,

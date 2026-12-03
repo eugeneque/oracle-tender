@@ -409,3 +409,88 @@ def test_procedure_result_row_carries_confidence_and_revision(db_session):
     (row,) = sections["participants_prices"]
     assert row["confidence"] == 0.7 and row["data"]["confidence_version"] == 0.7
     assert row["data"]["superseded_documents"] == "Итоговый.pdf"
+
+
+# --- виды требований к участнику (сделка 2092, 03.12.2026; раздел 152) ---------------------------
+
+SAMPLES_2092 = {
+    "provide": "Участник закупки обязан предоставить образцы продукции в количестве 2 шт. в течение "
+    "5 рабочих дней с даты окончания срока подачи заявок",
+    "reject": "Непредоставление образцов в установленный срок является основанием для отклонения заявки",
+    "representative": "Участник вправе направить своего представителя (специалиста) для присутствия "
+    "при тестировании образцов",
+    "not_returned": "Образцы, представленные участниками, не возвращаются",
+    "testing": "Тестирование образцов проводится заказчиком в течение 10 рабочих дней с даты их получения",
+}
+
+
+def test_sample_conditions_are_not_qualification():
+    c = qualification_service.classify_term
+    provide = c(SAMPLES_2092["provide"], "critical")
+    assert provide.klass == qualification_service.CLASS_PARTICIPATION
+    assert provide.obligation == qualification_service.OBLIGATION_MANDATORY
+    assert provide.stage == qualification_service.STAGE_AFTER
+    # Обязательно и критично, но подачу заявки не блокирует.
+    assert provide.blocks_submission is False and provide.blocks_admission is True
+
+    reject = c(SAMPLES_2092["reject"], "critical")
+    assert reject.klass == qualification_service.CLASS_PARTICIPATION and reject.consequence == "Отклонение заявки"
+
+    representative = c(SAMPLES_2092["representative"], "critical")
+    assert representative.klass == qualification_service.CLASS_INFORMATION
+    assert representative.obligation == qualification_service.OBLIGATION_RIGHT
+    assert representative.blocks_admission is False
+
+    for key in ("not_returned", "testing"):
+        term = c(SAMPLES_2092[key], "important")
+        assert term.klass == qualification_service.CLASS_INFORMATION, key
+        assert term.obligation == qualification_service.OBLIGATION_INFO, key
+
+
+def test_evaluation_criterion_weight_and_scoring():
+    term = qualification_service.classify_term(
+        "Критерий «Опыт поставок», значимость 30 %. Максимальное количество баллов — 100. Баллы "
+        "присваиваются пропорционально сумме договоров. Подтверждается копиями договоров и актов",
+        "critical",
+    )
+    assert term.klass == qualification_service.CLASS_EVALUATION
+    assert (term.criterion, term.weight, term.max_score) == ("Опыт поставок", "30 %", "100")
+    assert "пропорционально" in term.scoring
+    assert term.blocks_admission is False and term.blocks_submission is False
+
+
+def test_qualification_kinds_stay_qualification():
+    c = qualification_service.classify_term
+    assert c("Опыт поставки не менее 5 лет", "critical").klass == qualification_service.CLASS_QUALIFICATION
+    law = c("Заказчик вправе установить требование об отсутствии сведений об участнике в реестре "
+            "недобросовестных поставщиков", "critical")
+    assert law.klass == qualification_service.CLASS_QUALIFICATION
+    bond = c("Победитель обязан предоставить обеспечение исполнения договора до заключения договора", "critical")
+    assert bond.stage == qualification_service.STAGE_CONTRACT and bond.blocks_admission is False
+    # «Аттестация продукции» — не персонал.
+    assert qualification_service.classify("Наличие аттестации продукции в ПАО «Россети»")[0] == "PRODUCT_APPROVAL"
+
+
+def test_participant_rows_typed_in_payload(db_session):
+    tender = _tender(db_session, external_id="32616002092", registry_number="32616002092")
+    db_session.add_all([
+        Requirement(tender_id=tender.id, text=text, kind="participant", criticality="critical")
+        for text in SAMPLES_2092.values()
+    ] + [
+        Requirement(tender_id=tender.id, text="Опыт поставки не менее 5 лет", kind="participant", criticality="critical"),
+        Requirement(tender_id=tender.id, text="Критерий «Опыт», значимость 20 %", kind="participant", criticality="important"),
+    ])
+    db_session.flush()
+    rows = {r["data"]["requirement"]: r for r in bitrix_ai_service.build_sections(db_session, tender)["preparation"]
+            if "requirement_class" in r["data"]}
+    types = {text[:20]: rows[text]["type"] for text in rows}
+    assert sorted(types.values()) == sorted([
+        "participation_condition", "participation_condition", "participation_info", "participation_info",
+        "participation_info", "qualification", "evaluation_criterion",
+    ])
+    representative = rows[SAMPLES_2092["representative"]]["data"]
+    assert "qualification_kind" not in representative  # не «персонал»
+    assert "criticality" not in representative and representative["blocking"] == "Нет"
+    provide = rows[SAMPLES_2092["provide"]]["data"]
+    assert provide["blocks_submission"] == "Нет" and provide["blocking"] == "Да"
+    assert provide["criticality"] == "Критическое"

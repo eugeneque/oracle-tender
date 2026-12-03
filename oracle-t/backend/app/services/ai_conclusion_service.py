@@ -58,7 +58,12 @@ from app.services.product_relevance import (
 )
 from app.services.meter_kind import kind_labels, kinds_from_text, product_kinds
 from app.services.national_regime import NationalRegime, national_regime, regime_block
-from app.services.tz_reference import is_model_requirement, is_vendor_exclusive, match_manufacturer
+from app.services.tz_reference import (
+    EQUIVALENT_ALLOWED_RE,
+    is_model_requirement,
+    is_vendor_exclusive,
+    match_manufacturer,
+)
 
 # --- словари ---------------------------------------------------------------------------
 
@@ -318,7 +323,8 @@ _TRADEMARK_CLAUSE_RE = re.compile(
     r"|несовместимост\w*\s+с\s+товарами)[^.;]{0,200}",
     re.IGNORECASE,
 )
-_EQUIVALENT_ALLOWED_RE = re.compile(r"или\s+эквивалент", re.IGNORECASE)
+# «или эквивалент» / «или аналог» — общее правило с эталоном ТЗ (раздел 152).
+_EQUIVALENT_ALLOWED_RE = EQUIVALENT_ALLOWED_RE
 # Сколько текста документации просматривать: шапка извещения и ТЗ, а не весь проект договора.
 _DOC_SCAN_LIMIT = 400_000
 
@@ -434,7 +440,13 @@ def detect_brand_lock(
     documents = _documents_text(db, tender)
     requirement_text = " ".join(f"{r.text or ''} {r.normalized_text or ''}" for r in requirements)
     clause = _TRADEMARK_CLAUSE_RE.search(documents) or _TRADEMARK_CLAUSE_RE.search(requirement_text)
-    if clause:
+    model_text = " ".join(
+        f"{r.text or ''} {r.normalized_text or ''}" for r in requirements if is_model_requirement(r)
+    )
+    if _EQUIVALENT_ALLOWED_RE.search(model_text):
+        # «МИР С-07… или аналог» у самого обозначения точнее типовой фразы о товарных знаках.
+        best.equivalent_allowed = True
+    elif clause:
         best.clause = re.sub(r"\s+", " ", clause.group(0)).strip()[:400]
         best.equivalent_allowed = False
     elif _EQUIVALENT_ALLOWED_RE.search(documents) or _EQUIVALENT_ALLOWED_RE.search(requirement_text):

@@ -67,6 +67,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   `delivery_terms_service`, раздел 85; условия договора и обеспечения (оплата, санкции, гарантия,
   обеспечение, комиссия) — `contract_conditions_service`, раздел 95; итоги из протоколов (участники,
   цены, победитель, наш результат по ИНН, `RESULT_CHANGED`) — `protocol_results_service`, раздел 96; сопоставление перечня Bitrix с кодом — `oracle-t/BITRIX_AI_GAP.md`.
+  Виды требований к участнику в пакете (`qualification`/`evaluation_criterion`/`participation_condition`/
+  `participation_info`, обязательность/критичность/этап) — `qualification_service.classify_term`; «или аналог» =
+  эквивалент допущен (`tz_reference.EQUIVALENT_ALLOWED_RE`); раздел 152.
 - Ошибки обращений к ИИ — `ai_log_service.log_ai_event` (компонент журнала `ai_models`, файл
   `logs/ai.log`, вкладка «Логирование → Ошибки ИИ»); см. раздел 56 ARCHITECTURE.md.
 - Рынок ПУ по поверкам ФГИС «Аршин» («Аналитика → Рынок ПУ», ТЗ `ARSHIN_ANALYTICS.md`) —

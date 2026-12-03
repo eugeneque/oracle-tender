@@ -400,3 +400,42 @@ def test_not_meets_without_quoted_value_becomes_no_data():
     assert verdicts[1].status == "no_data" and "проверить" in verdicts[1].explanation
     assert verdicts[2].status == "not_meets"  # значение названо — вердикт остаётся
     assert verdicts[3].status == "not_meets"  # не числовой параметр
+
+
+def test_or_analog_next_to_model_allows_equivalent(db_session):
+    """Сделка Bitrix24 2092 (03.12.2026): «МИР С-07.05S-… или аналог» — эквивалент допущен,
+    а не «документация не говорит». Оговорка у обозначения главнее типовой фразы о товарных
+    знаках из общей части документации."""
+
+    manufacturer = Manufacturer(legal_name=f"ООО «НПО Тест {uuid.uuid4().hex[:6]}»", brand_name=f"МИР{uuid.uuid4().hex[:4]}")
+    db_session.add(manufacturer)
+    db_session.flush()
+    model = _requirement(
+        "Модель прибора: МИР С-07.05S-230-5(10)-G2RP2Z1B-S2T2LQ-G-D",
+        text="Прибор учёта МИР С-07.05S-230-5(10)-G2RP2Z1B-S2T2LQ-G-D или аналог",
+        vendor=manufacturer.brand_name,
+        criticality=Criticality.CRITICAL.value,
+    )
+    boilerplate = (
+        "Указание на товарный знак не сопровождается словами «или эквивалент» в случае "
+        "несовместимости с товарами, на которых размещены другие товарные знаки."
+    )
+
+    reference = find_reference([model], [manufacturer], db=db_session, named_text=boilerplate)
+
+    assert reference is not None
+    assert reference.equivalent_allowed is True
+    assert "или аналог" in (reference.clause or "")
+    verdicts = _no_data(1)
+    apply_reference_rules(MIRTEK, [model], verdicts, reference, [manufacturer, MIRTEK])
+    assert "эквивалент допускается" in verdicts[1].explanation
+    assert "документация не говорит" not in verdicts[1].explanation
+
+
+def test_or_analog_phrases():
+    from app.services.tz_reference import EQUIVALENT_ALLOWED_RE
+
+    for text in ("CE207 или аналог", "МИР С-04 (либо эквивалент)", "или их аналоги", "Меркурий 234 (или аналогичный)"):
+        assert EQUIVALENT_ALLOWED_RE.search(text), text
+    for text in ("опыт исполнения аналогичных договоров", "или аналогичных поставок за 3 года"):
+        assert not EQUIVALENT_ALLOWED_RE.search(text), text
