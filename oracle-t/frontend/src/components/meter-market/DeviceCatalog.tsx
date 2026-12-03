@@ -323,16 +323,19 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
 }
 
 /**
- * Имя модификации и её полные обозначения из Аршина (03.12.2026).
+ * Полное обозначение модификации, как в Аршине, и её имя в справочнике (03.12.2026).
  *
- * Имя — наша группировка из справочника аналитика («МИРТЕК-12-РУ D1»), а в поверках прибор
- * записан целиком («МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-S-RF433/1-P1-…»). Показываем самые частые
- * написания сразу, остальные — по «ещё N».
+ * Главное — самое частое написание из поверок («МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-S-RF433/1-P1-…»):
+ * так прибор записан в Аршине, аналитик сверяет по нему. Имя записи справочника («МИРТЕК-12-РУ D1») —
+ * наша группировка, под ней собраны все написания; оно ниже, мелко. Отображение только: имя
+ * по-прежнему ключ модификации (форма «Изменить», привязка написаний, РПП), а расшифровки кодов
+ * разбирают сами написания (`variants.raw`), не эту ячейку.
  */
 function ModificationName({ row, onError }: { row: MarketDeviceRow; onError: (err: unknown, fallback: string) => void }) {
   const [all, setAll] = useState<MarketSpelling[] | null>(null);
   const [open, setOpen] = useState(false);
   const spellings = open && all ? all : row.spellings;
+  const [main, ...others] = spellings;
   const rest = row.variants - row.spellings.length;
   const toggle = async () => {
     if (open) return setOpen(false);
@@ -345,14 +348,26 @@ function ModificationName({ row, onError }: { row: MarketDeviceRow; onError: (er
     }
     setOpen(true);
   };
+  if (!main) {
+    return (
+      <div>
+        <div className="text-zinc-100">{row.name}</div>
+        <div className="text-xs text-zinc-600">в Аршине написаний нет</div>
+      </div>
+    );
+  }
   return (
     <div>
-      <div className="text-zinc-100">{row.name}</div>
-      {spellings.length === 0 ? (
-        <div className="text-xs text-zinc-600">в Аршине написаний нет</div>
-      ) : (
+      <div className="flex items-baseline gap-2">
+        <span className="break-all font-mono text-zinc-100" title="Обозначение, как в Аршине (самое частое)">{main.raw}</span>
+        <span className="shrink-0 text-xs tabular-nums text-zinc-500">{fmt(main.count)}</span>
+      </div>
+      <div className="text-xs text-zinc-500" title="Имя модификации в справочнике — под ним собраны все написания">
+        в справочнике: {row.name}
+      </div>
+      {others.length > 0 && (
         <ul className="mt-1 space-y-0.5">
-          {spellings.map((s) => (
+          {others.map((s) => (
             <li key={s.id} className="flex items-baseline gap-2 text-xs">
               <span className="break-all font-mono text-zinc-400" title="Обозначение, как в Аршине">{s.raw}</span>
               <span className="shrink-0 tabular-nums text-zinc-600">{fmt(s.count)}</span>
