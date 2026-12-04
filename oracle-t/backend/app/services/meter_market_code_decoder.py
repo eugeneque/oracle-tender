@@ -51,6 +51,10 @@ _CHANNELS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"PLC", re.I), "PLC"),
     (re.compile(r"M-?Bus|М-шин", re.I), "M-Bus"),
     (re.compile(r"(?<![A-Za-z])USB(?![A-Za-z])"), "USB"),
+    # «MOD/n — универсальный интерфейс для подключения сменного модуля связи» у МИРТЕК: в отчёте «mod»
+    # («RF2400/6-MOD» — «Bluetooth, mod», видео аналитика 04.12.2026). Только эта формулировка: «с возможностью
+    # установки сменного модуля связи» у ФОБОС — про корпус, а не интерфейс.
+    (re.compile(r"интерфейс\w*\s+для\s+подключения\s+сменного\s+модуля", re.I), "mod"),
 )
 _EXPLICIT_RF = re.compile(r"(?<![A-Za-z])RF(?![A-Za-z0-9])")
 _RADIO = re.compile(r"433|868|радиоинтерфейс|радиоканал|радиомодем", re.I)
@@ -234,6 +238,12 @@ def codebook(entries: Iterable[tuple[str, str]]) -> Codebook:
         pattern = _pattern(code)
         if pattern is None:
             continue
+        # «MOD/n … (для модификации 1 номер допускается не указывать)» — в написании просто «MOD»
+        # (МИРТЕК «…-RF2400/6-MOD-P1-…», 04.12.2026). Только для кодов от трёх букв: одиночная «E» из «E/n»
+        # слишком часто оказывается чужой буквой в группе опций.
+        bare = re.fullmatch(r"([A-Za-zА-Яа-я]{3,})/n", code.strip())
+        if bare and re.search(r"номер\s+допускается\s+не\s+указывать", meaning, re.I):
+            pattern = re.compile(re.escape(normalize(bare.group(1))) + r"(?:/\d+)?")
         channels, ambiguous, pure, absence = _parse_meaning(code, meaning)
         design, design_text = _design_of(meaning)
         phase, phase_text = _phase_of(meaning)
@@ -296,6 +306,29 @@ def _fix_typos(token: str) -> list[str]:
     return list(glued.groups()) if glued else [token] if token else []
 
 
+_BARE_RADIO = re.compile(r"^\d{3,4}/\d+$")  # «2400/6» — код радиомодуля без «RF»
+
+
+def _whole(token: str, codes: list[Code]) -> Code | None:
+    """Код справочника, совпадающий с группой целиком.
+
+    Точный код главнее семейства (04.12.2026, видео аналитика по МИРТЕК): коды отсортированы по длине
+    шаблона, и «RF2400/\\d+» из «RF2400/n» оказывался раньше добавленного вручную «RF2400/6 — Bluetooth» —
+    расшифровка аналитика молча не применялась. Код, заведённый без «RF» («2400/6», так его вводят в
+    «Расшифровке кодов»), — тот же радиомодуль, что «RF2400/6» в написании."""
+
+    found = [c for c in codes if c.pattern.fullmatch(token)]
+    exact = next((c for c in found if not c.family), None)
+    if exact:
+        return exact
+    if token.startswith("RF"):
+        bare = next((c for c in codes if not c.family and _BARE_RADIO.match(normalize(c.code))
+                     and c.pattern.fullmatch(token[2:])), None)
+        if bare:
+            return bare
+    return found[0] if found else None
+
+
 def groups(raw: str | None, book: Codebook) -> list[Group]:
     """Группы написания по порядку, каждая — с найденными кодами справочника."""
 
@@ -323,7 +356,7 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
                 found.pop()
                 token = "RF" + token
             previous = token
-            exact = next((c for c in plain if c.pattern.fullmatch(token)), None)
+            exact = _whole(token, plain)
             codes = (exact,) if exact else (_segment(token, plain) or ())
             found.append(Group(token, codes, match.start()))
     found.sort(key=lambda g: g.start)

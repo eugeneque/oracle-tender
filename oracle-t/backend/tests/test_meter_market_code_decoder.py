@@ -73,6 +73,32 @@ def test_nartis_dictionary_with_analyst_table():
     assert iface.decode_with_codebook("НАРТИС-И100 -W113-2-A1R1-230-5-80A-S", book, table) is None
 
 
+def test_exact_code_beats_family_mirtek():
+    """Видео аналитика 04.12.2026: «2400/6 — Bluetooth», добавленное в «Расшифровку кодов» МИРТЕК-12-РУ,
+    не применялось — семейство «RF2400/n» (длиннее шаблон) находилось раньше; «MOD» без номера не читался."""
+
+    raw = "МИРТЕК-12-РУ-SP17-2-A1R1-230-5-100A-ST-RF2400/6-MOD-P2-B-D-F"
+    table = iface.parse_table(iface.MIRTEK_INTERFACE_CODES)
+    entries = [tuple(e) for e in FULL["61891-15"]]
+    assert iface.decode_with_codebook(raw, decoder.codebook(entries), table).label == "RF, mod"
+    for code in ("2400/6", "RF2400/6"):  # аналитик вводит код и без «RF»
+        book = decoder.codebook(entries + [(code, "Bluetooth")])
+        assert iface.decode_with_codebook(raw, book, table).label == "Bluetooth, mod"
+        # другие номера модуля по-прежнему по семейству
+        other = iface.decode_with_codebook(raw.replace("RF2400/6", "RF2400/1"), book, table)
+        assert other.label == "RF, mod"
+    # без таблицы аналитика (МИРТЕК-32-РУ): точные коды справочника решают, «MOD/2» и «MOD» — mod
+    book32 = decoder.codebook([tuple(e) for e in FULL["65634-16"]] + [("RF2400/1", "ZigBee"), ("RF2400/6", "Bluetooth")])
+    assert _labels(book32, "МИРТЕК-32-РУ-SP37-2-A1R1-230-5-100A-T-RF2400/6-MOD/2-P1-B-D-F") == "Bluetooth, mod"
+    assert _labels(book32, "МИРТЕК-32-РУ-SP31-A1R1-230-5-100A-T-RF433/1-RF2400/1-P2-HKMOQ1V3-D") == "RF, ZigBee"
+    # «с возможностью установки сменного модуля связи» у ФОБОС — корпус, не «mod»
+    assert "mod" not in _channels("ФОБОС 1 M(2)-5(80)", "66753-17")
+
+
+def _labels(book: decoder.Codebook, raw: str) -> str | None:
+    return iface.decode_with_codebook(raw, book, iface.CodeTable()).label
+
+
 def test_glued_suffixes_of_nartis_300():
     assert _channels("НАРТИС-300.153RA", "77263-20") == {"RS", "RF"}
     assert _channels("НАРТИС-300.253GAE", "77263-20") == {"RS", "GSM", "Ethernet"}

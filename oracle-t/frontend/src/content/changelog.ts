@@ -25,6 +25,14 @@ export const CHANGE_KIND_LABELS: Record<ChangeKind, string> = {
 
 export const CHANGELOG: Release[] = [
   {
+    date: "2026-12-04",
+    title: "Рынок ПУ: расшифровки кодов аналитика применяются к обозначениям",
+    items: [
+      { kind: "fixed", text: "Код, добавленный в «Расшифровку кодов» (например, «RF2400/6 — Bluetooth» или «2400/6 — Bluetooth»), теперь главнее общего правила «RF2400/n» — раньше у таких обозначений оставалось «RF»." },
+      { kind: "fixed", text: "«MOD» без номера у МИРТЕК читается как сменный модуль связи: интерфейс «Bluetooth, mod» вместо «Bluetooth»." },
+    ],
+  },
+  {
     date: "2026-12-03",
     title: "Bitrix24: виды требований к участнику; «или аналог»",
     items: [
