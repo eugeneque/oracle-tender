@@ -378,6 +378,7 @@ def devices(
     type_ids: list[int] | None = None,
     limit: int | None = None,
     offset: int = 0,
+    hide_empty: bool = False,
 ) -> dict[str, Any]:
     """Плоская таблица приборов: одна строка — одно обозначение, как в Аршине.
 
@@ -391,7 +392,8 @@ def devices(
     как в отчёте (`report.*_SQL`): у написания (по коду в обозначении или решение аналитика),
     иначе у модификации. Модификация остаётся группой: её имя, МПИ и РПП показаны в строке,
     «Изменить» правит её (и все её написания). Модификации без единого написания — отдельной
-    строкой, чтобы их можно было найти и поправить.
+    строкой, чтобы их можно было найти и поправить; `hide_empty` их прячет (04.12.2026: аналитик спросила,
+    что значит «в Аршине нет» и что с этим делать, — на отчёт такие записи не влияют).
     """
 
     where = ["true"]
@@ -407,6 +409,8 @@ def devices(
             "(r.raw ILIKE :q OR m.name ILIKE :q OR t.mit_number ILIKE :q OR t.notation ILIKE :q OR mf.name ILIKE :q)"
         )
         params["q"] = f"%{search}%"
+    if hide_empty:
+        where.append("r.variant_id IS NOT NULL")
     if review in ("pending", "unresolved"):
         where.append(
             "EXISTS (SELECT 1 FROM meter_market_modification_attribute_reviews ar "

@@ -266,6 +266,70 @@ def load_codebooks(conn: Connection, type_ids: list[int] | None = None) -> dict[
     return {type_id: codebook(entries) for type_id, entries in grouped.items()}
 
 
+# ── МИРТЕК: обозначение называет свой тип (04.12.2026) ────────────────────────────────────────
+#
+# Поверитель кладёт прибор под чужой номер ГРСИ: «МИРТЕК-32-РУ-D37-2-…» и «Миртек-32-РУ-W32» — под
+# 61891-15 (МИРТЕК-12-РУ), «МИРТЕК-212-РУ-W9-…» и «МИРТЕК-12-РУ-D17-…» — под 65634-16 (МИРТЕК-32-РУ).
+# В справочнике 12-РУ нет корпусов D37/W32/SP31, а в справочнике 32-РУ — W9: исполнение выходило «нет данных»,
+# тип ПУ брался у модификации («1ф» у трёхфазного). Замечание аналитика: «D37 — 3-фазный ПУ, исполнение
+# DIN-рейка», «W32, SP31 — 3-фазный ПУ». Такие написания расшифровываются по справочнику типа из обозначения,
+# тип ПУ — по описанию этого типа (12-РУ и 212-РУ однофазные, 32-РУ и 232-РУ трёхфазные).
+
+MIRTEK_MODELS: dict[str, tuple[str, str]] = {
+    "12": ("61891-15", "1ф"),
+    "212": ("67662-17", "1ф"),
+    "32": ("65634-16", "3ф"),
+    "232": ("67661-17", "3ф"),
+}
+MIRTEK_TYPE_NUMBERS = frozenset(mit for mit, _ in MIRTEK_MODELS.values())
+_MIRTEK_MODEL = re.compile(r"(?:MИPTEK|MIRTEK)\W*(212|232|12|32)(?![\d.,])")
+_PHASE_WORD = {"1ф": "однофазный", "3ф": "трёхфазный"}
+
+
+@dataclass(frozen=True)
+class NamedType:
+    mit_number: str
+    model: str  # «МИРТЕК-32-РУ»
+    phase: str
+
+    @property
+    def phase_note(self) -> str:
+        return (f"в обозначении {self.model} — {_PHASE_WORD[self.phase]} прибор (описание типа {self.mit_number}), "
+                "хотя поверка под другим номером ГРСИ (аналитик 04.12.2026)")
+
+
+def named_type(raw: str | None, own_mit_number: str | None) -> NamedType | None:
+    """Тип МИРТЕК, названный в обозначении, если он не тот, под которым лежит поверка. Только среди
+    типов МИРТЕК: у чужих производителей «МИРТЕК» в написании — модем или опечатка."""
+
+    if not raw or own_mit_number not in MIRTEK_TYPE_NUMBERS:
+        return None
+    match = _MIRTEK_MODEL.search(raw.upper().translate(_CYR_TO_LAT))
+    if not match:
+        return None
+    mit_number, phase = MIRTEK_MODELS[match.group(1)]
+    if mit_number == own_mit_number:
+        return None
+    return NamedType(mit_number, f"МИРТЕК-{match.group(1)}-РУ", phase)
+
+
+def type_ids_by_number(conn: Connection, numbers: Iterable[str]) -> dict[str, int]:
+    return dict(conn.execute(
+        text("SELECT mit_number, id FROM meter_market_types WHERE mit_number = ANY(:m)"), {"m": list(numbers)}
+    ).all())
+
+
+def with_related_types(conn: Connection, type_ids: list[int] | None) -> list[int] | None:
+    """Пересчёт типа МИРТЕК затрагивает и написания других типов МИРТЕК: в них бывают обозначения этого."""
+
+    if type_ids is None:
+        return None
+    mirtek = type_ids_by_number(conn, MIRTEK_TYPE_NUMBERS)
+    if set(type_ids) & set(mirtek.values()):
+        return sorted(set(type_ids) | set(mirtek.values()))
+    return type_ids
+
+
 @dataclass(frozen=True)
 class Group:
     text: str  # группа написания (нормализованная)
@@ -482,19 +546,29 @@ def apply_attributes(conn: Connection, type_ids: list[int] | None = None) -> dic
         return {"design": 0, "phase": 0, "changed": 0}
     where = "TRUE"
     params: dict = {}
+    type_ids = with_related_types(conn, type_ids)
     if type_ids is not None:
         where = "v.type_id = ANY(:ids)"
         params["ids"] = list(type_ids)
     rows = conn.execute(
-        text(f"SELECT v.id, v.raw, v.type_id, v.design, v.design_note, v.phase, v.phase_note "
-             f"FROM meter_market_variants v WHERE {where}"),
+        text(f"SELECT v.id, v.raw, v.type_id, t.mit_number, v.design, v.design_note, v.phase, v.phase_note "
+             f"FROM meter_market_variants v JOIN meter_market_types t ON t.id = v.type_id WHERE {where}"),
         params,
     ).mappings().all()
-    books = load_codebooks(conn, sorted({r["type_id"] for r in rows})) if rows else {}
+    named = {r["id"]: named_type(r["raw"], r["mit_number"]) for r in rows}
+    by_number = type_ids_by_number(conn, {n.mit_number for n in named.values() if n}) if any(named.values()) else {}
+    book_type = {
+        r["id"]: by_number.get(named[r["id"]].mit_number, r["type_id"]) if named[r["id"]] else r["type_id"]
+        for r in rows
+    }
+    books = load_codebooks(conn, sorted(set(book_type.values()))) if rows else {}
     stats = {"design": 0, "phase": 0, "changed": 0}
     for r in rows:
-        book = books.get(r["type_id"])
+        book = books.get(book_type[r["id"]])
         design, phase = attributes(r["raw"], book) if book else (None, None)
+        other = named[r["id"]]
+        if other and (phase is None or phase.value is None):
+            phase = Attribute(other.phase, other.phase_note)
         new = (
             design.value if design else None, design.note[:1000] if design else None,
             phase.value if phase else None, phase.note[:1000] if phase else None,

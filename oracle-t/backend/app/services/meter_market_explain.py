@@ -498,10 +498,16 @@ def attach_decodings(db: Session, result: dict[str, Any]) -> dict[str, Any]:
     """Расшифровка каждого написания по справочнику кодов его типа (раздел 144) — в панель и в Excel."""
 
     positions = result.get("positions") or []
-    type_ids = sorted({p["type_id"] for p in positions if p.get("type_id") is not None})
+    # «МИРТЕК-32-РУ-…» под ГРСИ 12-РУ — по справочнику типа из обозначения, как в отчёте (04.12.2026)
+    named = [code_decoder.named_type(p.get("raw"), p.get("mit_number")) for p in positions]
+    by_number = code_decoder.type_ids_by_number(db.connection(), {n.mit_number for n in named if n}) if any(named) else {}
+    book_type = [
+        by_number.get(n.mit_number, p.get("type_id")) if n else p.get("type_id") for p, n in zip(positions, named)
+    ]
+    type_ids = sorted({t for t in book_type if t is not None})
     books = code_decoder.load_codebooks(db.connection(), type_ids) if type_ids else {}
-    for position in positions:
-        book = books.get(position.get("type_id"))
+    for position, type_id in zip(positions, book_type):
+        book = books.get(type_id)
         position["decoding"] = code_decoder.decoding(position.get("raw"), book) if book else ""
     return result
 

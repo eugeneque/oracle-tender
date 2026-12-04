@@ -433,25 +433,40 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
 
     where = "v.excluded_reason IS NULL AND v.interface_source IS DISTINCT FROM 'manual'"
     params: dict = {}
+    type_ids = codes.with_related_types(conn, type_ids)
     if type_ids is not None:
         where += " AND v.type_id = ANY(:ids)"
         params["ids"] = list(type_ids)
     rows = conn.execute(
         text(
-            "SELECT v.id, v.raw, v.type_id, t.interface_codes, m.interface AS mod_interface, v.interface, v.interface_source, "
+            "SELECT v.id, v.raw, v.type_id, t.mit_number, t.interface_codes, m.interface AS mod_interface, v.interface, v.interface_source, "
             "v.interface_note, v.interface_review, v.interface_suggested FROM meter_market_variants v "
             "JOIN meter_market_types t ON t.id = v.type_id LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
             f"WHERE {where}"
         ),
         params,
     ).mappings().all()
-    tables: dict[int, CodeTable] = {}
-    books = codes.load_codebooks(conn, sorted({r["type_id"] for r in rows})) if rows else {}
+    # Обозначение другого типа МИРТЕК (32-РУ под ГРСИ 12-РУ и т. п.) — по справочнику и таблице своего типа
+    # (04.12.2026, см. `codes.named_type`).
+    named = {r["id"]: codes.named_type(r["raw"], r["mit_number"]) for r in rows}
+    by_number = codes.type_ids_by_number(conn, {n.mit_number for n in named.values() if n}) if any(named.values()) else {}
+    decode_type = {
+        r["id"]: by_number.get(named[r["id"]].mit_number, r["type_id"]) if named[r["id"]] else r["type_id"]
+        for r in rows
+    }
+    tables: dict[int, CodeTable] = {r["type_id"]: parse_table(r["interface_codes"]) for r in rows}
+    missing = sorted(set(decode_type.values()) - set(tables))
+    if missing:
+        for type_id, source in conn.execute(
+            text("SELECT id, interface_codes FROM meter_market_types WHERE id = ANY(:ids)"), {"ids": missing}
+        ):
+            tables[type_id] = parse_table(source)
+    books = codes.load_codebooks(conn, sorted(set(decode_type.values()))) if rows else {}
     now = datetime.now(timezone.utc)
     stats = {"set": 0, "review": 0, "cleared": 0}
     for r in rows:
-        table = tables.setdefault(r["type_id"], parse_table(r["interface_codes"]))
-        book = books.get(r["type_id"])
+        table = tables.get(decode_type[r["id"]]) or CodeTable()
+        book = books.get(decode_type[r["id"]])
         d = decode_with_codebook(r["raw"], book, table) if book else None
         if d is None and table:
             d = decode(r["raw"], table)
@@ -583,7 +598,7 @@ def apply_nartis_codes(conn: Connection) -> int:
     return len(changed)
 
 
-# ── Таблица каналов МИРТЕК-12-РУ (24.11.2026) ─────────────────────────────────────────────
+# ── Таблица каналов МИРТЕК (24.11.2026, 04.12.2026) ─────────────────────────────────────────────
 
 MIRTEK_INTERFACE_CODES = """\
 RS485 = RS  # описание типа 61891-15
@@ -594,6 +609,9 @@ RF433/n = RF  # описание типа: радиоинтерфейс 433 МГ
 RF868 = RF
 RF868/n = RF  # описание типа: радиоинтерфейс 868 МГц
 RF2400 = RF  # сайт МИРТЕК: радиоканал 2400 МГц, не ZigBee/Bluetooth (правка аналитика 24.11.2026)
+RF2400/2 = ZigBee  # аналитик 04.12.2026
+RF2400/3 = ZigBee  # аналитик 04.12.2026
+RF2400/6 = Bluetooth  # аналитик 04.12.2026
 RF2400/n = RF
 G/1 = GSM
 G1 = GSM  # опечатка без косой
@@ -614,10 +632,14 @@ RFWF/n = Wi-Fi
 RFLT = LTE
 RFLT/n = LTE
 """
-MIRTEK_TYPES = ("61891-15",)  # МИРТЕК-12-РУ
+# Все типы МИРТЕК (04.12.2026): у МИРТЕК-32-РУ таблицы не было, и написание без кода интерфейса
+# («исп. МИРТЕК-32-РУ-W32-A1R1-230-5-100A», «Миртек-32-РУ-D37-A1.R1») брало интерфейс модификации —
+# «NB-IoT и RS», «RS, mod». Аналитик: «без указания интерфейса … должно быть н/д, додумывает».
+MIRTEK_TYPES = ("61891-15", "65634-16", "67662-17", "67661-17")  # МИРТЕК-12-РУ, 32-РУ, 212-РУ, 232-РУ
 MIRTEK_CODE_NOTES = (
-    "Каналы МИРТЕК-12-РУ (аналитик 24.11.2026): RS485 — RS; RF433/RF868/RF2400 — RF; G/1 и G/2 — GSM; "
-    "G/5 и G/5.1 — NB-IoT; MOD — mod. Нет кода интерфейса в написании — «н/д»."
+    "Каналы МИРТЕК (аналитик 24.11.2026, 04.12.2026): RS485 — RS; RF433/RF868 — RF; RF2400/2 и RF2400/3 — ZigBee, "
+    "RF2400/6 — Bluetooth, другие RF2400 — RF; G/1 и G/2 — GSM; G/5 и G/5.1 — NB-IoT; MOD — mod. "
+    "Нет кода интерфейса в написании — «н/д»."
 )
 
 
@@ -643,6 +665,54 @@ def apply_mirtek_codes(conn: Connection) -> int:
     if changed:
         apply_interface_codes(conn, changed)
     return len(changed)
+
+
+# Расшифровки аналитика 04.12.2026 в «Расшифровку кодов» всех типов МИРТЕК: точный код справочника главнее
+# семейства «RF2400/n — радиоинтерфейс 2400 МГц» и «G/n — GSM/GPRS» (раздел 154). Код — без «RF», как его
+# заводит аналитик («2400/6»): в написании встречается и «RF433/1-2400/2», и «RF433/1-RF2400/2».
+MIRTEK_ANALYST_CODES = (
+    ("2400/2", "Основной интерфейс / Дополнительные интерфейсы: радиоинтерфейс ZigBee 2400 МГц (аналитик 04.12.2026)"),
+    ("2400/3", "Основной интерфейс / Дополнительные интерфейсы: радиоинтерфейс ZigBee 2400 МГц (аналитик 04.12.2026)"),
+    ("2400/6", "Основной интерфейс / Дополнительные интерфейсы: радиоинтерфейс Bluetooth 2400 МГц (аналитик 04.12.2026)"),
+    ("G/5", "Основной интерфейс / Дополнительные интерфейсы: радиоинтерфейс NB-IoT (аналитик 04.12.2026)"),
+)
+MIRTEK_TABLE_ADDITIONS = (
+    "RF2400/2 = ZigBee  # аналитик 04.12.2026",
+    "RF2400/3 = ZigBee  # аналитик 04.12.2026",
+    "RF2400/6 = Bluetooth  # аналитик 04.12.2026",
+)
+
+
+def apply_mirtek_analyst_codes(conn: Connection) -> int:
+    """Коды аналитика 04.12.2026 у всех типов МИРТЕК: в справочник расшифровки — если такого кода ещё нет
+    (своя расшифровка аналитика главнее), в уже заполненную таблицу кодов — недостающие строки.
+    Написания пересчитываются; повторный запуск ничего не меняет."""
+
+    rows = conn.execute(
+        text("SELECT id, interface_codes FROM meter_market_types WHERE mit_number = ANY(:m)"),
+        {"m": list(MIRTEK_TYPES)},
+    ).mappings().all()
+    changed = 0
+    for r in rows:
+        for code, meaning in MIRTEK_ANALYST_CODES:
+            changed += conn.execute(
+                text("INSERT INTO meter_market_code_entries (type_id, code, meaning) VALUES (:t, :c, :m) "
+                     "ON CONFLICT (type_id, code) DO NOTHING"),
+                {"t": r["id"], "c": code, "m": meaning},
+            ).rowcount or 0
+        table = r["interface_codes"]
+        if table:
+            have = parse_table(table)
+            extra = [line for line in MIRTEK_TABLE_ADDITIONS if _normalize_code(line.split("=")[0]) not in have.exact]
+            if extra:
+                conn.execute(
+                    text("UPDATE meter_market_types SET interface_codes = :c WHERE id = :t"),
+                    {"c": table.rstrip("\n") + "\n" + "\n".join(extra) + "\n", "t": r["id"]},
+                )
+                changed += len(extra)
+    if changed and rows:
+        apply_interface_codes(conn, [r["id"] for r in rows])
+    return changed
 
 
 # ── ЭНЕРГОМЕРА: коды каналов в написании (26.11.2026) ────────────────────────────────────

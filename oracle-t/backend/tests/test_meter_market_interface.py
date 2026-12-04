@@ -85,12 +85,13 @@ def test_combo_needs_exact_set():
     [
         ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-G/5-P2-HKMOQ1V3-D", "RF, NB-IoT"),
         ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-G/1-P2-HKMOQ1V3-D", "RF, GSM"),
-        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-RF2400/3-P2-HKMOQ1V3-D", "RF"),
+        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-RF2400/3-P2-HKMOQ1V3-D", "RF, ZigBee"),  # 04.12.2026: 2400/3 — ZigBee
+        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-RF2400/1-P2-HKMOQ1V3-D", "RF"),  # другие модули 2400 — RF
         ("МИРТЕК-12-РУ-D17-2-A1R1-230-5-80A-ST-RS485-MOD/2-P1-B-D", "RS, mod"),
         ("МИРТЕК-12-РУ-D1-A1R1-230-5-60A-ST-RS485-P2-HKLMOQ2V3-D", "RS"),
         ("МИРТЕК-12-РУ-D1-A1R1-230-5-80A-ST-G/5-P2-HKLMOQ2V3-D", "NB-IoT"),
         ("МИРТЕК-12-РУ-W9-A1R1-230-5-80A-ST-RS485-G/5.1-P2-HKLMOV3-D", "RS, NB-IoT"),
-        ("МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-ST-RF433/1-RF24003-P2-HKMOQ1V3", "RF"),  # опечатка без косой
+        ("МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-ST-RF433/1-RF24003-P2-HKMOQ1V3", "RF, ZigBee"),  # опечатка без косой
     ],
 )
 def test_mirtek_interface_codes(raw, label):

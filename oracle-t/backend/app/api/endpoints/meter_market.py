@@ -856,12 +856,14 @@ def get_devices(
     type_ids: str | None = None,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    hide_empty: bool = False,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     ids = [int(value) for value in type_ids.split(",") if value.strip()] if type_ids else None
     return dictionary.devices(
-        db, manufacturer_id=manufacturer_id, search=search, review=review, type_ids=ids, limit=limit, offset=offset
+        db, manufacturer_id=manufacturer_id, search=search, review=review, type_ids=ids, limit=limit, offset=offset,
+        hide_empty=hide_empty,
     )
 
 

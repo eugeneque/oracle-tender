@@ -14,7 +14,10 @@ import { useCatalogJobs } from "./useCatalogJobs";
 const DESIGN_LABEL = Object.fromEntries(DESIGNS.map((d) => [d.value, d.label]));
 const REVIEW_LABEL: Record<MarketType["review_status"], string> = { new: "на решении", included: "в отчёте", excluded: "не в отчёте" };
 const PAGE_SIZES = [50, 100, 200] as const;
-const COLUMNS = 11;
+// Колонку «РПП» убрали 04.12.2026 по просьбе аналитика: вкладка — справочник приборов (фазность, исполнение,
+// интерфейс, ПП 890), а «в РПП» без даты поверки путало — баллы зависят от того, была ли поверка после записи в
+// реестре. РПП по-прежнему правится в карточке модификации и считается в «Локализации».
+const COLUMNS = 10;
 
 interface DevicePage {
   items: MarketDeviceRow[];
@@ -43,6 +46,9 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   const [draftSearch, setDraftSearch] = useState("");
   const [search, setSearch] = useState("");
   const [review, setReview] = useState("");
+  // Записи справочника без единой поверки (04.12.2026, «что обозначает „В Аршине нет“?») — на отчёт не влияют,
+  // по умолчанию скрыты.
+  const [showEmpty, setShowEmpty] = useState(false);
   const [pageSize, setPageSize] = useState<number>(100);
   const [page, setPage] = useState(0);
   const [data, setData] = useState<DevicePage | null>(null);
@@ -61,13 +67,14 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   // Любая смена фильтра возвращает на первую страницу.
   useEffect(() => {
     setPage(0);
-  }, [manufacturerId, search, review, pageSize]);
+  }, [manufacturerId, search, review, pageSize, showEmpty]);
 
   const load = useCallback(() => {
     const params = new URLSearchParams({ limit: String(pageSize), offset: String(page * pageSize) });
     if (manufacturerId !== null) params.set("manufacturer_id", String(manufacturerId));
     if (search) params.set("search", search);
     if (review) params.set("review", review);
+    if (!showEmpty) params.set("hide_empty", "true");
     const request = ++requestRef.current;
     setLoading(true);
     api
@@ -79,7 +86,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
       .finally(() => {
         if (request === requestRef.current) setLoading(false);
       });
-  }, [manufacturerId, search, review, page, pageSize, fail]);
+  }, [manufacturerId, search, review, page, pageSize, showEmpty, fail]);
   const loadManufacturers = useCallback(() => {
     api.get<MarketManufacturer[]>("/meter-market/manufacturers").then(setManufacturers).catch(() => undefined);
   }, []);
@@ -197,6 +204,13 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
               <option value="pending" className="bg-zinc-900">Требует проверки</option>
               <option value="unresolved" className="bg-zinc-900">Не определено</option>
             </select>
+            <label
+              className="flex items-center gap-1.5 text-xs text-zinc-400"
+              title="Модификации справочника, к которым не привязано ни одно обозначение из поверок Аршина. В отчёт не входят: отчёт считает только поверки."
+            >
+              <input type="checkbox" className="accent-indigo-500" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
+              модификации без поверок
+            </label>
             {selected.size > 0 && (
               <button type="button" className={BUTTON} disabled={busy} title="Разметить только типы, отмеченные в таблице" onClick={markupSelected}>
                 <Sparkles size={12} /> Разметить выбранные ({selected.size})
@@ -256,7 +270,6 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
                     <th className="px-4 py-3 text-left font-medium">Интерфейс</th>
                     <th className="px-4 py-3 text-left font-medium">МПИ</th>
                     <th className="px-4 py-3 text-left font-medium">ПП 890</th>
-                    <th className="px-4 py-3 text-left font-medium">РПП</th>
                     <th className="px-4 py-3 text-right font-medium">Поверок</th>
                     <th className="px-4 py-3 text-left font-medium">Статус</th>
                   </tr>
@@ -335,10 +348,75 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
 }
 
 /** Значение, заданное у самого обозначения (по коду в нём или решением аналитика), — не правится из строки модификации. */
-function VariantValue({ value, label, note }: { value: string; label: string; note?: string | null }) {
+function VariantValue({ value, label, note, edit }: { value: string; label: string; note?: string | null; edit?: () => void }) {
   return (
-    <div className="min-w-[7rem] px-1.5 py-1" title={note ?? undefined}>
+    <div className="group min-w-[7rem] px-1.5 py-1" title={note ?? undefined}>
       <span>{value}</span> <span className="text-[10px] text-zinc-600">{label}</span>
+      {edit && (
+        <button type="button" className="ml-1 text-zinc-600 opacity-60 hover:text-zinc-300 group-hover:opacity-100" onClick={edit} aria-label="Исправить у этого обозначения" title="Исправить у этого обозначения">
+          <Pencil size={11} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Правка ПП 890 или интерфейса у одного обозначения (04.12.2026). Значение «по коду» главнее модификации,
+ * поэтому правка в карточке модификации его не меняла — аналитик: «пыталась внести изменения вручную, но они
+ * не сохраняются». Решение аналитика у обозначения главнее и кода, и модификации; «по коду» — снять его.
+ */
+function VariantEditor({
+  field,
+  row,
+  onClose,
+  onDone,
+  onError,
+}: {
+  field: "smart_890" | "interface";
+  row: MarketDeviceRow;
+  onClose: () => void;
+  onDone: (message: string) => void;
+  onError: (err: unknown, fallback: string) => void;
+}) {
+  const [value, setValue] = useState(
+    field === "smart_890" ? (row.smart_890 ? "yes" : "no") : row.interface ?? "",
+  );
+  const [busy, setBusy] = useState(false);
+  const save = async (reset: boolean) => {
+    setBusy(true);
+    try {
+      if (field === "smart_890") {
+        const next = reset ? null : value === "yes";
+        await api.put(`/meter-market/variants/${row.variant_id}/smart`, { smart_890: next });
+        onDone(next === null ? `ПП 890 «${row.raw}» — снова по коду` : `ПП 890 «${row.raw}» — ${next ? "да" : "нет"} (вручную)`);
+      } else {
+        const next = reset ? null : value.trim() || null;
+        await api.put(`/meter-market/variants/${row.variant_id}/interface`, { interface: next });
+        onDone(next === null ? `Интерфейс «${row.raw}» — снова по коду` : `Интерфейс «${row.raw}» — ${next} (вручную)`);
+      }
+      onClose();
+    } catch (err) {
+      onError(err, "Не удалось сохранить значение обозначения");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex min-w-[9rem] flex-col gap-1 px-1.5 py-1">
+      {field === "smart_890" ? (
+        <select className={`${INPUT} py-1 text-xs`} value={value} onChange={(e) => setValue(e.target.value)} aria-label="ПП 890 обозначения">
+          <option value="yes" className="bg-zinc-900">да</option>
+          <option value="no" className="bg-zinc-900">нет</option>
+        </select>
+      ) : (
+        <input className={`${INPUT} py-1 text-xs`} value={value} placeholder="RS, ZigBee или н/д" onChange={(e) => setValue(e.target.value)} aria-label="Интерфейс обозначения" />
+      )}
+      <div className="flex gap-1">
+        <button type="button" className={`${BUTTON} py-0.5`} disabled={busy} onClick={() => void save(false)}>Сохранить</button>
+        <button type="button" className={`${BUTTON} py-0.5`} disabled={busy} onClick={() => void save(true)} title="Снять ручное решение — значение снова по коду в обозначении">по коду</button>
+        <button type="button" className={`${BUTTON} py-0.5`} onClick={onClose}>✕</button>
+      </div>
     </div>
   );
 }
@@ -365,6 +443,8 @@ const DeviceRow = memo(function DeviceRow({
   onError: (err: unknown, fallback: string) => void;
 }) {
   const mod = row.modification;
+  const [variantEdit, setVariantEdit] = useState<"smart_890" | "interface" | null>(null);
+  const editVariant = (field: "smart_890" | "interface") => (canEdit && row.variant_id !== null ? () => setVariantEdit(field) : undefined);
   // Без своего значения у обозначения — значение модификации с её проверкой (ИИ/скрипт/вручную).
   const cell = (field: string, value: string) =>
     mod ? (
@@ -389,7 +469,10 @@ const DeviceRow = memo(function DeviceRow({
         {row.raw ? (
           <div className="break-all font-mono text-zinc-100">{row.raw}</div>
         ) : (
-          <div className="text-zinc-500">в Аршине нет</div>
+          <div className="text-zinc-500" title="Модификация заведена в справочнике, но ни одна поверка из Аршина к ней не относится. Отчёт считает только поверки, поэтому эта строка на него не влияет. Если поверки с таким прибором должны быть — привяжите их обозначения к этой модификации во вкладке «Разметить».">
+            Поверок этой модификации нет
+            <div className="text-xs text-zinc-600">есть только в справочнике, в Аршине не встречается — на отчёт не влияет</div>
+          </div>
         )}
         <div className="text-xs text-zinc-500">{mod ? `модификация: ${mod.name}` : "не привязано к модификации"}</div>
         {row.excluded_reason && <div className="text-xs text-amber-300/80">не в отчёте: {row.excluded_reason}</div>}
@@ -401,8 +484,10 @@ const DeviceRow = memo(function DeviceRow({
         {row.design_by_variant ? <VariantValue value={design} label="по коду" note={row.design_note} /> : cell("design", design)}
       </td>
       <td className="px-4 py-3">
-        {row.interface_by_variant ? (
-          <VariantValue value={row.interface ?? "нет данных"} label={row.interface_source === "manual" ? "вручную" : "по коду"} note={row.interface_note} />
+        {variantEdit === "interface" ? (
+          <VariantEditor field="interface" row={row} onClose={() => setVariantEdit(null)} onDone={onDone} onError={onError} />
+        ) : row.interface_by_variant ? (
+          <VariantValue value={row.interface ?? "нет данных"} label={row.interface_source === "manual" ? "вручную" : "по коду"} note={row.interface_note} edit={editVariant("interface")} />
         ) : (
           cell("interface", row.interface ?? "нет данных")
         )}
@@ -414,14 +499,13 @@ const DeviceRow = memo(function DeviceRow({
       </td>
       <td className="px-4 py-3">{cell("mpi_years", mod?.mpi_years == null ? "нет данных" : `${mod.mpi_years} лет`)}</td>
       <td className="px-4 py-3">
-        {row.smart_by_variant ? (
-          <VariantValue value={yesNo(row.smart_890)} label={row.variant_smart_source === "manual" ? "вручную" : "по коду"} note={row.variant_smart_note} />
+        {variantEdit === "smart_890" ? (
+          <VariantEditor field="smart_890" row={row} onClose={() => setVariantEdit(null)} onDone={onDone} onError={onError} />
+        ) : row.smart_by_variant ? (
+          <VariantValue value={yesNo(row.smart_890)} label={row.variant_smart_source === "manual" ? "вручную" : "по коду"} note={row.variant_smart_note} edit={editVariant("smart_890")} />
         ) : (
           cell("smart_890", yesNo(row.smart_890))
         )}
-      </td>
-      <td className="whitespace-nowrap px-4 py-3">
-        {mod?.in_rpp ? `${mod.score ?? "?"} б.${mod.rpp_included_at ? ` с ${mod.rpp_included_at.split("-").reverse().join(".")}` : ""}` : "нет"}
       </td>
       <td className="px-4 py-3 text-right tabular-nums">{fmt(row.count)}</td>
       <td className="px-4 py-3">

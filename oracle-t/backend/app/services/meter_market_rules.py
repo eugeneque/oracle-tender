@@ -583,6 +583,133 @@ def apply_mirtek_body_mods(conn: Connection) -> dict[str, int]:
     return stats
 
 
+# ── Прибор под чужим номером ГРСИ — к верному номеру СИ (04.12.2026) ─────────────────
+
+
+def _rehome_modification(
+    conn: Connection, variant_id: int, mod_id: int, target_type_id: int, phase: str | None
+) -> None:
+    """Модификация перенесённого написания — у его нового типа: такая же по ключу, иначе сама модификация
+    переезжает (если других написаний у неё в старом типе нет) с типом ПУ нового типа — под 12-РУ у
+    «МИРТЕК-32-РУ D37-2» стояло «1ф», — иначе написание уходит в «Разметить»."""
+
+    name, mod_type = conn.execute(
+        text("SELECT name, type_id FROM meter_market_modifications WHERE id = :m"), {"m": mod_id}
+    ).one()
+    if mod_type == target_type_id:
+        return
+    same = _mod_by_key(conn, target_type_id).get(modification_key(name))
+    if same is not None:
+        conn.execute(text("UPDATE meter_market_variants SET modification_id = :m WHERE id = :v"),
+                     {"m": same["id"], "v": variant_id})
+        return
+    others = conn.execute(
+        text("SELECT count(*) FROM meter_market_variants WHERE modification_id = :m AND type_id <> :t"),
+        {"m": mod_id, "t": target_type_id},
+    ).scalar()
+    if not others:
+        conn.execute(text("UPDATE meter_market_modifications SET type_id = :t, phase = coalesce(:p, phase), "
+                          "updated_at = now() WHERE id = :m"),
+                     {"t": target_type_id, "p": phase, "m": mod_id})
+        return
+    conn.execute(text("UPDATE meter_market_variants SET modification_id = NULL, mapped_by = NULL WHERE id = :v"),
+                 {"v": variant_id})
+
+
+# Любой производитель (04.12.2026): обозначение начинается с модели другого типа того же производителя.
+# Латиница и кириллица одного вида сведены (поверители путают «M2M-1S» и «M2M-1С»), разделители убраны.
+_LAT_TO_CYR = str.maketrans("ABEKMHOPCTXYS", "АВЕКМНОРСТХУС")
+_LEAD_WORDS = re.compile(r"^\s*(?:исп\.?|мод\.?|модификаци\w*|сч[её]тчик\w*|типа?|серии)\s+", re.IGNORECASE)
+
+
+def _model_key(value: str) -> str:
+    return re.sub(r"[^A-ZА-ЯЁ0-9]", "", value.upper().translate(_LAT_TO_CYR))
+
+
+def _notation_models(notation: str | None) -> list[str]:
+    """«типа МИР С-04, МИР С-05, МИР С-07» → ключи моделей; кавычки и «типа/серии» отбрасываются."""
+
+    value = re.sub(r"[«»\"]", "", notation or "")
+    keys = []
+    for part in re.split(r",|\s+и\s+", value):
+        part = _LEAD_WORDS.sub("", part.strip() + " ").strip()
+        key = _model_key(part)
+        if len(key) >= 3:
+            keys.append(key)
+    return keys
+
+
+def model_target(raw: str | None, own_type_id: int, models: dict[str, set[int]]) -> int | None:
+    """Тип, чья модель стоит в начале обозначения, если это не свой тип. Самая длинная модель главнее
+    («КВАНТ ST 1000-9» раньше «КВАНТ СТ1»); вплотную за моделью не может идти цифра («ТЕ1» — не «ТЕ1000»;
+    «ЛЕ-3 5(100)» — ЛЕ-3: цифра через разделитель). Модель, общая для нескольких ГРСИ (новое и старое описание
+    типа: «Милур 107», «Меркурий 350»), — не переносим: какой номер верный, по обозначению не понять."""
+
+    value = raw or ""
+    while (stripped := _LEAD_WORDS.sub("", value, count=1)) != value:
+        value = stripped
+    value = value.upper().translate(_LAT_TO_CYR)
+    kept = [(ch, i) for i, ch in enumerate(value) if re.match(r"[A-ZА-ЯЁ0-9]", ch)]
+    key = "".join(ch for ch, _ in kept)
+
+    def glued_digit(length: int) -> bool:
+        if length >= len(kept):
+            return False
+        end = kept[length - 1][1] + 1
+        return value[end:end + 1].isdigit()
+
+    matches = [m for m in models if key.startswith(m) and not glued_digit(len(m))]
+    if not matches:
+        return None
+    best = max(matches, key=len)
+    ids = models[best]
+    if own_type_id in ids or len(ids) != 1:
+        return None
+    return next(iter(ids))
+
+
+def apply_foreign_types(conn: Connection) -> int:
+    """Прибор под чужим номером ГРСИ — к верному номеру СИ. Аналитик 04.12.2026: «если случается, а такое бывает
+    у всех производителей, то надо отнести ПУ к верному номеру СИ».
+
+    МИРТЕК — по типу, названному в обозначении (`code_decoder.named_type`: «МИРТЕК-32-РУ-D37-2-…» под 12-РУ,
+    «Миртек 32-P9-W32»); остальные производители — по модели из «Обозначения» типов того же производителя
+    (`model_target`). НАРТИС-И100/И300/Р1/Р3 не трогаем — у них своё правило с исполнениями «-2» (раздел 125).
+    Повторный запуск ничего не меняет; ручные решения у написания переезжают вместе с ним."""
+
+    from app.services.meter_market_code_decoder import MIRTEK_MODELS, MIRTEK_TYPE_NUMBERS, named_type
+
+    types = conn.execute(
+        text("SELECT id, mit_number, notation, manufacturer_id FROM meter_market_types WHERE manufacturer_id IS NOT NULL")
+    ).mappings().all()
+    by_number = {t["mit_number"]: t["id"] for t in types}
+    models: dict[int, dict[str, set[int]]] = {}  # производитель → ключ модели → типы
+    for t in types:
+        for key in _notation_models(t["notation"]):
+            models.setdefault(t["manufacturer_id"], {}).setdefault(key, set()).add(t["id"])
+    phase_of = {by_number[mit]: phase for mit, phase in MIRTEK_MODELS.values() if mit in by_number}
+    rows = conn.execute(
+        text("SELECT v.id, v.raw, v.type_id, v.modification_id, t.mit_number, t.manufacturer_id "
+             "FROM meter_market_variants v JOIN meter_market_types t ON t.id = v.type_id "
+             "WHERE v.excluded_reason IS NULL AND t.manufacturer_id IS NOT NULL AND t.mit_number <> ALL(:skip)"),
+        {"skip": list(NARTIS_SOURCE_TYPES + (NARTIS_R1, NARTIS_R3))},
+    ).mappings().all()
+    moved = 0
+    for r in rows:
+        if r["mit_number"] in MIRTEK_TYPE_NUMBERS:
+            named = named_type(r["raw"], r["mit_number"])
+            target_type_id = by_number.get(named.mit_number) if named else None
+        else:
+            target_type_id = model_target(r["raw"], r["type_id"], models.get(r["manufacturer_id"], {}))
+        if target_type_id is None or target_type_id == r["type_id"]:
+            continue
+        kept = _move_variant_to_type(conn, r["id"], target_type_id)
+        if kept == r["id"] and r["modification_id"] is not None:
+            _rehome_modification(conn, r["id"], r["modification_id"], target_type_id, phase_of.get(target_type_id))
+        moved += 1
+    return moved
+
+
 def _manufacturer_id(conn: Connection, name: str) -> int | None:
     return conn.execute(text("SELECT id FROM meter_market_manufacturers WHERE name = :n"), {"n": name}).scalar()
 
@@ -720,47 +847,77 @@ def apply_mirtek_stale_blanket_smart(conn: Connection) -> int:
 
 # ── МИРТЕК: протокол Pn в обозначении (22.11.2026, раздел 120) ─────────────────────────────
 
-_ELEMENT_TOKEN = re.compile(r"^(S|SS|ST|TT|T)$")
 _PROTOCOL_TOKEN = re.compile(r"^P\d+$")
+_BODY_TOKEN = re.compile(r"^(W\d+B?|D\d+|SP\d+)$")  # тип корпуса ②: W2, W32, D17, D37, SP1, SP31
+_GLUED_PROTOCOL = re.compile(r"^RF\d{3,4}/\d+(P\d+)$")  # «RF2400/1P1» — протокол без дефиса
+_ELEMENT_TOKEN = re.compile(r"^(S|SS|ST|TT|T)$")
 # Интерфейсы блоков ⑨/⑩ описания типа: RS485, RF433/1, G/5, PF/1, MOD, CAN … — не функции.
 _IFACE_TOKEN = re.compile(r"^(RS232|RS485|CAN|RF\d*(/\d+)?|RFWF.*|RFLT.*|G(/[\d.]+)?|PF/\d+|PO/\d+|E/\d+|MOD(/\d+)?)$")
-# Блок ⑫ «Дополнительные функции»: B, H, In, K, L, M, O, Qn, R, U, Vn, W/n, Y, Z/n — «HKMOQ1V3», «LOQ1V3», «V3».
+# Блок ⑫ «Дополнительные функции»: B, H, In, K, L, M, O, Qn, R, U, Vn, Y, Z/n — «HKMOQ1V3», «LOQ1V3», «V3».
 _FUNCTIONS_TOKEN = re.compile(r"^[BHIKLMOQRUVWYZ][A-Z0-9/]*$")
-PROTOCOL_NOTE_YES = (
-    "в обозначении есть протокол {p}; отсутствие признака D — ошибка поверителя и не меняет соответствие "
-    "(ответ аналитика 24.11.2026)"
-)
+# «Поверитель не написал D по невнимательности»: у локализованного прибора с большим числом поверок
+# пропуск D — ошибка поверителя (аналитик 04.12.2026). Порог 100 поверок у написания подтвердила аналитик 04.12.2026;
+# спорные случаи она правит вручную у обозначения (таблица приборов, ручное решение главнее правила).
+MIRTEK_D_TYPO_MIN_COUNT = 100
+PROTOCOL_NOTE_YES = "в обозначении есть протокол {p} и признак D — соответствует (аналитик 23.11.2026)"
 PROTOCOL_NOTE_NO = (
-    "явное несоответствие: обозначение дошло до блока функций, но в нём нет протокола Pn "
-    "(ответ аналитика 24.11.2026)"
+    "явное несоответствие: обозначение полное (дошло до блока функций), но в нём нет {missing}; нужны и "
+    "протокол Pn, и признак D (аналитик 23.11.2026)"
 )
-PROTOCOL_NOTE_UNKNOWN = (
-    "обозначение неполное — явного несоответствия нет, считаем «соответствует» (ответ аналитика 23.11.2026)"
+PROTOCOL_NOTE_INCOMPLETE = (
+    "обозначение неполное — явного несоответствия нет, считаем «соответствует» (аналитик 23.11.2026: "
+    "отклоняем только явные)"
+)
+PROTOCOL_NOTE_D_TYPO = (
+    "есть протокол {p}, нет D, но прибор локализован и поверок {count} — D не дописал поверитель, "
+    "«соответствует» (аналитик 04.12.2026)"
+)
+PROTOCOL_NOTE_NO_BODY = (
+    "в обозначении нет даже типа корпуса (W/D/SP) — явного несоответствия нет, считаем «соответствует» "
+    "(аналитик 23.11.2026: отклоняем только явные, как «МИРТЕК-232-РУ»)"
 )
 
 
-def protocol_verdict(raw: str | None) -> tuple[bool | None, str | None]:
-    """ПП 890 по написанию МИРТЕК (ответы аналитика 23–24.11.2026).
+def protocol_verdict(raw: str | None, *, localized: bool = False, count: int = 0) -> tuple[bool | None, str | None]:
+    """ПП 890 по написанию МИРТЕК — ответы аналитика 23.11.2026, подтверждённые 04.12.2026.
 
-    Последнее уточнение 24.11.2026 по красным отметкам в Excel: решает протокол `Pn`, а не связка «P и D»:
-    - в обозначении есть `P1`/`P2` — «соответствует», даже если завершающий `D` поверитель не дописал;
-    - обозначение дошло до блока функций («HKMOQ1V3», «LOQ1V3», «V3»), а `Pn` нет — «не соответствует»,
-      и наличие `D` без протокола это не меняет;
-    - обозначение неполное («МИРТЕК-232-РУ», «…-W32-A15R1», «…-ST-G», «…-ST-RF433» — «лень поверителя») —
-      «соответствует».
-    Для пустого написания — `None`."""
+    - «P и D для всех приборов МИРТЕК — один из признаков соответствия»: есть оба — «соответствует»;
+    - «отклоняем только явные»: обозначение полное (после типа измерительных элементов есть блок функций —
+      «HKMOQ1V3», «LOQ1V3»), а P или D нет — «не соответствует»; неполное («…-W9-A1R1-230-5-80»,
+      «…-ST-RF433/1-P2») — «соответствует»;
+    - «могут быть варианты, что поверитель не написал D по невнимательности. Если это большие количества
+      поверок и приборы, например, локализованные, — поверитель ошибся»: есть P, нет D, модификация в РПП
+      (`localized`) и поверок написания не меньше `MIRTEK_D_TYPO_MIN_COUNT` — «соответствует».
+    Ищем после типа корпуса (W/D/SP): «P9» в «Миртек 32-P9-W32» — не протокол. Корпуса нет («Без модификации»,
+    «МИРТЕК-232-РУ») — самое неполное обозначение, «соответствует»: аналитик 23.11 так ответила про «МИРТЕК-232-РУ»,
+    а примечание объясняет, откуда «да» (в комментариях 04.12 она спрашивала, как оно определено).
+    `(None, None)` — правило не применяется (пустое написание; синтетическое «Нет модификации» «Умного учёта» —
+    у него ПП 890 своей модификации).
 
-    if not raw:
+    История: 24.11.2026 вечером по красным отметкам в Excel правило сузили до «решает только Pn» (раздел 125) —
+    аналитик так не формулировала; 04.12.2026 она подтвердила ответ 23.11 (раздел 155)."""
+
+    if not raw or raw == SMART_UNIT_RAW:
         return None, None
-    tokens = raw.upper().translate(_CYR_TO_LAT).replace(" ", "").split("-")
-    start = next((i for i, t in enumerate(tokens) if _ELEMENT_TOKEN.match(t)), None)
-    tail = tokens[start + 1 :] if start is not None else []
+    tokens = [t for t in re.split(r"[-,;\s]+", raw.upper().translate(_CYR_TO_LAT)) if t]  # «МИРТЕК-12-РУ W9-…»
+    body = next((i for i, t in enumerate(tokens) if _BODY_TOKEN.match(t)), None)
+    if body is None:
+        return True, PROTOCOL_NOTE_NO_BODY
+    tail = tokens[body + 1 :]
     protocol = next((t for t in tail if _PROTOCOL_TOKEN.match(t)), None)
-    if protocol:
+    if protocol is None:
+        protocol = next((m.group(1) for t in tail if (m := _GLUED_PROTOCOL.match(t))), None)
+    direction = "D" in tail
+    if protocol and direction:
         return True, PROTOCOL_NOTE_YES.format(p=protocol)
-    if any(_FUNCTIONS_TOKEN.match(t) and not _IFACE_TOKEN.match(t) for t in tail):
-        return False, PROTOCOL_NOTE_NO
-    return True, PROTOCOL_NOTE_UNKNOWN
+    element = next((i for i, t in enumerate(tail) if _ELEMENT_TOKEN.match(t)), None)
+    after = tail[element + 1 :] if element is not None else []
+    if not any(_FUNCTIONS_TOKEN.match(t) and not _IFACE_TOKEN.match(t) for t in after):
+        return True, PROTOCOL_NOTE_INCOMPLETE
+    if protocol and localized and count >= MIRTEK_D_TYPO_MIN_COUNT:
+        return True, PROTOCOL_NOTE_D_TYPO.format(p=protocol, count=count)
+    missing = " и ".join(x for x, ok in (("протокола Pn", protocol), ("признака D", direction)) if not ok)
+    return False, PROTOCOL_NOTE_NO.format(missing=missing)
 
 
 def apply_mirtek_protocol(conn: Connection) -> int:
@@ -769,16 +926,19 @@ def apply_mirtek_protocol(conn: Connection) -> int:
 
     rows = conn.execute(
         text(
-            "SELECT v.id, v.raw, v.smart_890, v.smart_890_source, v.smart_890_note FROM meter_market_variants v "
+            "SELECT v.id, v.raw, v.smart_890, v.smart_890_source, v.smart_890_note, coalesce(m.in_rpp, false), "
+            "(SELECT coalesce(sum(mv.count), 0) FROM meter_verification_monthly mv WHERE mv.variant_id = v.id) "
+            "FROM meter_market_variants v "
             "JOIN meter_market_types t ON t.id = v.type_id JOIN meter_market_manufacturers f ON f.id = t.manufacturer_id "
+            "LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
             "WHERE f.name = :f AND v.excluded_reason IS NULL AND v.smart_890_source IS DISTINCT FROM 'manual'"
         ),
         {"f": MIRTEK},
     ).all()
     now = datetime.now(timezone.utc)
     changed = 0
-    for variant_id, raw, current, source, note in rows:
-        verdict, why = protocol_verdict(raw)
+    for variant_id, raw, current, source, note, localized, count in rows:
+        verdict, why = protocol_verdict(raw, localized=bool(localized), count=int(count))
         if verdict is None:
             if source == "rule":  # правило перестало применяться — вернуть решение модификации
                 conn.execute(
@@ -1021,6 +1181,7 @@ def apply_all(conn: Connection) -> dict[str, int]:
     mirtek = apply_mirtek_smart(conn)
     excluded = apply_mirtek_exclusions(conn)
     typos = apply_mirtek_typos(conn)
+    foreign = apply_foreign_types(conn)
     body = apply_mirtek_body_mods(conn)
     nartis = apply_nartis_corrections(conn)
     stale_blanket = apply_mirtek_stale_blanket_smart(conn)
@@ -1031,6 +1192,7 @@ def apply_all(conn: Connection) -> dict[str, int]:
         "mirtek_stale_blanket": stale_blanket,
         "mirtek_excluded": excluded,
         "mirtek_typos": typos,
+        "foreign_types": foreign,
         "mirtek_protocol": protocol,
         "gas_variants": gas,
         "smart_unit_rows": unit,

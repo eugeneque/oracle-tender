@@ -312,34 +312,54 @@ def test_migration_0111_resets_blanket_rule_and_drops_foreign_modifications(conn
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        # Явное «нет» (скриншоты аналитика): есть блок функций, нет ни Pn, ни D.
+        # Полное обозначение (дошло до блока функций) без Pn или D — явное «не соответствует».
         ("МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-ST-RF433/1-RF2400/3-HKMOQ1V3", False),
         ("МИРТЕК-12-РУ-W2-A1-230-5-60A-S-RF433/1-LOQ1V3", False),
-        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-HKMOQ1V3", False),
-        ("МИРТЕК-32-РУ-W32-A0,5R1-230-5-10A-T-RS485-HLMOQ2V3", False),
         ("МИРТЕК-32-РУ-W32-A1R1-230-10-100A-T-RS485-HKLMOQ2V3", False),
         ("W1-A1-230-5-60A-SS-RF433/1-V3", False),
+        ("МИРТЕК-12-РУ-W3-A1R1-230-5-80A-ST-RS485-RF433/1-P2-HKLMOQ2V3", False),  # «нет D — не соответствует»
+        ("МИРТЕК-12-РУ W9-A1R1-230-5-80A-S-RF433/1-P2-HKLMOV3", False),
+        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-HKMOQ1V3-D", False),  # D без Pn
         # Есть и Pn, и D — «соответствует».
         ("МИРТЕК-32-РУ-SP31-A1R1-230-5-100A-T-RF433/1-RF2400/2-P2-HKMOV3-D", True),
         ("МИРТЕК-32-РУ-D37-1-A1R1-230-5-100A-T-RS485-MOD-P1-B-D", True),
         ("МИРТЕК-12-РУ-SP3-А1R1-230-5-80А-ST-RF433/1-Р2-HKMOQ1V3-D", True),  # кириллические «А», «Р»
-        # Уточнение 24.11.2026: решает Pn; его отсутствие не компенсируется D, а пропущенный D — ошибка поверителя.
-        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-RF2400/3-P2-HKMOQ1V3", True),
-        ("МИРТЕК-12-РУ-D1-A1R1-230-5-60A-ST-RS485-P2-HKLMOQ2V3", True),
-        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-HKMOQ1V3-D", False),
-        # Неполное обозначение — сомнительное считаем соответствующим.
+        ("МИРТЕК-12-PY-W9-A1R1-230-5-60A-ST-RF2400/2-P2-HKLMOV3-D", True),
+        ("МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-ST-RF433/1-RF2400/1P2-HKMOQ1V3-D", True),  # протокол без дефиса
+        # Неполное обозначение — «отклоняем только явные» (аналитик 23.11, подтверждено 04.12).
+        ("МИРТЕК-12-РУ-W9-A1R1-230-5-80", True),
+        ("МИРТЕК-12 PY-W2-A1R1-230-5-60A", True),
         ("МИРТЕК-12-РУ -D1-A1R1-230-5-80A-ST-G", True),
-        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF240", True),
-        ("МИРТЕК-32-РУ-SP31-A1R1-230-5-100A-T-RF-4", True),
-        ("МИРТЕК-232-РУ", True),
+        ("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-P2", True),
         ("Миртек-32-РУ-W32-A15R1", True),
-        ("МИРТЕК-12-РУ-SP1-AIRI-230-5-60A", True),
-        ("Нет модификации", True),
+        ("Миртек 32-P9-W32,", True),
+        # Без корпуса — самое неполное обозначение: «соответствует» (как «МИРТЕК-232-РУ» в ответе 23.11).
+        ("МИРТЕК-232-РУ", True),
+        ("Без модификации", True),
         (None, None),
     ],
 )
 def test_protocol_verdict(raw, expected):
     assert rules.protocol_verdict(raw)[0] is expected
+
+
+def test_missing_d_on_localized_device_is_verifier_typo():
+    """Аналитик 04.12.2026: «поверитель не написал D по невнимательности» — у локализованного прибора с большим
+    числом поверок пропуск D не делает его несоответствующим; без локализации или при малом числе — нет."""
+
+    raw = "МИРТЕК-12-РУ-W3-A1R1-230-5-80A-ST-RS485-RF433/1-P2-HKLMOQ2V3"
+    many = rules.MIRTEK_D_TYPO_MIN_COUNT
+    assert rules.protocol_verdict(raw, localized=True, count=many)[0] is True
+    assert rules.protocol_verdict(raw, localized=True, count=many - 1)[0] is False
+    assert rules.protocol_verdict(raw, localized=False, count=many * 10)[0] is False
+    no_p = "МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-HKMOQ1V3-D"  # без протокола — не опечатка
+    assert rules.protocol_verdict(no_p, localized=True, count=many * 10)[0] is False
+
+
+def test_protocol_verdict_without_body():
+    assert rules.protocol_verdict("Без модификации") == (True, rules.PROTOCOL_NOTE_NO_BODY)
+    assert rules.protocol_verdict(rules.SMART_UNIT_RAW) == (None, None)  # у «Умного учёта» решает модификация
+    assert rules.protocol_verdict(None) == (None, None)
 
 
 def test_mirtek_protocol_applied_to_variants_and_respects_manual(conn):
@@ -351,7 +371,7 @@ def test_mirtek_protocol_applied_to_variants_and_respects_manual(conn):
     foreign = _variant(conn, types["87373-22"], "X-A1R1-230-5-60A-S-RF433", None)
     conn.execute(text("UPDATE meter_market_variants SET smart_890 = true, smart_890_source = 'manual' WHERE id = :v"), {"v": without_p})
 
-    assert rules.apply_mirtek_protocol(conn) == 2  # с Pn и «МИРТЕК-232-РУ» (неполное — сомнительное = «соответствует»)
+    assert rules.apply_mirtek_protocol(conn) == 2  # с Pn и D; «МИРТЕК-232-РУ» — неполное, «соответствует»
     get = lambda v: tuple(conn.execute(text("SELECT smart_890, smart_890_source FROM meter_market_variants WHERE id = :v"), {"v": v}).one())
     assert get(with_p) == (True, "rule")
     assert get(without_p) == (True, "manual")  # ручное решение не перезаписано

@@ -80,7 +80,11 @@ def test_exact_code_beats_family_mirtek():
     raw = "МИРТЕК-12-РУ-SP17-2-A1R1-230-5-100A-ST-RF2400/6-MOD-P2-B-D-F"
     table = iface.parse_table(iface.MIRTEK_INTERFACE_CODES)
     entries = [tuple(e) for e in FULL["61891-15"]]
-    assert iface.decode_with_codebook(raw, decoder.codebook(entries), table).label == "RF, mod"
+    # с 04.12.2026 таблица каналов МИРТЕК сама знает «RF2400/6 = Bluetooth»; старая таблица без этой строки — RF
+    assert iface.decode_with_codebook(raw, decoder.codebook(entries), table).label == "Bluetooth, mod"
+    old_table = iface.parse_table(iface.MIRTEK_INTERFACE_CODES.replace("RF2400/6 = Bluetooth", ""))
+    assert iface.decode_with_codebook(raw, decoder.codebook(entries), old_table).label == "RF, mod"
+    table = old_table
     for code in ("2400/6", "RF2400/6"):  # аналитик вводит код и без «RF»
         book = decoder.codebook(entries + [(code, "Bluetooth")])
         assert iface.decode_with_codebook(raw, book, table).label == "Bluetooth, mod"

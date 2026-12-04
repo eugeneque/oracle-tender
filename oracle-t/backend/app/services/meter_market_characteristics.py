@@ -94,10 +94,14 @@ def apply_attribute(
     changed = current != value
     if changed:
         setattr(modification, field_name, value)
-        if field_name == "smart_890":
-            modification.smart_890_source = source
-            modification.smart_890_note = reason[:500] or None
-            modification.smart_890_at = datetime.now(timezone.utc)
+    # Источник пишется и при том же значении (замечание аналитика 04.12.2026 «пыталась внести изменения
+    # вручную, но они не сохраняются»): «нет» вручную поверх «нет» от ИИ оставляло источник `ai`, и правило по
+    # обозначению у написания продолжало перекрывать модификацию — ручное решение молча терялось.
+    if field_name == "smart_890" and (changed or modification.smart_890_source != source):
+        modification.smart_890_source = source
+        modification.smart_890_note = reason[:500] or None
+        modification.smart_890_at = datetime.now(timezone.utc)
+        changed = True
     if review is None:
         review = MeterMarketAttributeReview(modification_id=modification.id, field_name=field_name)
         db.add(review)
