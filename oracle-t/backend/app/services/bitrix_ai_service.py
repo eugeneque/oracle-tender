@@ -892,58 +892,92 @@ _OBLIGATION_LABELS = {
 def _contract_condition_rows(db: Session, tender: Tender, sections: dict[str, list[dict[str, Any]]]) -> int:
     """Условия договора и обеспечения (раздел 95 ARCHITECTURE.md): строки `contract_condition`
     раздела `contract`, обеспечение заявки — `checklist` раздела `preparation`. Возвращает
-    число строк: при нуле остаются прежние короткие «Условия договора»."""
+    число строк: при нуле остаются прежние короткие «Условия договора».
 
-    from app.services.contract_conditions_service import KINDS, MULTI_KINDS, get_conditions
+    Обеспечение (раздел 156, 05.12.2026): статус `presence` у каждой строки («Указано» /
+    «Не требуется» / «Не удалось извлечь»), противоречие документов — несколько строк одного
+    вида с `conflict = Да`, условие, общее для всех лотов многолотовой закупки, — `lot_numbers`
+    всех лотов (уходит в сделку каждого лота)."""
 
+    from app.services.contract_conditions_service import BASE_TYPES, KINDS, MULTI_KINDS, VAT_TYPES, get_conditions
+
+    found = get_conditions(db, tender)
+    lots = [lot["lot_number"] for lot in procedure_lots(db, tender)]
+    multi_lot = len(lots) > 1
     count = 0
     numbers: dict[str, int] = {}
-    for item in get_conditions(db, tender)["conditions"]:
+    conflict_numbers: dict[tuple[str, str], int] = {}
+
+    def place(kind: str) -> tuple[str, str]:
+        if kind == "APPLICATION_SECURITY":
+            return "preparation", "checklist"
+        if kind == "SUPPLIER_OBLIGATION":  # п. 28: «действие → событие → срок → результат»
+            return "contract", "obligation"
+        return "contract", "contract_condition"
+
+    def lot_fields(item: dict[str, Any]) -> dict[str, Any]:
+        lot = item.get("lot_number") or "1"
+        if multi_lot and item.get("all_lots"):
+            return {"lot_number": None, "lot_numbers": lots}
+        return {"lot_number": lot}
+
+    for item in found["conditions"]:
         kind, lot = item["kind"], item.get("lot_number") or "1"
         numbers[kind] = numbers.get(kind, 0) + 1
         title = KINDS[kind] + (f" {numbers[kind]}" if kind in MULTI_KINDS and numbers[kind] > 1 else "")
-        if lot != "1":
+        if lot != "1" or (multi_lot and not item.get("all_lots")):
             title += f" (лот {lot})"
         # Ключ одиночного вида — от вида и лота: повторный разбор обновляет ту же строку, даже
-        # если модель переформулировала условие. У повторяющихся — ещё и от текста.
-        key = (
-            _key(f"contract-condition-{kind.lower().replace('_', '-')}", lot, item.get("value") or item.get("term"))
-            if kind in MULTI_KINDS
-            else f"contract-condition-{kind.lower().replace('_', '-')}-lot-{lot}"
-        )
+        # если модель переформулировала условие. У повторяющихся — ещё и от текста. Вторая и
+        # следующие записи противоречия — свой ключ от источника и чисел.
+        base_key = f"contract-condition-{kind.lower().replace('_', '-')}"
+        conflict_index = 0
+        if item.get("conflict") and kind not in MULTI_KINDS:
+            conflict_index = conflict_numbers[(kind, lot)] = conflict_numbers.get((kind, lot), 0) + 1
+        if kind in MULTI_KINDS:
+            key = _key(base_key, lot, item.get("value") or item.get("term"))
+        elif conflict_index > 1:
+            key = _key(base_key, lot, "conflict", item.get("document"), item.get("presence"), item.get("amount"), item.get("percent"))
+            title += f" — вариант {conflict_index}"
+        else:
+            key = f"{base_key}-lot-{lot}"
         absent = item.get("presence") == "NOT_REQUIRED"
         data = {
             "condition_kind": kind,
+            "presence": "Не требуется" if absent else "Указано",
             "condition": "Не требуется (прямо указано в документации)" if absent else item.get("value"),
             "amount": item.get("amount"),
             "percent": item.get("percent"),
             "calculation_base": item.get("base"),
+            "calculation_base_type": BASE_TYPES.get(item.get("base_type") or ""),
+            "vat": VAT_TYPES.get(item.get("vat") or ""),
             "term": item.get("term"),
             "day_type": _DAY_TYPE_LABELS.get(item.get("day_type") or ""),
             "trigger_event": item.get("trigger_event"),
             "payer": item.get("payer"),
             "allowed_forms": item.get("allowed_forms"),
+            "guarantee_validity": item.get("guarantee_validity"),
+            "guarantee_requirements": item.get("guarantee_requirements"),
             "obligation_model": _OBLIGATION_LABELS.get(item.get("obligation_model") or ""),
             "result_form": item.get("result"),
             "obligated_party": item.get("obligated_party"),
             "document_form": item.get("document_form"),
             "recurrence": item.get("recurrence"),
             "recurrence_period": item.get("recurrence_period"),
-            "lot_number": lot,
+            **lot_fields(item),
         }
+        if item.get("conflict"):
+            data["conflict"] = "Да"
+            data["conflict_note"] = "Документы расходятся: у этого вида условия несколько вариантов, каждый со своим источником."
         evidence = [
             _compact({"document": item.get("document"), "page": item.get("page"), "quote": _clip(item.get("quote"), MAX_QUOTE)})
         ]
-        # Санкции — всегда на проверку (п. 24 перечня); любое условие без цитаты — тоже.
-        review = kind == "PENALTY" or not item.get("quote")
-        section, type_ = (
-            ("preparation", "checklist") if kind == "APPLICATION_SECURITY"
-            # п. 28: «действие → событие → срок → результат» — строка обязательства.
-            else ("contract", "obligation") if kind == "SUPPLIER_OBLIGATION"
-            else ("contract", "contract_condition")
-        )
+        # Санкции — всегда на проверку (п. 24 перечня); противоречие и условие без цитаты — тоже.
+        review = kind == "PENALTY" or not item.get("quote") or bool(item.get("conflict"))
+        section, type_ = place(kind)
         if kind == "SUPPLIER_OBLIGATION":
             data["action"] = data.pop("condition")
+            data.pop("presence")
         sections[section].append(
             _row(
                 key,
@@ -952,6 +986,28 @@ def _contract_condition_rows(db: Session, tender: Tender, sections: dict[str, li
                 data,
                 evidence=[e for e in evidence if e],
                 status=STATUS_REVIEW if review else STATUS_EXTRACTED,
+            )
+        )
+        count += 1
+    # Обеспечение упомянуто, но не разобрано — строка «Не удалось извлечь» на проверку. Ключ —
+    # тот же, что у разобранного условия: следующий удачный разбор обновит эту же строку.
+    for item in found["not_extracted"]:
+        kind = item["kind"]
+        section, type_ = place(kind)
+        evidence = _compact({"document": item.get("document"), "quote": _clip(item.get("quote"), MAX_QUOTE)})
+        sections[section].append(
+            _row(
+                f"contract-condition-{kind.lower().replace('_', '-')}-lot-1",
+                type_,
+                f"{KINDS[kind]}: не удалось извлечь",
+                {
+                    "condition_kind": kind,
+                    "presence": "Не удалось извлечь",
+                    "condition": "В документации есть упоминание, но условие не разобрано — проверьте по документу.",
+                    **({"lot_number": None, "lot_numbers": lots} if multi_lot else {"lot_number": "1"}),
+                },
+                evidence=[evidence] if evidence else [],
+                status=STATUS_REVIEW,
             )
         )
         count += 1

@@ -381,11 +381,37 @@ def test_bank_guarantee_check_when_deadline_moves(db_session):
 
 def test_security_from_documentation_changes():
     changes = diff_snapshots(
-        _snap(doc_security={"APPLICATION_SECURITY:1": "1 %"}),
-        _snap(doc_security={"APPLICATION_SECURITY:1": "5 %"}),
+        _snap(doc_security_v2={"APPLICATION_SECURITY:all": "1 %"}),
+        _snap(doc_security_v2={"APPLICATION_SECURITY:all": "5 %"}),
     )
     (change,) = changes
-    assert change["event_type"] == "SECURITY_CHANGED" and change["data"] == {"security_kind": "APPLICATION"}
+    assert change["event_type"] == "SECURITY_CHANGED"
+    assert change["data"] == {"security_kind": "APPLICATION", "change": "CHANGED"}
+    assert "scope" not in change  # общее для закупки
+
+
+def test_security_added_removed_and_lot_scoped():
+    """Раздел 156: появление и отмена обеспечения — тоже события; условие лота — событие лота;
+    прежний формат слепка (`doc_security`) не сравнивается, а первый разбор — не «появление»."""
+
+    old = _snap(doc_security_v2={"CONTRACT_SECURITY:all": "5 %", "APPLICATION_SECURITY:2": "1 %"})
+    new = _snap(doc_security_v2={"APPLICATION_SECURITY:2": "2 %", "ADVANCE_SECURITY:all": "100 % аванса"})
+    by_key = {c["field_key"]: c for c in diff_snapshots(old, new)}
+    assert by_key["doc-security:CONTRACT_SECURITY:all"]["data"]["change"] == "REMOVED"
+    assert by_key["doc-security:CONTRACT_SECURITY:all"]["new_value"] is None
+    assert by_key["doc-security:ADVANCE_SECURITY:all"]["data"] == {"security_kind": "ADVANCE", "change": "ADDED"}
+    lot = by_key["doc-security:APPLICATION_SECURITY:2"]
+    assert lot["scope"] == "LOT" and lot["lot_number"] == "2"
+    assert diff_snapshots(_snap(doc_security={"A:1": "1 %"}), _snap(doc_security_v2={"APPLICATION_SECURITY:all": "5 %"})) == []
+    assert diff_snapshots(_snap(doc_security_v2=None), _snap(doc_security_v2={"APPLICATION_SECURITY:all": "5 %"})) == []
+
+
+def test_card_security_removed_only_when_card_loaded():
+    old = _snap(security={"размер обеспечения заявки": "1 %"})
+    (change,) = diff_snapshots(old, _snap(security={}, card_loaded=True))
+    assert change["event_type"] == "SECURITY_CHANGED" and change["data"]["change"] == "REMOVED"
+    assert change["title"] == "Обеспечение заявки больше не указано в карточке ЕИС"
+    assert diff_snapshots(old, _snap(security={}, card_loaded=False)) == []
 
 
 def test_positions_change_scoped_to_lot():
@@ -494,3 +520,44 @@ def test_participant_rows_typed_in_payload(db_session):
     provide = rows[SAMPLES_2092["provide"]]["data"]
     assert provide["blocks_submission"] == "Нет" and provide["blocking"] == "Да"
     assert provide["criticality"] == "Критическое"
+
+
+def test_contract_term_shift_without_guarantee_data(db_session):
+    """п. 32 (раздел 156): допсоглашение сдвинуло срок исполнения — событие несёт прежний и
+    новый срок, условие обеспечения договора и прямое «сведений о гарантии нет»."""
+
+    tender = _tender(db_session)
+    db_session.add(TenderContractConditions(tender_id=tender.id, payload={"conditions": [{
+        "kind": "CONTRACT_SECURITY", "presence": "PRESENT", "value": "5 % от цены договора", "percent": 5,
+        "allowed_forms": "банковская гарантия, денежные средства", "lot_number": "1", "quote": "5 %",
+    }]}))
+    db_session.flush()
+    change = {
+        "event_type": "CONTRACT_CHANGED", "field_key": "registry-contract:1", "title": "Договор № 1",
+        "old_value": "Редакция 1", "new_value": "Редакция 2",
+        "data": {"changes": [{"key": "execution_end", "field": "Окончание исполнения",
+                              "old_value": "2026-12-31", "new_value": "2027-03-31"}]},
+    }
+    monitor._bank_guarantee_notes(db_session, tender, [change])
+    data = change["data"]
+    assert data["bank_guarantee_check"] == "CONTRACT" and data["guarantee_info"] == "NO_DATA"
+    assert data["execution_end_old"] == "2026-12-31" and data["execution_end_new"] == "2027-03-31"
+    assert data["contract_security"].startswith("5 % от цены договора")
+    assert "Сведений о выданной банковской гарантии в системе нет" in change["note"]
+
+
+def test_security_event_carries_current_rows(db_session):
+    from app.models.tender_event import TenderEvent
+    from app.services import tender_event_service
+
+    tender = _tender(db_session)
+    db_session.add(TenderContractConditions(tender_id=tender.id, payload={"conditions": [
+        {"kind": "APPLICATION_SECURITY", "presence": "PRESENT", "value": "1 %", "percent": 1, "lot_number": "1", "quote": "1 %"},
+        {"kind": "PREPAYMENT", "presence": "PRESENT", "value": "30 %", "percent": 30, "lot_number": "1", "quote": "30 %"},
+    ]}))
+    db_session.flush()
+    event = TenderEvent(tender_id=tender.id, event_id="evt-sec", event_type="SECURITY_CHANGED",
+                        field_key="doc-security:APPLICATION_SECURITY:all", title="Изменились условия обеспечения заявки")
+    sections = tender_event_service.event_sections(db_session, tender, [event])
+    assert [r["data"]["condition_kind"] for r in sections["preparation"]] == ["APPLICATION_SECURITY"]
+    assert "contract" not in sections  # аванс — не обеспечение, с событием не уходит

@@ -13,6 +13,7 @@ import uuid
 from app.models.source import Source
 from app.models.tender import Tender
 from app.models.tender_card import TenderCard
+from app.models.tender_contract_conditions import TenderContractConditions
 from app.models.tender_document import TenderDocument
 from app.services import bitrix_ai_service, contract_conditions_service as service
 from app.services.contract_conditions_service import ConditionAnswer, ConditionsAnswer
@@ -57,6 +58,7 @@ def _cond(**kw) -> ConditionAnswer:
         amount="", percent="30", base="от цены договора", term="в течение 10 рабочих дней", day_type="",
         trigger_event="с даты заключения договора", payer="заказчик", allowed_forms="", obligation_model="",
         result="", obligated_party="", document_form="", recurrence="", recurrence_period="",
+        base_type="", vat="", guarantee_validity="", guarantee_requirements="",
         lot="1", document="Проект договора.docx", page="п. 3.2", quote="Аванс в размере 30 % от цены договора",
     )
     return ConditionAnswer(**{**base, **kw})
@@ -214,7 +216,7 @@ def test_contract_conditions_api(client, admin_token):
         db.commit()
         tender_id = str(tender.id)
     response = client.get(f"/tenders/{tender_id}/contract-conditions", headers=headers)
-    assert response.status_code == 200 and response.json() == {"conditions": []}
+    assert response.status_code == 200 and response.json() == {"conditions": [], "not_extracted": [], "extracted": False}
     assert client.get(f"/tenders/{uuid.uuid4()}/contract-conditions", headers=headers).status_code == 404
 
 
@@ -250,3 +252,89 @@ def test_supplier_obligation_has_party_form_and_recurrence(db_session, client, m
     payload = service.get_conditions(db_session, tender)["conditions"][0]
     payload.pop("recurrence")
     assert bitrix_ai_service.build_sections(db_session, tender)["contract"]
+
+
+# --- раздел 156: обеспечение — база, НДС, гарантия, противоречия, «не удалось извлечь» -----------
+
+
+def test_security_fields_and_advance_security(db_session):
+    tender = _tender(db_session)
+    service.save_answer(db_session, tender, _answer(
+        _cond(kind="CONTRACT_SECURITY", value="10 % от НМЦК", percent="10", base="от НМЦК", base_type="nmck",
+              vat="WITH_VAT", term="до заключения договора", allowed_forms="банковская гарантия, денежные средства",
+              guarantee_validity="не менее срока действия договора плюс один месяц",
+              guarantee_requirements="безотзывная, банк из перечня Минфина", lot=""),
+        _cond(kind="ADVANCE_SECURITY", value="в размере аванса", percent="", base_type="ADVANCE_AMOUNT"),
+        _cond(kind="PREPAYMENT", base_type="NMCK", vat="WITH_VAT"),
+    ))
+    by_kind = {c["kind"]: c for c in service.get_conditions(db_session, tender)["conditions"]}
+    security = by_kind["CONTRACT_SECURITY"]
+    assert security["base_type"] == "NMCK" and security["vat"] == "WITH_VAT"
+    assert security["guarantee_validity"].startswith("не менее") and security["all_lots"] is True
+    assert "base_type" not in by_kind["PREPAYMENT"]  # поля обеспечения — только у обеспечения
+    sections = {name: [] for name in bitrix_ai_service.SECTIONS}
+    bitrix_ai_service._contract_condition_rows(db_session, tender, sections)
+    rows = {r["data"]["condition_kind"]: r for r in sections["contract"]}
+    data = rows["CONTRACT_SECURITY"]["data"]
+    assert data["calculation_base_type"] == "НМЦК" and data["vat"] == "С НДС" and data["presence"] == "Указано"
+    assert data["guarantee_requirements"] == "безотзывная, банк из перечня Минфина"
+    assert rows["ADVANCE_SECURITY"]["title"] == "Обеспечение возврата аванса"
+    assert rows["ADVANCE_SECURITY"]["data"]["calculation_base_type"] == "Сумма аванса"
+
+
+def test_conflicting_security_kept_with_both_sources(db_session):
+    tender = _tender(db_session)
+    data = service.normalize(_answer(
+        _cond(kind="CONTRACT_SECURITY", value="5 %", percent="5", document="Извещение.pdf"),
+        _cond(kind="CONTRACT_SECURITY", value="пять процентов", percent="5", document="Проект договора.docx"),
+        _cond(kind="CONTRACT_SECURITY", value="10 %", percent="10", document="Проект договора.docx"),
+        _cond(kind="APPLICATION_SECURITY", presence="NOT_REQUIRED", value="", percent="", quote="не требуется"),
+        _cond(kind="APPLICATION_SECURITY", value="1 %", percent="1", document="Извещение.pdf"),
+    ))
+    security = [c for c in data["conditions"] if c["kind"] == "CONTRACT_SECURITY"]
+    assert [c["percent"] for c in security] == [5, 10] and all(c["conflict"] for c in security)
+    application = [c for c in data["conditions"] if c["kind"] == "APPLICATION_SECURITY"]
+    assert [c["presence"] for c in application] == ["NOT_REQUIRED", "PRESENT"]
+
+    db_session.add(TenderContractConditions(tender_id=tender.id, payload=data))
+    db_session.flush()
+    sections = {name: [] for name in bitrix_ai_service.SECTIONS}
+    bitrix_ai_service._contract_condition_rows(db_session, tender, sections)
+    rows = [r for r in sections["contract"] if r["data"]["condition_kind"] == "CONTRACT_SECURITY"]
+    assert rows[0]["key"] == "contract-condition-contract-security-lot-1"  # первая — прежний ключ
+    assert rows[1]["key"] != rows[0]["key"] and rows[1]["title"].endswith("вариант 2")
+    assert all(r["status"] == bitrix_ai_service.STATUS_REVIEW and r["data"]["conflict"] == "Да" for r in rows)
+
+
+def test_mentioned_but_not_extracted_security(db_session):
+    tender = _tender(db_session)
+    text = (
+        "\n=== Извещение.pdf ===\nРазмер обеспечения заявки указан в приложении 3.\n"
+        "\n=== Проект договора.docx ===\nОбеспечение исполнения гарантийных обязательств: 1 %.\n"
+    )
+    service.save_answer(db_session, tender, _answer(_cond(kind="WARRANTY_SECURITY", value="1 %", percent="1")), text=text)
+    found = service.get_conditions(db_session, tender)
+    assert found["not_extracted"] == [
+        {"kind": "APPLICATION_SECURITY", "document": "Извещение.pdf", "quote": "Размер обеспечения заявки указан в приложении 3."}
+    ]  # гарантийные разобраны, «исполнения гарантийных» — не обеспечение договора
+    sections = {name: [] for name in bitrix_ai_service.SECTIONS}
+    bitrix_ai_service._contract_condition_rows(db_session, tender, sections)
+    (row,) = sections["preparation"]
+    assert row["key"] == "contract-condition-application-security-lot-1"  # удачный разбор обновит её же
+    assert row["data"]["presence"] == "Не удалось извлечь" and row["status"] == bitrix_ai_service.STATUS_REVIEW
+    assert row["evidence"][0]["document"] == "Извещение.pdf"
+
+
+def test_common_condition_goes_to_every_lot(db_session, monkeypatch):
+    tender = _tender(db_session)
+    service.save_answer(db_session, tender, _answer(
+        _cond(kind="CONTRACT_SECURITY", value="5 %", percent="5", lot=""),
+        _cond(kind="APPLICATION_SECURITY", value="1 %", percent="1", lot="2"),
+    ))
+    monkeypatch.setattr(bitrix_ai_service, "procedure_lots", lambda db, t: [{"lot_number": "1"}, {"lot_number": "2"}])
+    sections = {name: [] for name in bitrix_ai_service.SECTIONS}
+    bitrix_ai_service._contract_condition_rows(db_session, tender, sections)
+    (common,) = sections["contract"]
+    assert common["data"]["lot_numbers"] == ["1", "2"] and "lot_number" not in common["data"]
+    assert bitrix_ai_service._lot_sections(sections, "2")["contract"][0]["data"]["lot_number"] == "2"
+    assert "preparation" not in bitrix_ai_service._lot_sections(sections, "1")  # обеспечение заявки лота 2

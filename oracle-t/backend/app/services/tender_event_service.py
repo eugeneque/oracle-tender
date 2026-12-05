@@ -170,6 +170,26 @@ def event_sections(db: Session, tender: Tender, events: list[TenderEvent]) -> di
             rows = [r for r in rows if r["data"].get("lot_number") in lots]
         if rows:
             sections["technical_specification"] = rows
+    # Изменение обеспечения по документации (раздел 156): вместе с событием — актуальные строки
+    # обеспечения, чтобы портал обновил вкладки «Договор»/«Подготовка», а не только журнал.
+    # Строки обновляются по постоянному ключу (вид + лот), для события лота — только его строки.
+    security = [e for e in events if e.event_type == "SECURITY_CHANGED" and e.field_key.startswith("doc-security:")]
+    if security:
+        from app.services.contract_conditions_service import SECURITY_KINDS
+
+        found: dict[str, list[dict[str, Any]]] = {"contract": [], "preparation": [], "documents": []}
+        bitrix._contract_condition_rows(db, tender, found)  # noqa: SLF001 - те же строки, что в полном пакете
+        lots = {e.lot_number for e in security if e.scope == "LOT"}
+        scope_all = any(e.scope != "LOT" for e in security)
+        for name in ("contract", "preparation"):
+            rows = [r for r in found[name] if r["data"].get("condition_kind") in SECURITY_KINDS]
+            if not scope_all:
+                rows = [
+                    r for r in rows
+                    if r["data"].get("lot_number") in lots or lots & set(r["data"].get("lot_numbers") or [])
+                ]
+            if rows:
+                sections.setdefault(name, []).extend(rows)
     if any(e.event_type in ("PROTOCOL_PUBLISHED", "RESULT_CHANGED") for e in events):
         result: dict[str, list[dict[str, Any]]] = {"participants_prices": []}
         if bitrix.protocol_rows(db, tender, result):

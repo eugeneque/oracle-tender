@@ -236,6 +236,8 @@ def build_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
     return {
         "fields": fields,
         "security": security,
+        # Карточка ЕИС прочитана: без неё пропажа полей обеспечения — не отмена, а нет данных.
+        "card_loaded": bool(eis_card_dates._fields(payload)),  # noqa: SLF001
         "documents": documents,
         "stage": eis_card_tables.official_stage(card_payload),
         "journal": eis_card_tables.notable_journal(card_payload),
@@ -243,7 +245,10 @@ def build_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
         "card_contracts": eis_card_tables.documents_map(card_payload, "contracts"),
         "card_changes": eis_card_tables.documents_map(card_payload, "changes"),
         "positions": positions,
-        "doc_security": _doc_security(db, tender),
+        # Ключ `doc_security_v2` (05.12.2026, раздел 156): новые поля, лоты и противоречия —
+        # прежний `doc_security` в сравнении не участвует, иначе первая проверка после
+        # обновления выдала бы «изменение» по каждой закупке только из-за формата строки.
+        "doc_security_v2": _doc_security(db, tender),
         "protocol_missing": _protocol_missing(fields, documents, card_payload and eis_card_tables.documents_map(card_payload, "protocols") or {}),
         **_registry_snapshot(db, tender),
     }
@@ -292,22 +297,84 @@ def _registry_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
     }
 
 
-def _doc_security(db: Session, tender: Tender) -> dict[str, str]:
-    """Обеспечение заявки и договора по разбору документации (раздел 95) — п. 59: условия
-    меняются в новой редакции документации, а поля карточки ЕИС у коммерческих площадок пусты."""
+SECURITY_LABELS = {
+    "APPLICATION_SECURITY": ("APPLICATION", "заявки"),
+    "CONTRACT_SECURITY": ("CONTRACT", "исполнения договора"),
+    "ADVANCE_SECURITY": ("ADVANCE", "возврата аванса"),
+    "WARRANTY_SECURITY": ("WARRANTY", "гарантийных обязательств"),
+}
 
-    from app.services.contract_conditions_service import get_conditions
 
+def _doc_security(db: Session, tender: Tender) -> dict[str, str] | None:
+    """Обеспечение по разбору документации (разделы 95, 156) — п. 59: условия меняются в новой
+    редакции документации, а поля карточки ЕИС у коммерческих площадок пусты.
+
+    Ключ — «вид:лот[:вариант]» (лот `all` — общее для всех лотов или лот один; вариант — вторая
+    запись противоречия), значение — всё, что важно для заявки: наличие, сумма, процент, база,
+    НДС, формы, срок предоставления, срок действия гарантии. «Не удалось извлечь» — тоже
+    значение. `None` — документацию ещё не разбирали: сравнивать не с чем."""
+
+    from app.services.bitrix_ai_service import is_multi_lot
+    from app.services.contract_conditions_service import BASE_TYPES, SECURITY_KINDS, VAT_TYPES, get_conditions
+
+    found = get_conditions(db, tender)
+    if not found["extracted"]:
+        return None
+    multi_lot = is_multi_lot(db, tender)
     out: dict[str, str] = {}
-    for item in get_conditions(db, tender)["conditions"]:
-        if item.get("kind") not in ("APPLICATION_SECURITY", "CONTRACT_SECURITY"):
+    for item in found["conditions"]:
+        if item.get("kind") not in SECURITY_KINDS:
             continue
-        parts = [item.get("value"), f"{item['percent']} %" if item.get("percent") is not None else None,
-                 f"{item['amount']} руб." if item.get("amount") is not None else None, item.get("allowed_forms")]
+        lot = (item.get("lot_number") or "1") if multi_lot and not item.get("all_lots") else "all"
         if item.get("presence") == "NOT_REQUIRED":
             parts = ["не требуется"]
-        key = f"{item['kind']}:{item.get('lot_number') or '1'}"
+        else:
+            parts = [
+                item.get("value"),
+                f"{item['percent']} %" if item.get("percent") is not None else None,
+                f"{item['amount']} руб." if item.get("amount") is not None else None,
+                f"база: {BASE_TYPES[item['base_type']]}" if item.get("base_type") else None,
+                VAT_TYPES.get(item.get("vat") or ""),
+                f"формы: {item['allowed_forms']}" if item.get("allowed_forms") else None,
+                f"срок: {item['term']}" if item.get("term") else None,
+                f"срок действия гарантии: {item['guarantee_validity']}" if item.get("guarantee_validity") else None,
+            ]
+        key = f"{item['kind']}:{lot}"
+        index = 2
+        while key in out:  # противоречие документов — вторая и следующие записи
+            key, index = f"{item['kind']}:{lot}:{index}", index + 1
         out[key] = "; ".join(p for p in parts if p)[:500]
+    for item in found["not_extracted"]:
+        out.setdefault(f"{item['kind']}:all", "не удалось извлечь из документации")
+    return out
+
+
+def _doc_security_changes(old_ds: dict[str, str] | None, new_ds: dict[str, str] | None) -> list[dict[str, Any]]:
+    """Появление, изменение и отмена обеспечения по новому разбору документации (раздел 156).
+    Сравнивается, только если документацию разбирали и до, и после."""
+
+    if old_ds is None or new_ds is None:
+        return []
+    out = []
+    for key in sorted(set(old_ds) | set(new_ds)):
+        before, after = old_ds.get(key), new_ds.get(key)
+        if before == after:
+            continue
+        kind, lot = key.split(":")[:2]
+        security_kind, label = SECURITY_LABELS.get(kind, ("OTHER", ""))
+        if before is None:
+            title = f"Появилось требование обеспечения {label} (документация)"
+        elif after is None:
+            title = f"Обеспечение {label} больше не указано в документации"
+        else:
+            title = f"Изменились условия обеспечения {label} (документация)"
+        out.append(_change(
+            "SECURITY_CHANGED", f"doc-security:{key}", title, before, after,
+            data={"security_kind": security_kind, "change": "ADDED" if before is None else "REMOVED" if after is None else "CHANGED"},
+            **({"scope": "LOT", "lot_number": lot} if lot != "all" else {}),
+            note="По разбору документации (новая редакция); поля карточки ЕИС могли не измениться."
+            + (" В новой редакции условие не найдено — проверьте, отменено ли обеспечение." if after is None else ""),
+        ))
     return out
 
 
@@ -470,8 +537,11 @@ def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, A
     for kind in ("APPLICATION", "CONTRACT", None):
         o = {k: v for k, v in old_sec.items() if _security_kind(k) == kind}
         n = {k: v for k, v in new_sec.items() if _security_kind(k) == kind}
-        if not n or o == n:
+        # Пропажа полей — отмена обеспечения, только если карточку прочитали (раздел 156):
+        # не загрузившаяся карточка не должна выглядеть отменой.
+        if o == n or (not n and not new.get("card_loaded")):
             continue
+        removed = not n
 
         def render(data: dict[str, str]) -> str | None:
             return "\n".join(f"{k}: {v}" for k, v in sorted(data.items())) or None
@@ -481,11 +551,14 @@ def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, A
             _change(
                 "SECURITY_CHANGED",
                 f"security:{kind or 'OTHER'}",
-                f"Изменились условия обеспечения {label}".strip(),
+                (f"Обеспечение {label} больше не указано в карточке ЕИС" if removed else f"Изменились условия обеспечения {label}").replace("  ", " ").strip(),
                 render(o),
                 render(n),
-                data={"security_kind": kind} if kind else {},
-                note=None if o else _NO_PREVIOUS,
+                data={**({"security_kind": kind} if kind else {}), "change": "REMOVED" if removed else "ADDED" if not o else "CHANGED"},
+                note=(
+                    "Поля обеспечения исчезли из карточки ЕИС — проверьте, отменено ли обеспечение." if removed
+                    else None if o else _NO_PREVIOUS
+                ),
             )
         )
 
@@ -667,17 +740,8 @@ def _card_changes(old: dict[str, Any], new: dict[str, Any], found: list[dict[str
                     source_document=name, source_version=doc["revision"], effective_at=doc.get("placed"),
                     note="Номер редакции — из карточки ЕИС."))
 
-    # Обеспечение по документации (п. 59) — после нового разбора документации.
-    old_ds, new_ds = old.get("doc_security"), new.get("doc_security")
-    if old_ds and new_ds:
-        for key in sorted(set(old_ds) | set(new_ds)):
-            if key in new_ds and old_ds.get(key) != new_ds[key]:
-                kind = "APPLICATION" if key.startswith("APPLICATION") else "CONTRACT"
-                label = "заявки" if kind == "APPLICATION" else "исполнения договора"
-                out.append(_change(
-                    "SECURITY_CHANGED", f"doc-security:{key}", f"Изменились условия обеспечения {label} (документация)",
-                    old_ds.get(key), new_ds[key], data={"security_kind": kind},
-                    note="По разбору документации (новая редакция); поля карточки ЕИС могли не измениться."))
+    # Обеспечение по документации (п. 59, раздел 156) — после нового разбора документации.
+    out.extend(_doc_security_changes(old.get("doc_security_v2"), new.get("doc_security_v2")))
 
     # Реестр жалоб ЕИС (пп. 41–47): новая жалоба, назначено рассмотрение, итог, предписание.
     if "registry_complaints" in old:
@@ -1078,15 +1142,41 @@ def _bank_guarantee_notes(db: Session, tender: Tender, changes: list[dict[str, A
                     f" Срок подачи сдвинут на {days} дн. позже; обеспечение заявки допускается банковской гарантией — "
                     "проверьте, что срок действия выданной гарантии покрывает новые даты (продление — решение тендерного отдела)."
                 )).strip()
-        elif change["event_type"] == "CONTRACT_CHANGED" and re.search(r"срок", f"{change.get('old_value')}{change.get('new_value')}", re.I):
+        elif change["event_type"] == "CONTRACT_CHANGED" and (
+            _execution_end_change(change)
+            or re.search(r"срок", f"{change.get('old_value')}{change.get('new_value')}", re.I)
+        ):
+            # Новая редакция в реестре договоров (допсоглашение) — «Редакция 1 → 2»: слова «срок»
+            # в значениях нет, сдвиг виден по `execution_end` в `data.changes` (раздел 156).
             item = guarantee("CONTRACT_SECURITY")
             if item:
-                change["data"] = {**(change.get("data") or {}), "bank_guarantee_check": "CONTRACT"}
+                change["data"] = {
+                    **(change.get("data") or {}),
+                    "bank_guarantee_check": "CONTRACT",
+                    "contract_security": _security_summary(item),
+                }
                 change["note"] = ((change.get("note") or "") + (
                     " Изменение касается сроков, обеспечение договора допускается банковской гарантией — "
                     "проверьте, требуется ли продление гарантии."
                 )).strip()
     _guarantee_coverage_notes(db, tender, changes)
+
+
+def _execution_end_change(change: dict[str, Any]) -> dict[str, Any] | None:
+    return next((c for c in (change.get("data") or {}).get("changes") or [] if c.get("key") == "execution_end"), None)
+
+
+def _security_summary(item: dict[str, Any]) -> str:
+    """Условие обеспечения договора по документации одной строкой — для события п. 32."""
+
+    parts = [
+        item.get("value"),
+        f"{item['percent']} %" if item.get("percent") is not None else None,
+        f"{item['amount']} руб." if item.get("amount") is not None else None,
+        f"формы: {item['allowed_forms']}" if item.get("allowed_forms") else None,
+        f"срок действия гарантии: {item['guarantee_validity']}" if item.get("guarantee_validity") else None,
+    ]
+    return "; ".join(p for p in parts if p)[:500]
 
 
 def _guarantee_coverage_notes(db: Session, tender: Tender, changes: list[dict[str, Any]]) -> None:
@@ -1096,6 +1186,26 @@ def _guarantee_coverage_notes(db: Session, tender: Tender, changes: list[dict[st
     from app.services import guarantee_service
 
     guarantees = guarantee_service.list_for(db, tender)
+    for change in changes:
+        # Срок исполнения сдвинут, а сведений о выданной гарантии нет — так и сказать (п. 32),
+        # а не молчать: покрытие нового срока не проверено.
+        shift = _execution_end_change(change) if change["event_type"] == "CONTRACT_CHANGED" else None
+        if shift and not any(g.kind == "CONTRACT" for g in guarantees):
+            change["data"] = {
+                **(change.get("data") or {}),
+                "execution_end_old": shift.get("old_value"),
+                "execution_end_new": shift.get("new_value"),
+                "guarantee_info": "NO_DATA",
+            }
+            change["note"] = ((change.get("note") or "") + (
+                " Сведений о выданной банковской гарантии в системе нет — покрытие нового срока не проверено."
+            )).strip()
+        elif shift:
+            change["data"] = {
+                **(change.get("data") or {}),
+                "execution_end_old": shift.get("old_value"),
+                "execution_end_new": shift.get("new_value"),
+            }
     if not guarantees:
         return
     for change in changes:

@@ -139,6 +139,6 @@ def extract_all(db: Session, tender: Tender, *, actor: User | None = None) -> di
     if present["delivery"]:
         found.update(delivery.save_answer(db, tender, answer.delivery, actor=actor))
     if present["conditions"]:
-        found.update(conditions.save_answer(db, tender, answer.conditions, actor=actor))
+        found.update(conditions.save_answer(db, tender, answer.conditions, actor=actor, text=text))
     return found
 
