@@ -308,11 +308,16 @@ def test_conflicting_security_kept_with_both_sources(db_session):
 
 def test_mentioned_but_not_extracted_security(db_session):
     tender = _tender(db_session)
-    text = (
-        "\n=== Извещение.pdf ===\nРазмер обеспечения заявки указан в приложении 3.\n"
-        "\n=== Проект договора.docx ===\nОбеспечение исполнения гарантийных обязательств: 1 %.\n"
-    )
-    service.save_answer(db_session, tender, _answer(_cond(kind="WARRANTY_SECURITY", value="1 %", percent="1")), text=text)
+    db_session.add(TenderDocument(
+        tender_id=tender.id, file_name="Извещение.pdf", source_url="https://example.test/notice.pdf",
+        extracted_text="Размер обеспечения заявки указан в приложении 3.\nОбеспечение исполнения гарантийных обязательств: 1 %.",
+        document_class="notice",
+    ))
+    db_session.flush()
+    service.save_answer(db_session, tender, _answer(
+        _cond(kind="WARRANTY_SECURITY", value="1 %", percent="1"),
+        _cond(kind="CONTRACT_SECURITY", presence="NOT_REQUIRED", value="", percent="", quote="не требуется"),
+    ))
     found = service.get_conditions(db_session, tender)
     assert found["not_extracted"] == [
         {"kind": "APPLICATION_SECURITY", "document": "Извещение.pdf", "quote": "Размер обеспечения заявки указан в приложении 3."}
@@ -338,3 +343,33 @@ def test_common_condition_goes_to_every_lot(db_session, monkeypatch):
     assert common["data"]["lot_numbers"] == ["1", "2"] and "lot_number" not in common["data"]
     assert bitrix_ai_service._lot_sections(sections, "2")["contract"][0]["data"]["lot_number"] == "2"
     assert "preparation" not in bitrix_ai_service._lot_sections(sections, "1")  # обеспечение заявки лота 2
+
+
+def test_security_from_notice_reaches_model_despite_long_tz(db_session, monkeypatch):
+    """Сделка 2092 (05.12.2026): длинное ТЗ с «сроками» и «гарантией» съедало окно, обеспечение
+    из извещения (последний документ) до модели не доходило. Теперь у него своя доля окна."""
+
+    tender = _tender(db_session)
+    db_session.add(TenderDocument(
+        tender_id=tender.id, file_name="ТЗ.docx", source_url="https://example.test/tz.docx", document_class="tz_description",
+        extracted_text="\n".join(f"{i}. Гарантийный срок прибора {i} — 5 лет, срок поставки 30 дней." for i in range(3000)),
+    ))
+    db_session.add(TenderDocument(
+        tender_id=tender.id, file_name="Извещение.doc", source_url="https://example.test/notice.doc", document_class="notice",
+        extracted_text="Прочее\n" * 50 + "Размер обеспечения заявки: 1 % от НМЦД.\n" + "Прочее\n" * 50,
+    ))
+    db_session.flush()
+    seen = {}
+
+    def fake(db, **kw):
+        seen["text"] = kw["user_text"]
+        return _answer()
+
+    monkeypatch.setattr(service, "fit_chars", lambda *a, **k: 20_000)
+    monkeypatch.setattr(service, "run_structured", fake)
+    service.extract(db_session, tender)
+    assert "Размер обеспечения заявки: 1 % от НМЦД." in seen["text"]
+    assert len(seen["text"]) < 21_000
+    # модель обеспечение не вернула — «не удалось извлечь» с документом-источником
+    kinds = {m["kind"]: m for m in service.get_conditions(db_session, tender)["not_extracted"]}
+    assert kinds["APPLICATION_SECURITY"]["document"] == "Извещение.doc"

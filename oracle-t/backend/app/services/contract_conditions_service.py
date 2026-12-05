@@ -108,6 +108,12 @@ _MENTION_RE: dict[str, re.Pattern[str]] = {
         re.IGNORECASE,
     ),
 }
+# Строки об обеспечении любого вида — для отдельной доли окна (`SECURITY_SHARE`).
+_SECURITY_RE = re.compile(r"обеспечени\w*\s+(?:заяв|участи|исполнени|возврат|аванс|гарантийн)", re.IGNORECASE)
+# Доля окна модели под строки об обеспечении из всех документов. Сделка 2092 (05.12.2026):
+# фрагменты набирались по порядку «договор, ТЗ, …, извещение», широкие слова (срок, объём,
+# гарантия) съедали окно на ТЗ, а обеспечение стояло только в извещении — и до модели не доходило.
+SECURITY_SHARE = 0.3
 # Сколько записей одного вида и лота хранить при противоречии документов.
 MAX_CONFLICTING = 3
 _DAY_TYPES = {"CALENDAR", "WORKING"}
@@ -411,7 +417,11 @@ def extract(db: Session, tender: Tender, *, actor: User | None = None) -> dict[s
     вызывается, прежнее не трогается. Сбой модели поднимается — вызывающий решает, что делать."""
 
     reserved = len(_SYSTEM_PROMPT) + 500
-    text = fragments_text(db, tender, fit_chars(db, DESIRED_CHARS, reserved=reserved), _CONDITIONS_RE)
+    limit = fit_chars(db, DESIRED_CHARS, reserved=reserved)
+    # Сначала строки об обеспечении из всех документов (своя доля окна), затем общие фрагменты
+    # об условиях договора на оставшееся место — обеспечение из извещения больше не обрезается.
+    security = fragments_text(db, tender, int(limit * SECURITY_SHARE), _SECURITY_RE)
+    text = security + fragments_text(db, tender, limit - len(security), _CONDITIONS_RE)
     if not text:
         return {"conditions": 0}
     answer = run_structured(
@@ -421,18 +431,27 @@ def extract(db: Session, tender: Tender, *, actor: User | None = None) -> dict[s
         response_model=ConditionsAnswer,
         temperature=0.0,
     )
-    return save_answer(db, tender, answer, actor=actor, text=text)
+    return save_answer(db, tender, answer, actor=actor)
 
 
-def save_answer(
-    db: Session, tender: Tender, answer: ConditionsAnswer, *, actor: User | None = None, text: str | None = None
-) -> dict[str, int]:
+def _documents_text(db: Session, tender: Tender) -> str:
+    """Полный текст всех документов с заголовками «=== имя файла ===» — для `not_extracted`."""
+
+    from app.services.delivery_terms_service import _ordered_documents  # noqa: PLC0415
+
+    return "".join(
+        f"\n=== {document.file_name} ===\n{document.extracted_text}" for document in _ordered_documents(db, tender)
+    )
+
+
+def save_answer(db: Session, tender: Tender, answer: ConditionsAnswer, *, actor: User | None = None) -> dict[str, int]:
     """Сохраняет условия договора из ответа модели — общий для отдельного запроса и общего
-    запроса Bitrix (`document_facts_service`). `text` — фрагменты, которые видела модель: по ним
-    видно, какое обеспечение упомянуто, но не разобрано (`not_extracted`)."""
+    запроса Bitrix (`document_facts_service`). «Не удалось извлечь» ищется по полному тексту
+    документов, а не по фрагментам: обеспечение, не попавшее в окно модели, — тоже не извлечено
+    (сделка 2092, 05.12.2026: упоминание было только в обрезанном извещении)."""
 
     payload = normalize(answer)
-    missed = not_extracted(payload["conditions"], text or "")
+    missed = not_extracted(payload["conditions"], _documents_text(db, tender))
     if missed:
         payload["not_extracted"] = missed
     record = db.get(TenderContractConditions, tender.id) or TenderContractConditions(tender_id=tender.id)
