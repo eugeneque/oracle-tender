@@ -138,3 +138,20 @@ def test_edit_scope_and_code_preview_over_http(client, admin_token):
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM meter_market_types WHERE id = :t"), {"t": t})
             conn.execute(text("DELETE FROM meter_market_manufacturers WHERE id = :m"), {"m": maker})
+
+
+def test_protocol_counts_only_verifications_since_2023(mirtek, db_session):
+    db = db_session
+    t12 = mirtek["61891-15"]
+    raw = "МИРТЕК-12-РУ-W3-A1R1-230-5-80A-ST-RS485-RF433/1-P2-HKLMOQ2V3"
+    variant = _variant(db, t12, raw, None)
+    for month, count in (("2022-06-01", 500), ("2023-01-01", 60), ("2024-03-01", 41)):
+        db.execute(text("INSERT INTO meter_verification_monthly (variant_id, month, count) VALUES (:v, :m, :c)"),
+                   {"v": variant, "m": month, "c": count})
+    db.flush()
+    rules.apply_mirtek_protocol(db.connection())
+    assert _row(db, variant)["smart"] is True  # 60 + 41 = 101 с 2023 года; 500 за 2022 не считаются
+    db.execute(text("UPDATE meter_verification_monthly SET count = 40 WHERE variant_id = :v AND month = '2024-03-01'"),
+               {"v": variant})
+    rules.apply_mirtek_protocol(db.connection())
+    assert _row(db, variant)["smart"] is False

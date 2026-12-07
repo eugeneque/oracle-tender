@@ -343,19 +343,25 @@ def test_protocol_verdict(raw, expected):
     assert rules.protocol_verdict(raw)[0] is expected
 
 
-def test_missing_d_on_localized_device_is_verifier_typo():
-    """Аналитик 04.12.2026: «поверитель не написал D по невнимательности» — у локализованного прибора с большим
-    числом поверок пропуск D не делает его несоответствующим; без локализации или при малом числе — нет
-    (07.12.2026: условие «в РПП» оставлено, иначе «…-RF433/1-P2-HKMOQ1V3» из ответа 24.11 стало бы «да»)."""
+def test_verifier_typo_rules_07_12():
+    """Аналитик 07.12.2026: «есть P2, нет D, более 100 + поверка начиная с 2023 — ошибка поверителя, даже без D
+    соответствует»; «локализован (в РПП), но нет P2 или D — соответствует»."""
 
-    raw = "МИРТЕК-12-РУ-W3-A1R1-230-5-80A-ST-RS485-RF433/1-P2-HKLMOQ2V3"
+    no_d = "МИРТЕК-12-РУ-W3-A1R1-230-5-80A-ST-RS485-RF433/1-P2-HKLMOQ2V3"
     many = rules.MIRTEK_D_TYPO_MIN_COUNT
-    assert rules.protocol_verdict(raw, localized=True, count=many)[0] is True
-    assert rules.protocol_verdict(raw, localized=True, count=many - 1)[0] is False
-    assert rules.protocol_verdict(raw, localized=False, count=many * 10)[0] is False
-    assert rules.protocol_verdict("МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-P2-HKMOQ1V3", count=374)[0] is False
-    no_p = "МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-HKMOQ1V3-D"  # без протокола — не опечатка
-    assert rules.protocol_verdict(no_p, localized=True, count=many * 10)[0] is False
+    # без РПП решают поверки с 2023 года: больше 100 — «да», ровно 100 и меньше — «нет»
+    assert rules.protocol_verdict(no_d, recent=many + 1) == (
+        True, rules.PROTOCOL_NOTE_D_TYPO.format(p="P2", count=many + 1))
+    assert rules.protocol_verdict(no_d, recent=many)[0] is False
+    # в РПП — «да» при любом числе поверок, и без D, и без P, и без обоих
+    no_p = "МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-HKMOQ1V3-D"
+    neither = "МИРТЕК-12-РУ-SP1-A1R1-230-5-60A-ST-RF433/1-RF2400/3-HKMOQ1V3"
+    for raw in (no_d, no_p, neither):
+        verdict, note = rules.protocol_verdict(raw, localized=True)
+        assert verdict is True and "локализован" in note
+    # без P «большое число» не спасает: это не пропуск D, а другой прибор
+    assert rules.protocol_verdict(no_p, recent=many * 10)[0] is False
+    assert rules.protocol_verdict(neither, recent=many * 10)[0] is False
 
 
 def test_truncated_designation_is_incomplete():
@@ -363,9 +369,10 @@ def test_truncated_designation_is_incomplete():
     модификация»: дефис в конце — обрыв, «соответствует» при любом числе поверок и без РПП."""
 
     sp3 = "МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-G/5-P2-HKMOQ1V3-"
-    assert rules.protocol_verdict(sp3, count=143) == (True, rules.PROTOCOL_NOTE_TRUNCATED)
-    assert rules.protocol_verdict(sp3, count=1)[0] is True
-    assert rules.protocol_verdict(sp3.rstrip("-"), count=143)[0] is False
+    assert rules.protocol_verdict(sp3, recent=1) == (True, rules.PROTOCOL_NOTE_TRUNCATED)
+    assert rules.protocol_verdict(sp3.rstrip("-"), recent=100)[0] is False
+    # пример аналитика 07.12: дефис в конце, нет D
+    assert rules.protocol_verdict("МИРТЕК-12-РУ-D17-A1R1-230-5-80A-ST-RS485-MOD-P2-HKLM0Q1V4-")[0] is True
 
 
 def test_protocol_verdict_without_body():
