@@ -526,7 +526,11 @@ def attributes(raw: str | None, book: Codebook) -> tuple[Attribute | None, Attri
     phases: list[tuple[str, str]] = []
     for group in all_groups:
         for code in group.codes:
-            if code.design and not (id(code) in interface and len(_fragments(code.meaning)) > 1):
+            # Код из серии интерфейсов с несколькими ролями (у МИР «E» — Ethernet и наружная установка) в исполнение
+            # не идёт. Кроме «только mod»: ФОБОС M(n) — «счётчик шкафного исполнения с возможностью установки
+            # сменного модуля связи» — одной фразой и корпус, и место под модуль (07.12.2026).
+            mod_only = code.channels == ("mod",)
+            if code.design and (mod_only or not (id(code) in interface and len(_fragments(code.meaning)) > 1)):
                 designs.append((code.design, f"{code.code} — {code.design_text}"))
             if code.phase:
                 phases.append((code.phase, f"{code.code} — {code.phase_text}"))

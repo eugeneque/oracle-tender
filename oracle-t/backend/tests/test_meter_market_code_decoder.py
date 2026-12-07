@@ -202,6 +202,17 @@ def test_colleague_designs_by_code_dictionary(number, raw, phase, design, channe
     assert found is None or found.value == design, (raw, found)
 
 
+def test_fobos_module_slot_keeps_design():
+    """M(n) у ФОБОС даёт «mod» в интерфейсе (07.12.2026) и по-прежнему — исполнение корпуса."""
+
+    assert decoder.attributes("ФОБОС 1 230В 5(80)А IQOG(2)LM(1)-C", _book("66753-17"))[0].value == "cabinet"
+    assert decoder.attributes("ФОБОС 3 230В 5(100)А IQORT(16)LM-D", _book("66754-17"))[0].value == "cabinet"
+    # справочник, исправленный аналитиком на сервере 07.12.2026: «M(n) — Счётчик исполнения Дин-рейка …»
+    book = decoder.codebook([("M(n)", "Счётчик исполнения Дин-рейка с возможностью установки сменного модуля связи; "
+                                      "n — номер модели корпуса"), ("G(4)", "Дополнительный интерфейс GSM (4G)")])
+    assert decoder.attributes("230В 5(100)А G(4)M(1)-C", book)[0].value == "din"
+
+
 def test_design_respects_letter_role():
     book = _book("61678-15")
     # E после функций — наружная установка (сплит); нет ни E, ни S — «внутренней установки на щит»
