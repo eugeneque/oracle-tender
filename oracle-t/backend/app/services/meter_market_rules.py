@@ -855,11 +855,11 @@ _ELEMENT_TOKEN = re.compile(r"^(S|SS|ST|TT|T)$")
 _IFACE_TOKEN = re.compile(r"^(RS232|RS485|CAN|RF\d*(/\d+)?|RFWF.*|RFLT.*|G(/[\d.]+)?|PF/\d+|PO/\d+|E/\d+|MOD(/\d+)?)$")
 # Блок ⑫ «Дополнительные функции»: B, H, In, K, L, M, O, Qn, R, U, Vn, Y, Z/n — «HKMOQ1V3», «LOQ1V3», «V3».
 _FUNCTIONS_TOKEN = re.compile(r"^[BHIKLMOQRUVWYZ][A-Z0-9/]*$")
-# «Поверитель не написал D по невнимательности»: при большом числе поверок пропуск D — ошибка поверителя
-# (аналитик 04.12.2026). Порог 100 поверок у написания подтвердила аналитик 04.12.2026; спорные случаи она правит
-# вручную у обозначения (таблица приборов, ручное решение главнее правила). Локализация не обязательна (07.12.2026):
-# «приборы, например, локализованные» — пример, а не условие; «МИРТЕК-12-РУ-SP3-…-P2-HKMOQ1V3-» (143 поверки,
-# SP3 не в РПП) аналитик считает «соответствует».
+# «Поверитель не написал D по невнимательности»: у локализованного прибора с большим числом поверок
+# пропуск D — ошибка поверителя (аналитик 04.12.2026). Порог 100 поверок у написания подтвердила аналитик 04.12.2026;
+# спорные случаи она правит вручную у обозначения (таблица приборов, ручное решение главнее правила).
+# Условие «в РПП» оставлено (07.12.2026): без него в «да» уходили 8 обозначений / 4 223 поверки, в том числе
+# «…-RF433/1-P2-HKMOQ1V3», которое аналитик 24.11 прямо назвала «нет» (раздел 123).
 MIRTEK_D_TYPO_MIN_COUNT = 100
 PROTOCOL_NOTE_YES = "в обозначении есть протокол {p} и признак D — соответствует (аналитик 23.11.2026)"
 PROTOCOL_NOTE_NO = (
@@ -871,8 +871,12 @@ PROTOCOL_NOTE_INCOMPLETE = (
     "отклоняем только явные)"
 )
 PROTOCOL_NOTE_D_TYPO = (
-    "есть протокол {p}, нет D, но поверок {count} — D не дописал поверитель, "
-    "«соответствует» (аналитик 04.12.2026, 07.12.2026)"
+    "есть протокол {p}, нет D, но прибор локализован и поверок {count} — D не дописал поверитель, "
+    "«соответствует» (аналитик 04.12.2026)"
+)
+PROTOCOL_NOTE_TRUNCATED = (
+    "обозначение оборвано (заканчивается дефисом) — его не дописали, явного несоответствия нет, «соответствует» "
+    "(аналитик 07.12.2026: «видно, что не дописана полная модификация»)"
 )
 PROTOCOL_NOTE_NO_BODY = (
     "в обозначении нет даже типа корпуса (W/D/SP) — явного несоответствия нет, считаем «соответствует» "
@@ -880,7 +884,7 @@ PROTOCOL_NOTE_NO_BODY = (
 )
 
 
-def protocol_verdict(raw: str | None, *, count: int = 0) -> tuple[bool | None, str | None]:
+def protocol_verdict(raw: str | None, *, localized: bool = False, count: int = 0) -> tuple[bool | None, str | None]:
     """ПП 890 по написанию МИРТЕК — ответы аналитика 23.11.2026, подтверждённые 04.12.2026.
 
     - «P и D для всех приборов МИРТЕК — один из признаков соответствия»: есть оба — «соответствует»;
@@ -888,9 +892,10 @@ def protocol_verdict(raw: str | None, *, count: int = 0) -> tuple[bool | None, s
       «HKMOQ1V3», «LOQ1V3»), а P или D нет — «не соответствует»; неполное («…-W9-A1R1-230-5-80»,
       «…-ST-RF433/1-P2») — «соответствует»;
     - «могут быть варианты, что поверитель не написал D по невнимательности. Если это большие количества
-      поверок и приборы, например, локализованные, — поверитель ошибся»: есть P, нет D и поверок написания не
-      меньше `MIRTEK_D_TYPO_MIN_COUNT` — «соответствует». До 07.12.2026 требовалась ещё модификация в РПП —
-      это мы сузили сами; аналитик: «количество более 100 и видно, что не дописана полная модификация».
+      поверок и приборы, например, локализованные, — поверитель ошибся»: есть P, нет D, модификация в РПП
+      (`localized`) и поверок написания не меньше `MIRTEK_D_TYPO_MIN_COUNT` — «соответствует»;
+    - обозначение кончается дефисом («…-P2-HKMOQ1V3-») — оборвано, «соответствует» (аналитик 07.12.2026:
+      «видно, что не дописана полная модификация»); это та же неполнота, что и обрыв до блока функций.
     Ищем после типа корпуса (W/D/SP): «P9» в «Миртек 32-P9-W32» — не протокол. Корпуса нет («Без модификации»,
     «МИРТЕК-232-РУ») — самое неполное обозначение, «соответствует»: аналитик 23.11 так ответила про «МИРТЕК-232-РУ»,
     а примечание объясняет, откуда «да» (в комментариях 04.12 она спрашивала, как оно определено).
@@ -917,7 +922,9 @@ def protocol_verdict(raw: str | None, *, count: int = 0) -> tuple[bool | None, s
     after = tail[element + 1 :] if element is not None else []
     if not any(_FUNCTIONS_TOKEN.match(t) and not _IFACE_TOKEN.match(t) for t in after):
         return True, PROTOCOL_NOTE_INCOMPLETE
-    if protocol and count >= MIRTEK_D_TYPO_MIN_COUNT:
+    if raw.rstrip().endswith("-"):
+        return True, PROTOCOL_NOTE_TRUNCATED
+    if protocol and localized and count >= MIRTEK_D_TYPO_MIN_COUNT:
         return True, PROTOCOL_NOTE_D_TYPO.format(p=protocol, count=count)
     missing = " и ".join(x for x, ok in (("протокола Pn", protocol), ("признака D", direction)) if not ok)
     return False, PROTOCOL_NOTE_NO.format(missing=missing)
@@ -929,18 +936,19 @@ def apply_mirtek_protocol(conn: Connection) -> int:
 
     rows = conn.execute(
         text(
-            "SELECT v.id, v.raw, v.smart_890, v.smart_890_source, v.smart_890_note, "
+            "SELECT v.id, v.raw, v.smart_890, v.smart_890_source, v.smart_890_note, coalesce(m.in_rpp, false), "
             "(SELECT coalesce(sum(mv.count), 0) FROM meter_verification_monthly mv WHERE mv.variant_id = v.id) "
             "FROM meter_market_variants v "
             "JOIN meter_market_types t ON t.id = v.type_id JOIN meter_market_manufacturers f ON f.id = t.manufacturer_id "
+            "LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
             "WHERE f.name = :f AND v.excluded_reason IS NULL AND v.smart_890_source IS DISTINCT FROM 'manual'"
         ),
         {"f": MIRTEK},
     ).all()
     now = datetime.now(timezone.utc)
     changed = 0
-    for variant_id, raw, current, source, note, count in rows:
-        verdict, why = protocol_verdict(raw, count=int(count))
+    for variant_id, raw, current, source, note, localized, count in rows:
+        verdict, why = protocol_verdict(raw, localized=bool(localized), count=int(count))
         if verdict is None:
             if source == "rule":  # правило перестало применяться — вернуть решение модификации
                 conn.execute(

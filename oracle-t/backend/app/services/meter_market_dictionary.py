@@ -830,3 +830,151 @@ def remap_auto(db: Session, type_id: int | None = None, *, recheck: bool = False
         )
     db.flush()
     return len(updates) + len(ruled_updates)
+
+
+# ── Окно правки ПП 890 / интерфейса и проверка справочника кодов (07.12.2026) ────────────────
+#
+# Аналитик 07.12.2026: «пытаюсь исправить вручную — тянет „нет“ для всех W9», «в расшифровку кодов добавляла M,
+# но +mod не выводится». Оба раза правка молча делала не то, что ожидалось: карандаш менял модификацию целиком,
+# а добавленный код перекрывался другим. Окно правки до сохранения показывает, кого изменит правка и что
+# победит; проверка справочника — как прочитано обозначение и понят ли каждый код.
+
+EDIT_FIELDS = ("smart_890", "interface")
+
+
+def _effective_sources(field: str) -> str:
+    if field == "smart_890":
+        return (
+            f"{report.SMART_SQL} AS value, {report.SMART_PICK_SQL} AS pick, "
+            "v.smart_890 AS own_value, v.smart_890_source AS own_source, v.smart_890_note AS own_note"
+        )
+    return (
+        f"{report.INTERFACE_SQL} AS value, CASE WHEN v.interface IS NOT NULL THEN 'v' ELSE 'm' END AS pick, "
+        "v.interface AS own_value, v.interface_source AS own_source, v.interface_note AS own_note, "
+        "v.interface_review AS review, v.interface_suggested AS suggested"
+    )
+
+
+def edit_scope(db: Session, variant_id: int, field: str) -> dict[str, Any]:
+    """Что изменит правка ПП 890 или интерфейса из таблицы приборов: только обозначение или вся модификация.
+
+    Порядок старшинства (раздел 120, 122, 155):
+    - ПП 890: решение у обозначения → ручное решение модификации → правило по коду в обозначении → модификация (ИИ);
+    - интерфейс: решение у обозначения → по коду в обозначении → модификация.
+    Поэтому правка модификации у ПП 890 перекрывает правило у всех её обозначений (кроме ручных), а у интерфейса
+    не меняет обозначения, где интерфейс задан кодом. `follows` у обозначения модификации — поменяется ли оно."""
+
+    if field not in EDIT_FIELDS:
+        raise HTTPException(status_code=422, detail="Править из окна можно ПП 890 или интерфейс")
+    variant = _get(db, MeterMarketVariant, variant_id, "Обозначение")
+    columns = _effective_sources(field)
+    base = (
+        f"SELECT v.id, v.raw, v.modification_id, {columns}, "
+        "(SELECT coalesce(sum(mv.count), 0) FROM meter_verification_monthly mv WHERE mv.variant_id = v.id) AS count "
+        "FROM meter_market_variants v LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
+    )
+    current = dict(db.execute(text(base + "WHERE v.id = :v"), {"v": variant_id}).mappings().one())
+    result: dict[str, Any] = {"field": field, "variant": current, "modification": None, "siblings": []}
+    if variant.modification_id is None:
+        return result
+    mod = db.get(MeterMarketModification, variant.modification_id)
+    review = characteristics.attributes_for(db, [mod.id]).get(mod.id, {}).get(field)
+    if field == "smart_890":
+        mod_value, mod_source = mod.smart_890, mod.smart_890_source
+    else:
+        mod_value, mod_source = mod.interface, (review or {}).get("source")
+    result["modification"] = {
+        "id": mod.id,
+        "name": mod.name,
+        "value": mod_value,
+        "source": mod_source,
+        "note": mod.smart_890_note if field == "smart_890" else (review or {}).get("reason"),
+        "manual": mod_source == "manual",
+    }
+    siblings = [
+        dict(r)
+        for r in db.execute(
+            text(base + "WHERE v.modification_id = :m AND v.excluded_reason IS NULL ORDER BY count DESC, v.raw"),
+            {"m": mod.id},
+        ).mappings()
+    ]
+    for item in siblings:
+        if field == "smart_890":
+            # Ручное решение модификации перекрывает правило по коду — меняются все, кроме решений у обозначения.
+            item["follows"] = item["own_source"] != "manual"
+        else:
+            item["follows"] = item["own_value"] is None
+    result["siblings"] = siblings
+    return result
+
+
+def code_preview(db: Session, type_id: int, raw: str | None = None, *, limit: int = 15) -> dict[str, Any]:
+    """Как справочник расшифровки кодов типа читает обозначения: каждый код (понят ли — канал, исполнение,
+    тип ПУ) и разбор обозначений — введённого аналитиком или самых частых обозначений типа из поверок."""
+
+    from app.services import meter_market_code_decoder as code_decoder
+
+    si_type = _get(db, MeterMarketType, type_id, "Тип СИ")
+    entries = db.execute(
+        text("SELECT id, code, meaning FROM meter_market_code_entries WHERE type_id = :t ORDER BY code, id"), {"t": type_id}
+    ).all()
+    book = code_decoder.codebook([(e.code, e.meaning) for e in entries])
+    table = interface_rules.parse_table(si_type.interface_codes)
+    parsed = {c.code: c for c in book.codes}
+    understood = []
+    for entry in entries:
+        code = parsed.get(entry.code.strip())
+        roles = []
+        if code is not None:
+            if code.channels:
+                roles.append("интерфейс: " + interface_rules.join_label(list(code.channels)))
+            elif code.ambiguous:
+                roles.append("интерфейс 2400 МГц без названия канала — на согласование")
+            if code.absence:
+                roles.append("без этого кода: " + interface_rules.join_label(list(code.absence)))
+            if code.design:
+                roles.append("исполнение: " + code_decoder.DESIGN_TITLES.get(code.design, code.design))
+            if code.phase:
+                roles.append("тип ПУ: " + code.phase)
+        ignored = code is None and not any(a.note.startswith(entry.code.strip()) for a in book.design_absence)
+        understood.append({
+            "id": entry.id,
+            "code": entry.code,
+            "roles": roles,
+            "ignored": ignored and not entry.code.strip().lower().startswith("(все"),
+        })
+
+    def decode(value: str, count: int | None = None) -> dict[str, Any]:
+        decision = interface_rules.decode_with_codebook(value, book, table) if book else None
+        if decision is None and table:
+            decision = interface_rules.decode(value, table)
+        design, phase = code_decoder.attributes(value, book) if book else (None, None)
+        return {
+            "raw": value,
+            "count": count,
+            "groups": [
+                {"text": g.text, "codes": [c.code for c in g.codes]} for g in code_decoder.groups(value, book)
+            ] if book else [],
+            "interface": decision.label if decision else None,
+            "interface_review": decision.review if decision else None,
+            "interface_suggested": decision.suggested if decision else None,
+            "interface_note": decision.note if decision else None,
+            "design": (code_decoder.DESIGN_TITLES.get(design.value, design.value) if design.value else "противоречие")
+            if design else None,
+            "design_note": design.note if design else None,
+            "phase": (phase.value or "противоречие") if phase else None,
+        }
+
+    if raw and raw.strip():
+        samples = [decode(raw.strip())]
+    else:
+        rows = db.execute(
+            text(
+                "SELECT v.raw, coalesce(sum(mv.count), 0) AS count FROM meter_market_variants v "
+                "LEFT JOIN meter_verification_monthly mv ON mv.variant_id = v.id "
+                "WHERE v.type_id = :t AND v.excluded_reason IS NULL GROUP BY v.raw ORDER BY 2 DESC, 1 LIMIT :n"
+            ),
+            {"t": type_id, "n": limit},
+        ).all()
+        samples = [decode(r.raw, int(r.count)) for r in rows]
+    return {"type_id": type_id, "entries": understood, "samples": samples}

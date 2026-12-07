@@ -404,6 +404,24 @@ def put_variant_interface(
     }
 
 
+@router.get("/variants/{variant_id}/edit-scope")
+def get_variant_edit_scope(
+    variant_id: int, field: str = Query(...), db: Session = Depends(get_db), _: User = Depends(get_current_user)
+) -> dict[str, Any]:
+    """Кого изменит правка ПП 890 или интерфейса: только обозначение или вся модификация (окно правки, 07.12.2026)."""
+
+    return dictionary.edit_scope(db, variant_id, field)
+
+
+@router.get("/types/{type_id}/code-preview")
+def get_code_preview(
+    type_id: int, raw: str | None = None, db: Session = Depends(get_db), _: User = Depends(get_current_user)
+) -> dict[str, Any]:
+    """Как справочник расшифровки кодов читает обозначения типа и понят ли каждый код (07.12.2026)."""
+
+    return dictionary.code_preview(db, type_id, raw)
+
+
 @router.get("/interface-review")
 def get_interface_review(
     type_id: int | None = None, db: Session = Depends(get_db), _: User = Depends(get_current_user)

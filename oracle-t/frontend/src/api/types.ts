@@ -2656,6 +2656,55 @@ export interface MarketCodeEntry {
  * Характеристики — как в отчёте: у написания, иначе у модификации (`*_by_variant` — откуда).
  * Строка без написания (`variant_id === null`) — модификация, которой в поверках нет.
  */
+/** Окно правки ПП 890 / интерфейса (07.12.2026): кого изменит правка и что победит. */
+export interface MarketEditScopeVariant {
+  id: number;
+  raw: string;
+  modification_id: number | null;
+  value: boolean | string | null;
+  /** 'v' — значение задано у обозначения (по коду или решением), 'm' — пришло от модификации */
+  pick: "v" | "m";
+  own_value: boolean | string | null;
+  own_source: string | null;
+  own_note: string | null;
+  review?: string | null;
+  suggested?: string | null;
+  count: number;
+  follows?: boolean;
+}
+
+export interface MarketEditScope {
+  field: "smart_890" | "interface";
+  variant: MarketEditScopeVariant;
+  modification: {
+    id: number;
+    name: string;
+    value: boolean | string | null;
+    source: string | null;
+    note: string | null;
+    manual: boolean;
+  } | null;
+  siblings: MarketEditScopeVariant[];
+}
+
+/** Проверка «Расшифровки кодов»: понят ли код и как читаются обозначения типа (07.12.2026). */
+export interface MarketCodePreview {
+  type_id: number;
+  entries: { id: number; code: string; roles: string[]; ignored: boolean }[];
+  samples: {
+    raw: string;
+    count: number | null;
+    groups: { text: string; codes: string[] }[];
+    interface: string | null;
+    interface_review: string | null;
+    interface_suggested: string | null;
+    interface_note: string | null;
+    design: string | null;
+    design_note: string | null;
+    phase: string | null;
+  }[];
+}
+
 export interface MarketDeviceRow {
   key: string;
   variant_id: number | null;

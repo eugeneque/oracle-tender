@@ -4,16 +4,21 @@ import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api } from "../../api/client";
 import type { MarketDeviceRow, MarketManufacturer, MarketType } from "../../api/types";
 import { DropdownMenu } from "../DropdownMenu";
+import { AnimatePresence } from "motion/react";
+
 import { AttributeCell } from "./AttributeCell";
 import { CatalogJobs } from "./CatalogJobs";
 import { BUTTON, DESIGNS, INPUT, ModificationForm, NO_RIGHT } from "./ModificationForm";
 import { Panel } from "./common";
 import { fmt } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
+import { ValueEditDialog } from "./ValueEditDialog";
+import type { EditField } from "./ValueEditDialog";
 
 const DESIGN_LABEL = Object.fromEntries(DESIGNS.map((d) => [d.value, d.label]));
 const REVIEW_LABEL: Record<MarketType["review_status"], string> = { new: "на решении", included: "в отчёте", excluded: "не в отчёте" };
 const PAGE_SIZES = [50, 100, 200] as const;
+const EDIT_TITLE = "Изменить — в окне выбор: только это обозначение или вся модификация";
 // Колонку «РПП» убрали 04.12.2026 по просьбе аналитика: вкладка — справочник приборов (фазность, исполнение,
 // интерфейс, ПП 890), а «в РПП» без даты поверки путало — баллы зависят от того, была ли поверка после записи в
 // реестре. РПП по-прежнему правится в карточке модификации и считается в «Локализации».
@@ -55,6 +60,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [editing, setEditing] = useState<string | null>(null);
+  const [valueEdit, setValueEdit] = useState<{ variantId: number; field: EditField } | null>(null);
   const requestRef = useRef(0);
   const tableRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -126,6 +132,8 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   }, []);
   const toggleEditing = useCallback((key: string) => setEditing((current) => (current === key ? null : key)), []);
   const openEditing = useCallback((key: string) => setEditing(key), []);
+  const openValueEdit = useCallback((variantId: number, field: EditField) => setValueEdit({ variantId, field }), []);
+  const closeValueEdit = useCallback(() => setValueEdit(null), []);
   const cellDone = useCallback(
     (message: string) => {
       report(message);
@@ -287,13 +295,12 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
                         onToggleEdit={toggleEditing}
                         onDone={cellDone}
                         onError={fail}
+                        onEditValue={openValueEdit}
                       />
                       {editing === row.key && row.modification && (
                         <tr>
                           <td colSpan={COLUMNS} className="px-3 pb-3">
-                            <p className="mt-2 text-xs text-zinc-500">
-                              Правка модификации «{row.modification.name}» — изменится у всех её обозначений, кроме значений, заданных по коду в самом обозначении.
-                            </p>
+                            <ModificationScopeNote name={row.modification.name} />
                             <ModificationForm initial={row.modification} submitLabel="Сохранить" onCancel={() => setEditing(null)} onSubmit={async (values) => {
                               const modificationId = row.modification!.id;
                               try {
@@ -343,7 +350,33 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
           )}
         </div>
       </div>
+      <AnimatePresence>
+        {valueEdit && (
+          <ValueEditDialog
+            key={`${valueEdit.variantId}:${valueEdit.field}`}
+            variantId={valueEdit.variantId}
+            field={valueEdit.field}
+            onClose={closeValueEdit}
+            onDone={cellDone}
+            onError={fail}
+          />
+        )}
+      </AnimatePresence>
     </Panel>
+  );
+}
+
+/** Что изменит форма модификации — у каждого поля своё старшинство (раздел 157). */
+function ModificationScopeNote({ name }: { name: string }) {
+  return (
+    <div className="mt-2 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-zinc-500">
+      <p className="text-zinc-300">Правка модификации «{name}» — общая для всех её обозначений.</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+        <li>Тип ПУ, исполнение, интерфейс: у обозначений, где значение задано кодом («по коду»), останется их значение.</li>
+        <li>ПП 890: ручное решение модификации перекроет правило по коду у всех её обозначений, кроме решений у самих обозначений.</li>
+        <li>Чтобы изменить одну строку, нажмите карандаш в её ячейке ПП 890 или «Интерфейс» и выберите «Только это обозначение».</li>
+      </ul>
+    </div>
   );
 }
 
@@ -353,70 +386,10 @@ function VariantValue({ value, label, note, edit }: { value: string; label: stri
     <div className="group min-w-[7rem] px-1.5 py-1" title={note ?? undefined}>
       <span>{value}</span> <span className="text-[10px] text-zinc-600">{label}</span>
       {edit && (
-        <button type="button" className="ml-1 text-zinc-600 opacity-60 hover:text-zinc-300 group-hover:opacity-100" onClick={edit} aria-label="Исправить у этого обозначения" title="Исправить у этого обозначения">
+        <button type="button" className="ml-1 text-zinc-600 opacity-60 hover:text-zinc-300 group-hover:opacity-100" onClick={edit} aria-label={EDIT_TITLE} title={EDIT_TITLE}>
           <Pencil size={11} />
         </button>
       )}
-    </div>
-  );
-}
-
-/**
- * Правка ПП 890 или интерфейса у одного обозначения (04.12.2026). Значение «по коду» главнее модификации,
- * поэтому правка в карточке модификации его не меняла — аналитик: «пыталась внести изменения вручную, но они
- * не сохраняются». Решение аналитика у обозначения главнее и кода, и модификации; «по коду» — снять его.
- */
-function VariantEditor({
-  field,
-  row,
-  onClose,
-  onDone,
-  onError,
-}: {
-  field: "smart_890" | "interface";
-  row: MarketDeviceRow;
-  onClose: () => void;
-  onDone: (message: string) => void;
-  onError: (err: unknown, fallback: string) => void;
-}) {
-  const [value, setValue] = useState(
-    field === "smart_890" ? (row.smart_890 ? "yes" : "no") : row.interface ?? "",
-  );
-  const [busy, setBusy] = useState(false);
-  const save = async (reset: boolean) => {
-    setBusy(true);
-    try {
-      if (field === "smart_890") {
-        const next = reset ? null : value === "yes";
-        await api.put(`/meter-market/variants/${row.variant_id}/smart`, { smart_890: next });
-        onDone(next === null ? `ПП 890 «${row.raw}» — снова по коду` : `ПП 890 «${row.raw}» — ${next ? "да" : "нет"} (вручную)`);
-      } else {
-        const next = reset ? null : value.trim() || null;
-        await api.put(`/meter-market/variants/${row.variant_id}/interface`, { interface: next });
-        onDone(next === null ? `Интерфейс «${row.raw}» — снова по коду` : `Интерфейс «${row.raw}» — ${next} (вручную)`);
-      }
-      onClose();
-    } catch (err) {
-      onError(err, "Не удалось сохранить значение обозначения");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="flex min-w-[9rem] flex-col gap-1 px-1.5 py-1">
-      {field === "smart_890" ? (
-        <select className={`${INPUT} py-1 text-xs`} value={value} onChange={(e) => setValue(e.target.value)} aria-label="ПП 890 обозначения">
-          <option value="yes" className="bg-zinc-900">да</option>
-          <option value="no" className="bg-zinc-900">нет</option>
-        </select>
-      ) : (
-        <input className={`${INPUT} py-1 text-xs`} value={value} placeholder="RS, ZigBee или н/д" onChange={(e) => setValue(e.target.value)} aria-label="Интерфейс обозначения" />
-      )}
-      <div className="flex gap-1">
-        <button type="button" className={`${BUTTON} py-0.5`} disabled={busy} onClick={() => void save(false)}>Сохранить</button>
-        <button type="button" className={`${BUTTON} py-0.5`} disabled={busy} onClick={() => void save(true)} title="Снять ручное решение — значение снова по коду в обозначении">по коду</button>
-        <button type="button" className={`${BUTTON} py-0.5`} onClick={onClose}>✕</button>
-      </div>
     </div>
   );
 }
@@ -431,6 +404,7 @@ const DeviceRow = memo(function DeviceRow({
   onToggleEdit,
   onDone,
   onError,
+  onEditValue,
 }: {
   row: MarketDeviceRow;
   checked: boolean;
@@ -441,10 +415,15 @@ const DeviceRow = memo(function DeviceRow({
   onToggleEdit: (key: string) => void;
   onDone: (message: string) => void;
   onError: (err: unknown, fallback: string) => void;
+  onEditValue: (variantId: number, field: EditField) => void;
 }) {
   const mod = row.modification;
-  const [variantEdit, setVariantEdit] = useState<"smart_890" | "interface" | null>(null);
-  const editVariant = (field: "smart_890" | "interface") => (canEdit && row.variant_id !== null ? () => setVariantEdit(field) : undefined);
+  // ПП 890 и интерфейс у строки-обозначения правятся в окне (07.12.2026): там выбор «это обозначение / вся
+  // модификация» и видно, что победит. Строка без обозначения («Поверок нет») — по-прежнему форма модификации.
+  const editVariant = (field: EditField) => {
+    const variantId = row.variant_id;
+    return canEdit && variantId !== null ? () => onEditValue(variantId, field) : undefined;
+  };
   // Без своего значения у обозначения — значение модификации с её проверкой (ИИ/скрипт/вручную).
   const cell = (field: string, value: string) =>
     mod ? (
@@ -452,19 +431,13 @@ const DeviceRow = memo(function DeviceRow({
     ) : (
       <div className="min-w-[7rem] px-1.5 py-1 text-zinc-500">{value}</div>
     );
-  // Значение пришло от модификации: карандаш ячейки правит модификацию (все её обозначения), поэтому рядом —
-  // правка только этого обозначения (аналитик 07.12.2026: «пытаюсь исправить вручную — тянет „нет“ для всех W9»).
-  const inherited = (field: "smart_890" | "interface", value: string) => {
-    const onlyThis = editVariant(field);
-    return (
-      <div>
-        {cell(field, value)}
-        {onlyThis && (
-          <button type="button" className="px-1.5 text-[10px] text-zinc-600 hover:text-zinc-300" onClick={onlyThis} title={`Решение только для «${row.raw}»; карандаш выше меняет модификацию «${mod?.name ?? ""}» — все её обозначения`}>
-            только это обозначение
-          </button>
-        )}
-      </div>
+  // Значение от модификации: карандаш открывает то же окно правки, что у значений обозначения.
+  const inherited = (field: EditField, value: string) => {
+    const edit = editVariant(field);
+    return mod && mod.attributes[field] ? (
+      <AttributeCell modificationId={mod.id} field={field} value={value} metadata={mod.attributes[field]} canEdit={canEdit} onEdit={edit ?? (() => onEdit(row.key))} onDone={onDone} onError={onError} editTitle={EDIT_TITLE} />
+    ) : (
+      <VariantValue value={value} label={mod ? "модификация" : ""} edit={edit} />
     );
   };
   const yesNo = (value: boolean | null) => (value === null ? "нет данных" : value ? "да" : "нет");
@@ -499,9 +472,7 @@ const DeviceRow = memo(function DeviceRow({
         {row.design_by_variant ? <VariantValue value={design} label="по коду" note={row.design_note} /> : cell("design", design)}
       </td>
       <td className="px-4 py-3">
-        {variantEdit === "interface" ? (
-          <VariantEditor field="interface" row={row} onClose={() => setVariantEdit(null)} onDone={onDone} onError={onError} />
-        ) : row.interface_by_variant ? (
+        {row.interface_by_variant ? (
           <VariantValue value={row.interface ?? "нет данных"} label={row.interface_source === "manual" ? "вручную" : "по коду"} note={row.interface_note} edit={editVariant("interface")} />
         ) : (
           inherited("interface", row.interface ?? "нет данных")
@@ -514,9 +485,7 @@ const DeviceRow = memo(function DeviceRow({
       </td>
       <td className="px-4 py-3">{cell("mpi_years", mod?.mpi_years == null ? "нет данных" : `${mod.mpi_years} лет`)}</td>
       <td className="px-4 py-3">
-        {variantEdit === "smart_890" ? (
-          <VariantEditor field="smart_890" row={row} onClose={() => setVariantEdit(null)} onDone={onDone} onError={onError} />
-        ) : row.smart_by_variant ? (
+        {row.smart_by_variant ? (
           <VariantValue value={yesNo(row.smart_890)} label={row.variant_smart_source === "manual" ? "вручную" : "по коду"} note={row.variant_smart_note} edit={editVariant("smart_890")} />
         ) : (
           inherited("smart_890", yesNo(row.smart_890))
