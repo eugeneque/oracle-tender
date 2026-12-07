@@ -43,7 +43,7 @@ export function AttributeCell({
         {unresolved && <span className="text-[10px]">не определено</span>}
         {!pending && !unresolved && metadata && <span className="text-[10px] text-zinc-600">{SOURCE[metadata.source]}</span>}
         {metadata && canEdit && (
-          <button type="button" className="text-zinc-600 hover:text-zinc-300" title="Изменить характеристику" onClick={onEdit}>
+          <button type="button" className="text-zinc-600 hover:text-zinc-300" title="Изменить у модификации — значение сменится у всех её обозначений" onClick={onEdit}>
             <Pencil size={11} />
           </button>
         )}

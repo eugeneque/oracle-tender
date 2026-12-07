@@ -91,12 +91,13 @@ Fn – радиоинтерфейс
 """
 
 # Все 21 замечание из «27.11.26. Телематические решения и МиР.docx».
+# M(n)/SM(n) у ФОБОС — «+ mod» (аналитик 07.12.2026; в примерах 27.11.2026 mod у них не было).
 COLLEAGUE_CASES = [
     (1, "ФОБОС 1 230В 5(80)А IQORL(1)-C", "1ф", "cabinet", {"RS", "NB-Fi"}),
-    (2, "ФОБОС 1 230В 5(80)А IQOG(2)LM(1)-C", "1ф", "cabinet", {"GSM", "NB-Fi"}),
+    (2, "ФОБОС 1 230В 5(80)А IQOG(2)LM(1)-C", "1ф", "cabinet", {"GSM", "NB-Fi", "mod"}),
     (3, "ФОБОС 3 T 230В 5(10)А IQORG(4)-A", "3ф", "cabinet", {"GSM", "RS", "NB-Fi"}),
-    (4, "ФОБОС 3 230В 5(100)А IQORT(16)LM-D", "3ф", "cabinet", {"RS", "NB-Fi"}),
-    (5, "ФОБОС 3 T 230В 5(10)А IQORLM-A", "3ф", "cabinet", {"RS", "NB-Fi"}),
+    (4, "ФОБОС 3 230В 5(100)А IQORT(16)LM-D", "3ф", "cabinet", {"RS", "NB-Fi", "mod"}),
+    (5, "ФОБОС 3 T 230В 5(10)А IQORLM-A", "3ф", "cabinet", {"RS", "NB-Fi", "mod"}),
     (6, "ФОБОС 3", "3ф", "nd", set()),
     (7, "ФОБОС 3 T 230В 5(10)А IQORT(16)L-A", "3ф", "cabinet", {"RS", "NB-Fi"}),
     (8, "МИР С-04.10-230-5(100)-GZ1B-KNQ-E-D", "3ф", "split", {"GSM", "ZigBee", "Bluetooth"}),
@@ -157,7 +158,7 @@ def test_fobos_script_decodes_parenthesized_codes_and_radio_modem():
     attributes = characteristics.script_attributes(FOBOS_RAW, FOBOS_DESCRIPTION)
     assert attributes["phase"].value == "1ф"
     assert attributes["design"].value == "cabinet"
-    assert attributes["interface"].value == "GSM, NB-Fi"
+    assert attributes["interface"].value == "GSM, NB-Fi, mod"  # M(1) — сменный модуль (07.12.2026)
     assert attributes["design"].evidence[0]["page"] == "6"
     assert attributes["interface"].evidence[0]["page"] == "11"
     assert "нет символа W" in attributes["interface"].reason
@@ -184,7 +185,7 @@ def test_script_wins_over_pending_ai_and_manual_is_protected(db_session):
         reason="Прежнее предложение ИИ",
     )
     assert characteristics.apply_script_to_type(db_session, meter_type) == 3
-    assert (modification.phase, modification.design, modification.interface) == ("1ф", "cabinet", "GSM, NB-Fi")
+    assert (modification.phase, modification.design, modification.interface) == ("1ф", "cabinet", "GSM, NB-Fi, mod")
     metadata = characteristics.attributes_for(db_session, [modification.id])[modification.id]
     assert metadata["interface"]["source"] == "script" and metadata["interface"]["status"] == "confirmed"
 
@@ -831,6 +832,6 @@ def test_full_recheck_remaps_variant_and_preserves_localization(db_session):
     db_session.refresh(variant)
     target = db_session.get(MeterMarketModification, variant.modification_id)
     assert target.id != current.id
-    assert (target.design, target.interface) == ("cabinet", "GSM, NB-Fi")
+    assert (target.design, target.interface) == ("cabinet", "GSM, NB-Fi, mod")
     assert target.in_rpp is True and target.score == 115.0
-    assert variant.interface == "GSM, NB-Fi" and variant.interface_source == "rule"
+    assert variant.interface == "GSM, NB-Fi, mod" and variant.interface_source == "rule"

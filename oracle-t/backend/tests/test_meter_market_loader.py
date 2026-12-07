@@ -77,10 +77,16 @@ def test_modification_key_folds_homoglyphs_zero_spaces_and_punctuation():
 
 
 def test_interface_design_and_manufacturer_normalization():
-    assert normalize_interface("LoRaWan и RS") == "LoRaWAN и RS"
+    assert normalize_interface("LoRaWan и RS") == "RS, LoRaWAN"
     assert normalize_interface("GSM ") == "GSM"
-    assert normalize_interface("NBIot и RS ") == "NB-IoT и RS"
-    assert normalize_interface("RS,  ZigBee, Bluetooth, GSM ") == "RS, ZigBee, Bluetooth, GSM"
+    assert normalize_interface("NBIot и RS ") == "RS, NB-IoT"
+    assert normalize_interface("RS,  ZigBee, Bluetooth, GSM ") == "RS, GSM, ZigBee, Bluetooth"
+    # одно сочетание — одна подпись (аналитик 07.12.2026)
+    assert normalize_interface("GSM, RS и NB-Fi") == normalize_interface("RS, GSM, NB-Fi") == "RS, GSM, NB-Fi"
+    assert normalize_interface("GSM и NB-Fi ( + mod)") == "GSM, NB-Fi, mod"
+    assert normalize_interface("Bluetooth + mod") == "Bluetooth, mod"
+    assert normalize_interface("н/д") == "н/д"
+    assert normalize_interface("Bluetooth, GSM + mod (PLC+RF)") == "Bluetooth, GSM + mod (PLC + RF)"
     assert normalize_design("шкафное") == normalize_design("Шкафное") == "cabinet"
     assert normalize_design("Din- рейка") == "din"
     assert normalize_design("н/д") == "nd"

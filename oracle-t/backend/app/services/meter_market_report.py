@@ -32,6 +32,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.models.meter_market import DESIGN_LABELS
+from app.services.meter_market_normalize import canonical_interface
 
 # «Не размечено» и «н/д» в отчёте — одно значение «нет данных» (замечание 09.11.2026): причина
 # (написание не размечено или признак пуст в справочнике) — в детализации показателя.
@@ -307,7 +308,9 @@ def _phase_label(cell: dict[str, Any]) -> str:
 
 
 def _interface_label(cell: dict[str, Any]) -> str:
-    return UNMAPPED if cell["unmapped"] else (cell["interface"] or NO_DATA)
+    # Одно сочетание каналов — одна строка среза (аналитик 07.12.2026): «GSM, RS и NB-Fi» и «RS, GSM, NB-Fi»
+    # группируются вместе, даже если в базе осталась старая запись (правило Энергомеры, i-prom «GSM и RS»).
+    return UNMAPPED if cell["unmapped"] else (canonical_interface(cell["interface"]) or NO_DATA)
 
 
 def smart_label(cell: dict[str, Any]) -> str:

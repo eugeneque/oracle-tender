@@ -298,8 +298,9 @@ def test_gisp_row_goes_to_longest_sibling_only(market, db_session):
 
 
 def test_gisp_broader_record_applies_to_executions(market, db_session):
-    """«МИРТЕК-32-РУ-D37-2» (113 б., 12.03.2025) — запись на весь D37-2, «…D37-2 (5-100)» (114 б.,
-    19.05.2025) — только на 5-100. Исполнение 5-100 получает обе, 5-10 — только общую (12.11.2026)."""
+    """«МИРТЕК-32-РУ-D37-2» (113 б., 12.03.2025) — общая запись D37-2, «…D37-2 (5-100)» (114 б.,
+    19.05.2025) — своя запись 5-100. 5-10 получает общую; 5-100 — только свою: аналитик 07.12.2026 —
+    «запись появилась только 19.05.25» (с 12.11.2026 до этого 5-100 получал обе)."""
 
     from app.adapters.admission_registries import RegistryRow
     from app.services.meter_market_gisp import apply_gisp_rows
@@ -322,10 +323,40 @@ def test_gisp_broader_record_applies_to_executions(market, db_session):
         "SELECT modification_id, record_number FROM meter_market_rpp_records ORDER BY issued_at"
     )):
         got.setdefault(mod_id, []).append(number)
-    assert got == {ids["МИРТЕК-32-РУ D37-2 5-100"]: ["10616809", "10634655"],
+    assert got == {ids["МИРТЕК-32-РУ D37-2 5-100"]: ["10634655"],
                    ids["МИРТЕК-32-РУ D37-2 5-10"]: ["10616809"]}
     dates = dict(db_session.execute(text("SELECT name, rpp_included_at FROM meter_market_modifications WHERE type_id = :t"), {"t": t}).all())
-    assert set(dates.values()) == {date(2025, 3, 12)}
+    assert dates == {"МИРТЕК-32-РУ D37-2 5-100": date(2025, 5, 19), "МИРТЕК-32-РУ D37-2 5-10": date(2025, 3, 12)}
+
+
+def test_saved_broader_gisp_record_is_dropped_when_execution_has_own(market, db_session):
+    """Миграция 0132: история, сохранённая по правилу 12.11.2026 (5-100 с общей записью), чистится сразу —
+    без опроса ГИСП; 5-10 общую запись сохраняет (своей у него нет)."""
+
+    from app.services.meter_market_gisp import drop_shadowed_records
+
+    t = _id(db_session, "INSERT INTO meter_market_types (mit_number, manufacturer_id, in_report, review_status, "
+                        "notation) VALUES ('65634-16', :m, true, 'included', 'МИРТЕК-32-РУ')", m=market["nartis"])
+    m100 = _id(db_session, "INSERT INTO meter_market_modifications (type_id, name, in_rpp, score, rpp_included_at, "
+                           "localization_source) VALUES (:t, 'МИРТЕК-32-РУ D37-2 5-100', true, 114, '2025-03-12', 'import')", t=t)
+    m10 = _id(db_session, "INSERT INTO meter_market_modifications (type_id, name, in_rpp, score, rpp_included_at, "
+                          "localization_source) VALUES (:t, 'МИРТЕК-32-РУ D37-2 5-10', true, 113, '2025-03-12', 'import')", t=t)
+    general = "Счетчики МИРТЕК-32-РУ-D37-2"
+    db_session.execute(text(
+        "INSERT INTO meter_market_rpp_records (modification_id, record_number, product_name, issued_at, score, source) VALUES "
+        "(:a, '10616809', :g, '2025-03-12', 113, 'gisp'), (:a, '10634655', :own, '2025-05-19', 114, 'gisp'), "
+        "(:b, '10616809', :g, '2025-03-12', 113, 'gisp')"
+    ), {"a": m100, "b": m10, "g": general, "own": general + " (5-100)"})
+
+    assert drop_shadowed_records(db_session.connection()) == 1
+    assert drop_shadowed_records(db_session.connection()) == 0
+    left = db_session.execute(text(
+        "SELECT modification_id, record_number FROM meter_market_rpp_records ORDER BY 1, 2"
+    )).all()
+    assert left == [(m100, "10634655"), (m10, "10616809")]
+    included = db_session.execute(text(
+        "SELECT rpp_included_at, score FROM meter_market_modifications WHERE id = :m"), {"m": m100}).one()
+    assert included == (date(2025, 5, 19), 114)  # баллы аналитика (import) не тронуты
 
 
 def test_localization_follows_rpp_record_history(market, db_session):

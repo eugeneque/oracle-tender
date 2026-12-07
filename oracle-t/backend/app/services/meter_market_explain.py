@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 from app.models.meter_market import DESIGN_LABELS
 from app.services import meter_market_code_decoder as code_decoder
 from app.services import meter_market_report as report
+from app.services.meter_market_normalize import canonical_interface
 
 TOLERANCE_PCT = 2.0
 LATE_PUBLICATION = (
@@ -123,7 +124,7 @@ def _position(row: dict[str, Any], names: dict[int, str], limits: list[tuple[int
         "manufacturer": names.get(row.get("manufacturer_id"), "Производитель не указан"),
         "phase": report.NO_DATA if unmapped else (row.get("phase") or report.NO_DATA),
         "design": report.NO_DATA if unmapped else _design(row.get("design")),
-        "interface": report.NO_DATA if unmapped else (row.get("interface") or report.NO_DATA),
+        "interface": report.NO_DATA if unmapped else (canonical_interface(row.get("interface")) or report.NO_DATA),
         "smart": {"key": smart_key, "status": smart_status, "reason": smart_reason},
         "rpp": {
             "in_rpp": bool(row.get("in_rpp")) if not unmapped else None,

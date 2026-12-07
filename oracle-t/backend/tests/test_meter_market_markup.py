@@ -162,7 +162,7 @@ def test_recheck_splits_grouped_modification_by_analyst_codes(db_session, monkey
     assert (new.name, new.interface, g3.mapped_by) == ("НЕВА СТ221 G3", "NB-IoT", "ai")
     assert g4.modification_id == group.id  # интерфейс противоречит строке — привязку не меняем
     db_session.refresh(g3e)
-    assert exact.modification_id == g3e.id and g3e.interface == "NB-IoT и RS" and "RS» → «NB-IoT и RS" in g3e.comment
+    assert exact.modification_id == g3e.id and g3e.interface == "RS, NB-IoT" and "RS» → «RS, NB-IoT" in g3e.comment
     assert (manual.modification_id, manual.mapped_by) == (group.id, "manual")
 
 
@@ -204,4 +204,4 @@ def test_structured_dictionary_drives_recheck_and_post_ai_script_does_not_overwr
     assert "НАИВЫСШИЙ ПРИОРИТЕТ" in seen["system"]
     assert stats["corrected"] == 1 and len(script_calls) == 1
     db_session.refresh(g3e)
-    assert g3e.interface == "NB-IoT и RS"
+    assert g3e.interface == "RS, NB-IoT"

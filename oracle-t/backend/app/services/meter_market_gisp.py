@@ -91,12 +91,15 @@ def match_rows_ranked(
 ) -> tuple[str, list[tuple[RegistryRow, int]]]:
     """Как `match_rows`, плюс записи на **более общее** исполнение — с длиной совпадения.
 
-    «МИРТЕК-32-РУ D37-2 5-100»: самый длинный префикс находит «…-D37-2 (5-100)» (114 б., с
-    19.05.2025), но раньше неё есть запись на весь «МИРТЕК-32-РУ-D37-2» (113 б., с 12.03.2025) —
-    она тоже про это исполнение (замечание 12.11.2026). Общая запись берётся по более короткому
-    префиксу, только если наименование в реестре на нём и **заканчивается** (дальше ни букв,
-    ни цифр): «…-D37-2» — да, «"МИРТЕК-32-РУ". Корпус D37» — нет. Префикс, равный обозначению
-    типа (`families`), не берётся — это запись семейства, у неё своя обработка."""
+    Общая запись берётся по более короткому префиксу, только если наименование в реестре на нём и
+    **заканчивается** (дальше ни букв, ни цифр): «…-D37-2» — да, «"МИРТЕК-32-РУ". Корпус D37» — нет.
+    Префикс, равный обозначению типа (`families`), не берётся — это запись семейства, у неё своя обработка.
+
+    Своя запись исполнения (найдена по полному коду) главнее общей: аналитик 07.12.2026 — «убрать данные
+    о выпуске 207 шт D37-5-100 в 1 кв. 2025 г. Запись появилась только 19.05.25». У «МИРТЕК-32-РУ D37-2
+    5-100» в ГИСП своя запись «…-D37-2 (5-100)» (114 б., с 19.05.2025), а общая «МИРТЕК-32-РУ-D37-2»
+    (113 б., с 12.03.2025) — про остальные D37-2 (5-10 её и получает). С 12.11.2026 по замечанию тестировщика
+    общая запись доставалась и 5-100, и его мартовские поверки шли в локализацию — это отменено."""
 
     head, found = match_rows(name, prepared)
     if not found:
@@ -104,6 +107,8 @@ def match_rows_ranked(
     ranked = {id(row): (row, len(_family_key(head))) for row in found}
     parts = [p for p in _SPLIT.split(_fold(name)) if p]
     size = len([p for p in _SPLIT.split(_fold(head)) if p])
+    if size == len(parts):
+        return head, list(ranked.values())  # своя запись — общие не нужны
     for shorter in range(size - 1, 0, -1):
         prefix = parts[:shorter]
         key = "".join(prefix)
@@ -259,3 +264,57 @@ def apply_gisp_rows(db: Session, rows: list[RegistryRow], *, today: date | None 
         stats.updated += 1
     db.flush()
     return stats
+
+
+def drop_shadowed_records(conn) -> int:
+    """Убрать из сохранённой истории ГИСП общие записи у исполнений, у которых есть своя (07.12.2026).
+
+    То же правило, что `match_rows_ranked` при следующем опросе, но по уже сохранённым строкам: чтобы
+    «D37-2 5-100» перестал брать общую «МИРТЕК-32-РУ-D37-2» (12.03.2025) сразу после обновления, а не после
+    опроса реестра. Своя запись — наименование в реестре содержит полный код исполнения. Дата внесения и
+    номер записи модификации пересчитываются по оставшимся; баллы — как при опросе (у `import` — аналитика).
+    Ручные значения (`localization_source = manual`) не трогаются. Повторный запуск ничего не меняет."""
+
+    rows = conn.execute(
+        text(
+            "SELECT m.id, m.name, m.localization_source, r.id AS record_id, r.product_name, r.issued_at, r.score, "
+            "r.record_number FROM meter_market_modifications m JOIN meter_market_rpp_records r "
+            "ON r.modification_id = m.id AND r.source = 'gisp' "
+            "WHERE m.localization_source IS DISTINCT FROM 'manual' AND m.name <> :empty ORDER BY m.id, r.issued_at"
+        ),
+        {"empty": EMPTY_MODIFICATION},
+    ).mappings().all()
+    by_mod: dict[int, list] = {}
+    for row in rows:
+        by_mod.setdefault(row["id"], []).append(row)
+    changed = 0
+    today = date.today()
+    for mod_id, records in by_mod.items():
+        pattern = name_pattern(records[0]["name"])
+        if pattern is None:
+            continue
+        own = [r for r in records if r["product_name"] and pattern.search(_fold(r["product_name"]))]
+        shadowed = [r for r in records if r not in own]
+        if not own or not shadowed:
+            continue
+        conn.execute(
+            text("DELETE FROM meter_market_rpp_records WHERE id = ANY(:ids)"),
+            {"ids": [r["record_id"] for r in shadowed]},
+        )
+        current = [r for r in own if r["issued_at"] <= today] or own
+        latest = max(current, key=lambda r: (r["issued_at"], r["score"] or 0))
+        values = {"id": mod_id, "date": own[0]["issued_at"], "number": (latest["record_number"] or "")[:100] or None}
+        if records[0]["localization_source"] == "import":
+            conn.execute(
+                text("UPDATE meter_market_modifications SET rpp_included_at = :date, rpp_record_number = :number, "
+                     "updated_at = now() WHERE id = :id"),
+                values,
+            )
+        else:
+            conn.execute(
+                text("UPDATE meter_market_modifications SET score = :score, rpp_included_at = :date, "
+                     "rpp_record_number = :number, updated_at = now() WHERE id = :id"),
+                {**values, "score": latest["score"]},
+            )
+        changed += 1
+    return changed

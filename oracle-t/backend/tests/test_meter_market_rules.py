@@ -343,17 +343,19 @@ def test_protocol_verdict(raw, expected):
     assert rules.protocol_verdict(raw)[0] is expected
 
 
-def test_missing_d_on_localized_device_is_verifier_typo():
-    """Аналитик 04.12.2026: «поверитель не написал D по невнимательности» — у локализованного прибора с большим
-    числом поверок пропуск D не делает его несоответствующим; без локализации или при малом числе — нет."""
+def test_missing_d_with_many_verifications_is_verifier_typo():
+    """Аналитик 04.12.2026: «поверитель не написал D по невнимательности» — при большом числе поверок пропуск D
+    не делает прибор несоответствующим; при малом — «нет». Локализация не нужна (07.12.2026: «SP3…-P2-HKMOQ1V3-»,
+    143 поверки, SP3 не в РПП — «соответствует»)."""
 
     raw = "МИРТЕК-12-РУ-W3-A1R1-230-5-80A-ST-RS485-RF433/1-P2-HKLMOQ2V3"
     many = rules.MIRTEK_D_TYPO_MIN_COUNT
-    assert rules.protocol_verdict(raw, localized=True, count=many)[0] is True
-    assert rules.protocol_verdict(raw, localized=True, count=many - 1)[0] is False
-    assert rules.protocol_verdict(raw, localized=False, count=many * 10)[0] is False
+    assert rules.protocol_verdict(raw, count=many)[0] is True
+    assert rules.protocol_verdict(raw, count=many - 1)[0] is False
+    sp3 = "МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-G/5-P2-HKMOQ1V3-"
+    assert rules.protocol_verdict(sp3, count=143) == (True, rules.PROTOCOL_NOTE_D_TYPO.format(p="P2", count=143))
     no_p = "МИРТЕК-12-РУ-SP3-A1R1-230-5-80A-ST-RF433/1-HKMOQ1V3-D"  # без протокола — не опечатка
-    assert rules.protocol_verdict(no_p, localized=True, count=many * 10)[0] is False
+    assert rules.protocol_verdict(no_p, count=many * 10)[0] is False
 
 
 def test_protocol_verdict_without_body():

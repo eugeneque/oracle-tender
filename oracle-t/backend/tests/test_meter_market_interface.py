@@ -171,9 +171,9 @@ def test_nartis_table_drives_report_and_review(nartis, db_session):
     assert rows[nartis_raw(nartis, db, "zigbee")] == "RS, ZigBee"
     assert rows[nartis_raw(nartis, db, "disputed")] == "—"  # на согласовании — отчёт берёт модификацию
 
-    assert {r["key"]: r["count"] for r in before} == {"RF и RS": 100}
+    assert {r["key"]: r["count"] for r in before} == {"RS, RF": 100}  # модификация «RF и RS» — одна подпись (07.12.2026)
     after = report.overview(db, _period(), report.Filters())["interfaces"]
-    assert {r["key"]: r["count"] for r in after} == {"н/д": 10, "NB-IoT": 20, "RS, ZigBee": 30, "RF и RS": 40}
+    assert {r["key"]: r["count"] for r in after} == {"н/д": 10, "NB-IoT": 20, "RS, ZigBee": 30, "RS, RF": 40}
 
     # Фильтр «интерфейс» и детализация считают так же, как срез.
     positions = explain.explain_overview(db, _period(), report.Filters(interface="NB-IoT"))["positions"]

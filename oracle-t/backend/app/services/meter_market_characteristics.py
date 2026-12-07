@@ -493,12 +493,33 @@ def script_attributes(raw: str, description: str) -> dict[str, AttributeProposal
             if not evidence:
                 evidence = _evidence(description, code=", ".join(decision.codes), quote=reason, anchor="интерфейс")
             result["interface"] = AttributeProposal(label, reason, evidence)
-    if "interface" not in result and "ФОБОС" in raw.upper() and "ФОБОС" in description.upper():
-        result["interface"] = AttributeProposal(
-            interface_rules.NO_INTERFACE,
-            "В обозначении нет кода интерфейса — н/д; интерфейс другой модификации не подставляется",
-        )
+    if "ФОБОС" in raw.upper() and "ФОБОС" in description.upper():
+        if _fobos_module_slot(raw):
+            # M(n)/SM(n) — «с возможностью установки сменного модуля связи»: «+ mod» (аналитик 07.12.2026)
+            current = result.get("interface")
+            channels = interface_rules.split_label(current.value) if current else []
+            reason = (current.reason + "; " if current else "") + "M(n)/SM(n) — место под сменный модуль связи: mod"
+            result["interface"] = AttributeProposal(
+                interface_rules.join_label(channels + ["mod"]), reason, current.evidence if current else []
+            )
+        elif "interface" not in result:
+            result["interface"] = AttributeProposal(
+                interface_rules.NO_INTERFACE,
+                "В обозначении нет кода интерфейса — н/д; интерфейс другой модификации не подставляется",
+            )
     return result
+
+
+def _fobos_module_slot(raw: str) -> bool:
+    """Есть ли в группе опций ФОБОС код M(n) или SM(n): буквы опций склеены («IQOG(4)LM(1)»), и буква M
+    встречается только в этих кодах. Группы с цифрами в начале («5(80)А», «230В») и само «ФОБОС» не опции."""
+
+    normalized = raw.upper().translate(interface_rules._CYR_TO_LAT)
+    for token in re.split(r"[-\s]+", normalized):
+        letters = re.sub(r"\(\d+\)", "", token)
+        if re.fullmatch(r"[A-Z]+", letters) and "M" in letters:
+            return True
+    return False
 
 
 def _matches_attributes(modification: MeterMarketModification, attributes: dict[str, AttributeProposal]) -> bool:

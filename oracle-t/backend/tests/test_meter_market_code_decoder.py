@@ -95,8 +95,9 @@ def test_exact_code_beats_family_mirtek():
     book32 = decoder.codebook([tuple(e) for e in FULL["65634-16"]] + [("RF2400/1", "ZigBee"), ("RF2400/6", "Bluetooth")])
     assert _labels(book32, "МИРТЕК-32-РУ-SP37-2-A1R1-230-5-100A-T-RF2400/6-MOD/2-P1-B-D-F") == "Bluetooth, mod"
     assert _labels(book32, "МИРТЕК-32-РУ-SP31-A1R1-230-5-100A-T-RF433/1-RF2400/1-P2-HKMOQ1V3-D") == "RF, ZigBee"
-    # «с возможностью установки сменного модуля связи» у ФОБОС — корпус, не «mod»
-    assert "mod" not in _channels("ФОБОС 1 M(2)-5(80)", "66753-17")
+    # ФОБОС M(n) «с возможностью установки сменного модуля связи» — «mod» (аналитик 07.12.2026)
+    assert "mod" in _channels("ФОБОС 1 230В 5(80)А IQOG(4)LM(1)-C", "66753-17")
+    assert "mod" not in _channels("ФОБОС 1 230В 5(80)А IQOG(4)L-C", "66753-17")
 
 
 def _labels(book: decoder.Codebook, raw: str) -> str | None:

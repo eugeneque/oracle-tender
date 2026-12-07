@@ -62,9 +62,9 @@ _TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 
 
 def normalize_interface(value: object) -> str | None:
-    """Интерфейс в едином написании: составные значения сохраняются как у аналитика
-    («GSM, PLC, ZigBee, Bluetooth», «RF и RS»), меняется только регистр известных
-    названий и пробелы. «н/д» остаётся «н/д» — это отдельный столбец её отчёта."""
+    """Интерфейс в едином написании: регистр известных названий, пробелы и — если все части значения
+    известные каналы — один порядок каналов через запятую (`canonical_interface`). «н/д» остаётся «н/д» —
+    это отдельный столбец её отчёта; значение с незнакомыми частями («GSM + mod (PLC+RF)») — как есть."""
 
     text = clean_text(value)
     if text is None:
@@ -77,7 +77,26 @@ def normalize_interface(value: object) -> str | None:
     text = _TOKEN_RE.sub(repl, text)
     text = re.sub(r"\s*,\s*", ", ", text)
     text = re.sub(r"\s*\+\s*", " + ", text)
-    return text.strip(" ,")
+    return canonical_interface(text.strip(" ,"))
+
+
+def canonical_interface(value: str | None) -> str | None:
+    """Одно сочетание каналов — одна подпись: «GSM, RS и NB-Fi», «RS, GSM, NB-Fi», «GSM и RS» → «RS, GSM, NB-Fi»
+    / «RS, GSM» в порядке `meter_market_interface.ORDER`, «+ mod» и «( + mod)» → «…, mod» — как у значений по коду.
+
+    Раньше ручные значения сохранялись «как у аналитика», и срез «Интерфейс» отчёта (группировка по строке)
+    делил одно сочетание на несколько строк — аналитик 07.12.2026: «у Телематических решений есть RS, GSM, NB-Fi
+    и GSM, RS и NB-Fi. Надо оставить 1 вариант». Значение с незнакомой частью не трогаем."""
+
+    from app.services.meter_market_interface import ORDER, join_label
+
+    if not value:
+        return value
+    parts = [p.strip(" ()") for p in re.split(r",|\s+и\s+|\+", value)]
+    parts = [_INTERFACE_TOKENS.get(p.casefold(), p) for p in parts if p]
+    if not parts or not all(p in ORDER or p == "mod" for p in parts):
+        return value
+    return join_label(parts)
 
 
 def normalize_design(value: object) -> str:

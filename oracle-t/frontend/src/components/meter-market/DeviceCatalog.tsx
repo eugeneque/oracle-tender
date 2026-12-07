@@ -452,6 +452,21 @@ const DeviceRow = memo(function DeviceRow({
     ) : (
       <div className="min-w-[7rem] px-1.5 py-1 text-zinc-500">{value}</div>
     );
+  // Значение пришло от модификации: карандаш ячейки правит модификацию (все её обозначения), поэтому рядом —
+  // правка только этого обозначения (аналитик 07.12.2026: «пытаюсь исправить вручную — тянет „нет“ для всех W9»).
+  const inherited = (field: "smart_890" | "interface", value: string) => {
+    const onlyThis = editVariant(field);
+    return (
+      <div>
+        {cell(field, value)}
+        {onlyThis && (
+          <button type="button" className="px-1.5 text-[10px] text-zinc-600 hover:text-zinc-300" onClick={onlyThis} title={`Решение только для «${row.raw}»; карандаш выше меняет модификацию «${mod?.name ?? ""}» — все её обозначения`}>
+            только это обозначение
+          </button>
+        )}
+      </div>
+    );
+  };
   const yesNo = (value: boolean | null) => (value === null ? "нет данных" : value ? "да" : "нет");
   const design = row.design === null ? "нет данных" : DESIGN_LABEL[row.design] ?? row.design;
   return (
@@ -489,7 +504,7 @@ const DeviceRow = memo(function DeviceRow({
         ) : row.interface_by_variant ? (
           <VariantValue value={row.interface ?? "нет данных"} label={row.interface_source === "manual" ? "вручную" : "по коду"} note={row.interface_note} edit={editVariant("interface")} />
         ) : (
-          cell("interface", row.interface ?? "нет данных")
+          inherited("interface", row.interface ?? "нет данных")
         )}
         {row.interface_review && (
           <div className="px-1.5 text-[10px] text-amber-300" title={row.interface_review}>
@@ -504,7 +519,7 @@ const DeviceRow = memo(function DeviceRow({
         ) : row.smart_by_variant ? (
           <VariantValue value={yesNo(row.smart_890)} label={row.variant_smart_source === "manual" ? "вручную" : "по коду"} note={row.variant_smart_note} edit={editVariant("smart_890")} />
         ) : (
-          cell("smart_890", yesNo(row.smart_890))
+          inherited("smart_890", yesNo(row.smart_890))
         )}
       </td>
       <td className="px-4 py-3 text-right tabular-nums">{fmt(row.count)}</td>
