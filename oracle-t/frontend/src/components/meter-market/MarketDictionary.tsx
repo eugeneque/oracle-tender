@@ -13,7 +13,8 @@ import type {
 import { useAuth } from "../../context/useAuth";
 import { Button } from "../board/Button";
 import { Segmented } from "../board/Segmented";
-import { Banner, EmptyState } from "../board/Surface";
+import { EmptyState } from "../board/Surface";
+import { toast } from "../board/Feedback";
 import { Tabs } from "../board/Tabs";
 import { cx } from "../board/cx";
 import { CodeDictionary } from "./CodeDictionary";
@@ -44,16 +45,14 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
   const waiting = (status.proposals_pending ?? 0) + status.unmapped_variants + status.interface_review + status.new_types;
   const [tab, setTab] = useState<Tab>(() => (waiting > 0 ? "tasks" : "devices"));
   const isAdmin = useAuth().user?.role === "admin";
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  // 07.12.2026 (раздел 163): результат и ошибка — всплывающим сообщением в углу, а не баннером над таблицей,
+  // который сдвигал её вниз и оставался висеть.
   const report = useCallback((message: string) => {
-    setError(null);
-    setNotice(message);
+    toast(message);
     onChanged();
   }, [onChanged]);
   const fail = useCallback((err: unknown, fallback: string) => {
-    setNotice(null);
-    setError(err instanceof ApiError ? err.message : fallback);
+    toast(err instanceof ApiError ? err.message : fallback, "error");
   }, []);
   const props = { canEdit: status.can_edit, report, fail };
   const proposals = status.proposals_pending ?? 0;
@@ -82,8 +81,6 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
         }
       />
       {!status.can_edit && <p className="text-xs text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
-      {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
-      {notice && <Banner tone="success" onDismiss={() => setNotice(null)}>{notice}</Banner>}
       {tab === "tasks" && <Tasks status={status} {...props} />}
       {tab === "devices" && <DeviceCatalog {...props} />}
       {tab === "codes" && <CodeDictionary {...props} />}

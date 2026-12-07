@@ -1,14 +1,20 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import type { MarketModification } from "../../api/types";
+import { Button } from "../board/Button";
+import { DrawerBody, DrawerFooter } from "../board/Drawer";
+import { Checkbox, Field, Input, Select } from "../board/Field";
 
 /** Общие стили и форма модификации справочника «Рынка ПУ»: очередь «Разметить», справочник и детализация. */
 
-export const INPUT = "rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-sm text-zinc-200";
+// 07.12.2026 (раздел 163): размеры — как у компонентов BoardUI (`board/Button` sm и `board/Field`), чтобы экраны,
+// ещё не переведённые на компоненты, не отличались высотой: поле 36 px, кнопка 32 px.
+export const INPUT =
+  "h-9 rounded-[10px] border border-white/10 bg-white/[0.03] px-3 text-sm text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-indigo-400/60";
 export const BUTTON =
-  "inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-[13px] font-medium text-zinc-200 hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-40";
 export const PRIMARY =
-  "inline-flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40";
+  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-indigo-500 px-2.5 text-[13px] font-medium text-snow hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40";
 export const DESIGNS: { value: string; label: string }[] = [
   { value: "din", label: "DIN-рейка" },
   { value: "cabinet", label: "Шкафное" },
@@ -19,17 +25,33 @@ export const NO_RIGHT = "Справочник правят аналитик и �
 
 export type ModValues = Partial<Pick<MarketModification, "name" | "phase" | "design" | "interface" | "mpi_years" | "comment" | "in_rpp" | "score" | "rpp_included_at" | "smart_890">>;
 
+const SMART_OPTIONS = [
+  { id: "ai", label: "Решает ИИ" },
+  { id: "yes", label: "Да — интеллектуальный" },
+  { id: "no", label: "Нет — простейший" },
+];
+
+/**
+ * Форма модификации (раздел 163: на полях BoardUI). `layout="drawer"` — тело и подвал боковой панели прибора,
+ * кнопки внизу панели; `inline` — блок в очереди «Разметить».
+ */
 export function ModificationForm({
   initial,
   submitLabel,
   onSubmit,
   onCancel,
+  layout = "inline",
+  note,
 }: {
   initial: ModValues;
   submitLabel: string;
   onSubmit: (values: ModValues) => Promise<void>;
   onCancel: () => void;
+  layout?: "inline" | "drawer";
+  /** Одна строка над полями: что затронет правка. */
+  note?: string;
 }) {
+  const formId = useId();
   const [values, setValues] = useState<ModValues>({
     design: "nd",
     phase: "1ф",
@@ -39,79 +61,86 @@ export function ModificationForm({
   });
   const [busy, setBusy] = useState(false);
   const set = (patch: ModValues) => setValues((prev) => ({ ...prev, ...patch }));
-  return (
+  const fields = (
     <form
-      className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3 md:grid-cols-4"
+      id={formId}
+      className="grid grid-cols-2 gap-x-3 gap-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        await onSubmit(values);
-        setBusy(false);
+        try {
+          await onSubmit(values);
+        } finally {
+          setBusy(false);
+        }
       }}
     >
-      <label className="col-span-2 text-xs text-zinc-500">
-        Название
-        <input className={`${INPUT} mt-1 w-full`} value={values.name ?? ""} onChange={(e) => set({ name: e.target.value })} required />
-      </label>
-      <label className="text-xs text-zinc-500">
-        Тип ПУ
-        <select className={`${INPUT} mt-1 w-full`} value={values.phase ?? ""} onChange={(e) => set({ phase: e.target.value || null })}>
-          <option value="1ф" className="bg-zinc-900">1ф</option>
-          <option value="3ф" className="bg-zinc-900">3ф</option>
-        </select>
-      </label>
-      <label className="text-xs text-zinc-500">
-        Исполнение
-        <select className={`${INPUT} mt-1 w-full`} value={values.design ?? "nd"} onChange={(e) => set({ design: e.target.value })}>
-          {DESIGNS.map((d) => (
-            <option key={d.value} value={d.value} className="bg-zinc-900">{d.label}</option>
-          ))}
-        </select>
-      </label>
-      <label className="col-span-2 text-xs text-zinc-500">
-        Интерфейс
-        <input className={`${INPUT} mt-1 w-full`} placeholder="GSM и RS" value={values.interface ?? ""} onChange={(e) => set({ interface: e.target.value })} />
-      </label>
-      <label className="text-xs text-zinc-500">
-        МПИ, лет
-        <input className={`${INPUT} mt-1 w-full`} type="number" value={values.mpi_years ?? ""} onChange={(e) => set({ mpi_years: e.target.value ? Number(e.target.value) : null })} />
-      </label>
-      <label className="flex items-end gap-2 pb-2 text-xs text-zinc-400">
-        <input type="checkbox" className="h-4 w-4 accent-indigo-500" checked={!!values.in_rpp} onChange={(e) => set({ in_rpp: e.target.checked })} />
-        в РПП
-      </label>
-      <label className="text-xs text-zinc-500">
-        Соответствие ПП 890
-        <select
-          className={`${INPUT} mt-1 w-full`}
-          value={values.smart_890 === true ? "yes" : values.smart_890 === false ? "no" : ""}
-          onChange={(e) => set({ smart_890: e.target.value === "" ? null : e.target.value === "yes" })}
-        >
-          <option value="" className="bg-zinc-900">решает ИИ</option>
-          <option value="yes" className="bg-zinc-900">да (интеллектуальный)</option>
-          <option value="no" className="bg-zinc-900">нет (простейший)</option>
-        </select>
-      </label>
+      {note && <p className="col-span-2 text-xs text-zinc-500">{note}</p>}
+      <Field label="Название" className="col-span-2">
+        <Input value={values.name ?? ""} onChange={(e) => set({ name: e.target.value })} required />
+      </Field>
+      <Select
+        label="Тип ПУ"
+        value={values.phase ?? "1ф"}
+        onChange={(phase) => set({ phase })}
+        options={[
+          { id: "1ф", label: "1ф — однофазный" },
+          { id: "3ф", label: "3ф — трёхфазный" },
+        ]}
+      />
+      <Select label="Исполнение" value={values.design ?? "nd"} onChange={(design) => set({ design })} options={DESIGNS.map((d) => ({ id: d.value, label: d.label }))} />
+      <Field label="Интерфейс" className="col-span-2">
+        <Input placeholder="Например: RS, PLC" value={values.interface ?? ""} onChange={(e) => set({ interface: e.target.value })} />
+      </Field>
+      <Field label="МПИ, лет">
+        <Input type="number" value={values.mpi_years ?? ""} onChange={(e) => set({ mpi_years: e.target.value ? Number(e.target.value) : null })} />
+      </Field>
+      <Select
+        label="ПП 890"
+        value={values.smart_890 === true ? "yes" : values.smart_890 === false ? "no" : "ai"}
+        onChange={(v) => set({ smart_890: v === "ai" ? null : v === "yes" })}
+        options={SMART_OPTIONS}
+      />
+      <Checkbox className="col-span-2" isSelected={!!values.in_rpp} onChange={(in_rpp) => set({ in_rpp })}>
+        В реестре российской промышленной продукции (РПП)
+      </Checkbox>
       {values.in_rpp && (
         <>
-          <label className="text-xs text-zinc-500">
-            Баллы ПП 719
-            <input className={`${INPUT} mt-1 w-full`} type="number" value={values.score ?? ""} onChange={(e) => set({ score: e.target.value ? Number(e.target.value) : null })} />
-          </label>
-          <label className="text-xs text-zinc-500">
-            Внесено в РПП
-            <input className={`${INPUT} mt-1 w-full`} type="date" value={values.rpp_included_at ?? ""} onChange={(e) => set({ rpp_included_at: e.target.value || null })} />
-          </label>
+          <Field label="Баллы ПП 719">
+            <Input type="number" value={values.score ?? ""} onChange={(e) => set({ score: e.target.value ? Number(e.target.value) : null })} />
+          </Field>
+          <Field label="Внесено в РПП">
+            <Input type="date" value={values.rpp_included_at ?? ""} onChange={(e) => set({ rpp_included_at: e.target.value || null })} />
+          </Field>
         </>
       )}
-      <label className="col-span-2 text-xs text-zinc-500 md:col-span-4">
-        Дополнительно (в отчёт не идёт)
-        <input className={`${INPUT} mt-1 w-full`} value={values.comment ?? ""} onChange={(e) => set({ comment: e.target.value })} />
-      </label>
-      <div className="col-span-2 flex justify-end gap-2 md:col-span-4">
-        <button type="button" className={BUTTON} onClick={onCancel}>Отмена</button>
-        <button type="submit" className={PRIMARY} disabled={busy}>{submitLabel}</button>
-      </div>
+      <Field label="Комментарий" hint="В отчёт не идёт" className="col-span-2">
+        <Input value={values.comment ?? ""} onChange={(e) => set({ comment: e.target.value })} />
+      </Field>
+      {layout === "inline" && (
+        <div className="col-span-2 flex justify-end gap-2">
+          <Button variant="ghost" onClick={onCancel}>
+            Отмена
+          </Button>
+          <Button type="submit" variant="primary" busy={busy}>
+            {submitLabel}
+          </Button>
+        </div>
+      )}
     </form>
+  );
+  if (layout === "inline") return <div className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">{fields}</div>;
+  return (
+    <>
+      <DrawerBody>{fields}</DrawerBody>
+      <DrawerFooter>
+        <Button variant="ghost" onClick={onCancel} disabled={busy}>
+          Отмена
+        </Button>
+        <Button type="submit" form={formId} variant="primary" busy={busy}>
+          {submitLabel}
+        </Button>
+      </DrawerFooter>
+    </>
   );
 }

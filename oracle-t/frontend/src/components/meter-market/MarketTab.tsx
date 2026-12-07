@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../../api/client";
 import type { MarketStatus } from "../../api/types";
 import { formatDateTime } from "../../utils/format";
+import { FeedbackHost } from "../board/Feedback";
 import { MarketDictionary } from "./MarketDictionary";
 import { MarketReport } from "./MarketReport";
 import { ProposalPreviewHost } from "./ProposalPreview";
@@ -62,6 +63,7 @@ export function MarketTab({ view }: { view: "report" | "dictionary" }) {
         <MarketDictionary status={status} onChanged={load} />
       )}
       <ProposalPreviewHost canEdit={status.can_edit} />
+      <FeedbackHost />
     </div>
   );
 }
