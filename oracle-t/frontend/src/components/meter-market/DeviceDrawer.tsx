@@ -8,6 +8,8 @@ import { Button } from "../board/Button";
 import { Chip } from "../board/Chip";
 import type { ChipColor } from "../board/Chip";
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader, DrawerSection } from "../board/Drawer";
+import { confirmAction } from "../board/Feedback";
+import { Select } from "../board/Field";
 import { Banner } from "../board/Surface";
 import { DESIGNS, ModificationForm, NO_RIGHT } from "./ModificationForm";
 import { ValueEditor } from "./ValueEditor";
@@ -249,6 +251,7 @@ function DeviceView({
             <Term>Производитель</Term>
             <dd className="text-zinc-300">{row.manufacturer ?? "не указан"}</dd>
           </dl>
+          <TypeControls row={row} canEdit={canEdit} onChanged={onChanged} onError={onError} />
         </DrawerSection>
       </DrawerBody>
       <DrawerFooter className="justify-between">
@@ -266,6 +269,87 @@ function DeviceView({
         )}
       </DrawerFooter>
     </>
+  );
+}
+
+/**
+ * Решения по типу целиком (07.12.2026, раздел 163). С 27.11 включить/исключить тип можно было только у новых
+ * типов в «Задачах», а отметка «ПП 890 для всех модификаций» пропала из интерфейса — вернули их в карточку.
+ */
+function TypeControls({
+  row,
+  canEdit,
+  onChanged,
+  onError,
+}: {
+  row: MarketDeviceRow;
+  canEdit: boolean;
+  onChanged: (message: string) => void;
+  onError: (err: unknown, fallback: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const run = async (action: () => Promise<string | null>) => {
+    setBusy(true);
+    try {
+      const message = await action();
+      if (message) onChanged(message);
+    } catch (err) {
+      onError(err, "Не удалось сохранить решение по типу");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setReview = (status: MarketType["review_status"]) =>
+    run(async () => {
+      if (status === row.review_status) return null;
+      const done = await withReason(`Почему меняете решение по типу ${row.mit_number}?`, (reason) =>
+        api.patch(`/meter-market/types/${row.type_id}`, { review_status: status, ...reason }),
+      );
+      return done === null ? null : `${row.mit_number}: ${REVIEW_LABEL[status]}`;
+    });
+  const setTypeSmart = (value: "yes" | "no" | "reset") =>
+    run(async () => {
+      const smart = value === "reset" ? null : value === "yes";
+      const ok = await confirmAction({
+        title: value === "reset" ? "Снять ручные решения ПП 890 у всего типа?" : `Отметить все модификации ${row.mit_number}: ${value === "yes" ? "соответствуют" : "не соответствуют"} ПП 890?`,
+        description:
+          value === "reset"
+            ? "У модификаций типа снова будет оценка ИИ. Решения по отдельным обозначениям останутся."
+            : "Решение ляжет на каждую модификацию типа как ручное. Решения по отдельным обозначениям главнее и останутся.",
+        confirmLabel: value === "reset" ? "Снять" : "Отметить",
+      });
+      if (!ok) return null;
+      const result = await withReason(`Почему меняете ПП 890 всего типа ${row.mit_number}?`, (reason) =>
+        api.post<{ changed: number }>(`/meter-market/types/${row.type_id}/smart`, { smart_890: smart, ...reason }),
+      );
+      return result === null ? null : `${row.mit_number}: ПП 890 изменён у модификаций — ${fmt(result.changed)}`;
+    });
+  return (
+    <div className="mt-4 grid gap-3 sm:grid-cols-2">
+      <Select
+        label="В отчёте"
+        isDisabled={!canEdit || busy}
+        value={row.review_status}
+        onChange={(v) => void setReview(v)}
+        options={[
+          { id: "included", label: "Включён в отчёт" },
+          { id: "excluded", label: "Исключён из отчёта" },
+          { id: "new", label: "На решении" },
+        ]}
+      />
+      <Select<"yes" | "no" | "reset">
+        label="ПП 890 всех модификаций"
+        isDisabled={!canEdit || busy}
+        placeholder="Не менять"
+        value={null}
+        onChange={(v) => void setTypeSmart(v)}
+        options={[
+          { id: "yes", label: "Все соответствуют" },
+          { id: "no", label: "Все не соответствуют" },
+          { id: "reset", label: "Снять ручные — решает ИИ" },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -335,6 +419,12 @@ function AttributeRow({
       {basis && (pending || unresolved || source === "ai") && <p className="mt-1.5 whitespace-pre-line pl-[6.75rem] text-xs leading-relaxed text-zinc-500">{basis}</p>}
       {review && (
         <p className="mt-1.5 pl-[6.75rem] text-xs text-amber-300">На согласовании: {review}</p>
+      )}
+      {/* Значение по коду в обозначении главнее модификации — форма модификации его не поменяет; объясняем, где править. */}
+      {source === "code" && !edit && (
+        <p className="mt-1.5 pl-[6.75rem] text-xs text-zinc-500">
+          {note ? `${note}. ` : ""}По коду в обозначении — меняется в «Расшифровке кодов» типа.
+        </p>
       )}
       {pending && canEdit && modificationId !== null && (
         <div className="mt-2 flex gap-2 pl-[6.75rem]">

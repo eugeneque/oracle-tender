@@ -21,7 +21,7 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.models.meter_market import MeterMarketEdit
+from app.models.meter_market import DESIGN_LABELS, MeterMarketEdit
 
 # Вид ошибки — что именно система сделала не так. Подписи — для окна правки и выгрузки.
 REASON_KINDS: dict[str, str] = {
@@ -237,6 +237,9 @@ def _value(field: str, value: Any) -> str:
         return "—"
     if field == "smart_890" or isinstance(value, bool):
         return "да" if value else "нет"
+    if field == "design":
+        # В журнале — словами, как в интерфейсе: «шкафное», а не «cabinet» (07.12.2026, раздел 163).
+        return "не определено" if value == "nd" else DESIGN_LABELS.get(value, str(value))
     return str(value)
 
 
