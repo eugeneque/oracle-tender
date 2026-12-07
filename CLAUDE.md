@@ -119,8 +119,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   запись сверху** (`new` / `improved` / `fixed`, дата ISO). `content/homeSlides.ts` — плитки
   «Что нового?» для крупных нововведений.
 - Дизайн-система — скилл `oracle-t-design` (стиль Apple, Inter, монохром + один акцент).
-- `components/board/` — компоненты BoardUI (MIT), перенесённые под React 18/TW3: Button, Modal, Tabs, Segmented,
-  Chip, Card/StatCard/Banner, SearchField; на них — раздел «Аналитика → Рынок ПУ» (раздел 162).
+- `components/board/` — компоненты BoardUI (MIT), перенесённые под React 18/TW3: Button, Modal, Drawer, Tabs,
+  Segmented, Chip, Card/StatCard/Banner, SearchField, Field (Input/Select/Checkbox/InfoTip), Table (+Pagination,
+  SelectionBar), Feedback (`toast`, `confirmAction`); на них — весь раздел «Аналитика» (разделы 162–163):
+  таблица для выбора, правка — в боковой панели. Окно поверх `Drawer` — только `board/Modal` (react-aria держит фокус).
 
 ## Отбор тендеров (частый источник багов)
 
