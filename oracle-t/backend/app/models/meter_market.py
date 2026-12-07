@@ -43,7 +43,7 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -439,3 +439,39 @@ class MeterMarketScoreThreshold(Base):
 
     year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     min_score: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class MeterMarketEdit(Base):
+    """Журнал правок аналитика в «Рынке ПУ» с причинами (07.12.2026, раздел 160).
+
+    Аналитик заполняет справочник сама, а ИИ-разметка ей «не понравилась»: чтобы разметка училась на её
+    решениях, каждая правка уже заполненного значения пишется сюда — было/стало, кто поставил прежнее значение
+    (ИИ, правило по коду, импорт, сама аналитик) и с каким объяснением, причина и вид ошибки. Записи идут
+    примерами в запросы ИИ-разметки того же типа (`meter_market_edits.lessons_block`) и выгружаются для
+    разбора и обучения (`/meter-market/edits/export`).
+    """
+
+    __tablename__ = "meter_market_edits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+    user_id: Mapped[object | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # variant_smart | variant_interface | variant_map | modification | modification_create | code_entry_add |
+    # code_entry_edit | code_entry_delete | type | attribute_confirm | attribute_reject
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    type_id: Mapped[int | None] = mapped_column(
+        ForeignKey("meter_market_types.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    modification_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    variant_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Только изменившиеся поля: {"smart_890": {"before": …, "after": …, "source": "rule", "note": "…"}}
+    changes: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Обозначение, модификация, тип, производитель, поверок — чтобы пример читался без базы.
+    context: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+

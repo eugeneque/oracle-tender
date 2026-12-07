@@ -8,6 +8,7 @@ import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
 import { Panel } from "./common";
 import { fmt } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
+import { withReason } from "./reasonPrompt";
 
 interface Props {
   canEdit: boolean;
@@ -30,7 +31,9 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
   const allSelected = ids.length > 0 && ids.every((id) => selected.has(id));
   const decide = async (type: MarketType, status: MarketType["review_status"]) => {
     try {
-      await api.patch(`/meter-market/types/${type.id}`, { review_status: status });
+      const done = await withReason(`Почему меняете решение по типу ${type.mit_number}?`, (reason) =>
+        api.patch(`/meter-market/types/${type.id}`, { review_status: status, ...reason }));
+      if (done === null) return;
       report(`${type.mit_number}: ${status === "included" ? "включён в отчёт" : status === "excluded" ? "исключён из отчёта" : "возвращён на решение"}`);
       load();
     } catch (err) {

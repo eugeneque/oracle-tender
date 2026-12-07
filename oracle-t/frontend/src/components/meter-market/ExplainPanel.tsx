@@ -6,6 +6,7 @@ import type { MarketExplain, MarketExplainPosition, MarketSample } from "../../a
 import { fmt } from "./format";
 import { InterfaceChoice } from "./InterfaceReview";
 import { VariantMapper } from "./VariantMapper";
+import { withReason } from "./reasonPrompt";
 
 /**
  * Детализация итогового числа «Рынка ПУ» (замечания 09.11.2026).
@@ -391,7 +392,10 @@ function PositionDetails({
     setSmartBusy(true);
     setRemapError(null);
     try {
-      await api.put(`/meter-market/variants/${p.variant_id}/smart`, { smart_890: value });
+      const variantId = p.variant_id;
+      const done = await withReason("Почему меняете ПП 890 обозначения?", (reason) =>
+        api.put(`/meter-market/variants/${variantId}/smart`, { smart_890: value, ...reason }));
+      if (done === null) return;
       onRemapped(
         value === null
           ? `ПП 890 для «${p.raw}» — ручное решение снято`

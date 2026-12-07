@@ -7,13 +7,23 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 
-class VariantMapIn(BaseModel):
+class EditReason(BaseModel):
+    """Причина правки (раздел 160): без неё не сохраняется правка уже заполненного значения."""
+
+    reason: str | None = Field(default=None, max_length=2000)
+    reason_kind: str | None = Field(default=None, max_length=20)
+
+
+REASON_FIELDS = {"reason", "reason_kind"}
+
+
+class VariantMapIn(EditReason):
     modification_id: int | None = None
     # Свести туда же неразмеченные написания того же типа с тем же ключом нормализации.
     apply_same_key: bool = True
 
 
-class ModificationIn(BaseModel):
+class ModificationIn(EditReason):
     name: str | None = None
     phase: str | None = None
     design: str | None = None
@@ -32,7 +42,7 @@ class ModificationFromVariantIn(ModificationIn):
     variant_id: int
 
 
-class TypeIn(BaseModel):
+class TypeIn(EditReason):
     review_status: str | None = None
     manufacturer_id: int | None = None
     cert_valid_to: date | None = None
@@ -50,18 +60,18 @@ class TypeCreateIn(BaseModel):
     title: str | None = Field(default=None, max_length=2000)
 
 
-class CodeEntryIn(BaseModel):
+class CodeEntryIn(EditReason):
     code: str = Field(min_length=1, max_length=100)
     meaning: str = Field(min_length=1, max_length=2000)
 
 
-class VariantInterfaceIn(BaseModel):
+class VariantInterfaceIn(EditReason):
     """Интерфейс написания от аналитика («RS, ZigBee», «н/д»); null — снять и вернуть таблицу кодов типа."""
 
     interface: str | None = Field(default=None, max_length=255)
 
 
-class VariantSmartIn(BaseModel):
+class VariantSmartIn(EditReason):
     """Ручное решение ПП 890 по написанию; null — снять и вернуть правило/решение модификации."""
 
     smart_890: bool | None = None
@@ -79,7 +89,7 @@ class TypesMarkupIn(BaseModel):
     cell_mode: bool = True
 
 
-class TypeSmartIn(BaseModel):
+class TypeSmartIn(EditReason):
     """Ручная отметка ПП 890 всем модификациям типа; null — снять ручные отметки."""
 
     smart_890: bool | None = None

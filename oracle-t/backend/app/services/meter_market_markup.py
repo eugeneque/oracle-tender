@@ -64,6 +64,7 @@ from app.services.ai_provider_service import AiNotConfiguredError, AiQuotaExceed
 from app.services import meter_market_rules as rules
 from app.services.meter_market_dictionary import code_entries as load_code_entries, remap_auto
 from app.services import meter_market_characteristics as characteristics
+from app.services import meter_market_edits as edits
 from app.services.meter_market_normalize import modification_key, normalize_interface
 
 CHUNK = 8  # Qwen обрывал JSON с доказательствами на 40 написаниях (28.11.2026, журнал 00:27)
@@ -188,6 +189,16 @@ mpi_years — целое число лет; smart_890 — "yes", "no" или "un
 Если уверенности нет — confidence low и value пустым. Не выдумывай коды и номера листов.
 """
 
+# Правки аналитика (раздел 160): её решения с причинами идут в запрос блоком «ПРАВКИ АНАЛИТИКА».
+_LESSONS_RULE = """
+Если дан блок «ПРАВКИ АНАЛИТИКА» — это решения человека, исправлявшего прежнюю разметку, с причинами.
+Они главнее описания типа и твоих знаний: для похожих написаний поступай так же и не повторяй
+исправленных ошибок. Сами примеры не размечай — размечай только перечисленные написания/ячейки.
+"""
+SYSTEM_PROMPT += _LESSONS_RULE
+MAPPING_SYSTEM_PROMPT += _LESSONS_RULE
+CELL_SYSTEM_PROMPT += _LESSONS_RULE
+
 CELL_FIELDS = ("phase", "design", "interface", "mpi_years", "smart_890")
 CELL_TASKS_LIMIT = 2  # одна-две ячейки: ответ с обоснованием не должен превращаться в сотни токенов рассуждений
 CELL_EVIDENCE_LIMIT = 1
@@ -212,6 +223,7 @@ def _user_text(
     spellings: list[dict[str, Any]],
     description: str | None,
     code_entries: list[dict[str, Any]] | None = None,
+    lessons: str | None = None,
 ) -> str:
     lines = [f"Тип СИ: {meter_type.mit_number}"]
     if code_entries:
@@ -243,6 +255,8 @@ def _user_text(
         + (f"; сейчас: {current[s['current']]}" if s.get("current") in current else "")
         for s in spellings
     ]
+    if lessons:  # правки аналитика с причинами (раздел 160) — до описания типа: они главнее него
+        lines += ["", lessons]
     lines += ["", "Фрагмент «Описания типа» (ФГИС «Аршин»):", description or "не загружено — суди по обозначению и знаниям о линейке."]
     return "\n".join(lines)
 
@@ -463,6 +477,7 @@ def _cell_user_text(
     tasks: list[dict[str, Any]],
     description: str | None,
     code_entries: list[dict[str, Any]] | None = None,
+    lessons: str | None = None,
 ) -> str:
     """Только недостающие ячейки и контекст для них, без запроса полной строки."""
 
@@ -470,7 +485,7 @@ def _cell_user_text(
     modifications = [mod for mod in modifications if mod.id in needed]
     unique_spellings = list({task["spelling"]["id"]: task["spelling"] for task in tasks}.values())
     excerpt = characteristics.relevant_description(description, max_chars=CELL_DESCRIPTION_CHARS) if description else None
-    text = _user_text(meter_type, modifications, unique_spellings, excerpt, code_entries)
+    text = _user_text(meter_type, modifications, unique_spellings, excerpt, code_entries, lessons)
     fields = sorted({task["field"] for task in tasks})
     current = {mod.id: mod.name for mod in modifications}
     lines = [text, "", f"Заполни ТОЛЬКО эти ячейки: {', '.join(fields)}", "Ячейки (id; field; написание; модификация):"]
@@ -685,6 +700,7 @@ def markup_type(
 ) -> dict[str, int]:
     stats = {"mapped": 0, "created": 0, "skipped": 0, "corrected": 0, "failed": 0, "script": 0}
     manual_codes = load_code_entries(db, meter_type.id)
+    lessons = edits.lessons_block(db, meter_type.id)  # правки аналитика с причинами (раздел 160)
     has_manual_codes = bool(manual_codes)
     script_recheck = recheck and not cell_mode
     stats["mapped"] += remap_auto(db, meter_type.id)
@@ -730,7 +746,7 @@ def markup_type(
                     mapping_answer = run_structured(
                         db,
                         system_prompt=MAPPING_SYSTEM_PROMPT,
-                        user_text=_user_text(meter_type, list(mods), unmapped, description, manual_codes),
+                        user_text=_user_text(meter_type, list(mods), unmapped, description, manual_codes, lessons),
                         response_model=MappingAnswer,
                         temperature=0.0,
                         max_output_tokens=4_000,
@@ -752,7 +768,7 @@ def markup_type(
                     cell_answer = run_structured(
                         db,
                         system_prompt=CELL_SYSTEM_PROMPT,
-                        user_text=_cell_user_text(meter_type, list(mods), task_chunk, description, manual_codes),
+                        user_text=_cell_user_text(meter_type, list(mods), task_chunk, description, manual_codes, lessons),
                         response_model=CellAnswer,
                         temperature=0.0,
                         max_output_tokens=CELL_MAX_OUTPUT_TOKENS,
@@ -766,7 +782,7 @@ def markup_type(
                 answer = run_structured(
                     db,
                     system_prompt=SYSTEM_PROMPT,
-                    user_text=_user_text(meter_type, list(mods), chunk, description, manual_codes),
+                    user_text=_user_text(meter_type, list(mods), chunk, description, manual_codes, lessons),
                     response_model=MarkupAnswer,
                     temperature=0.0,
                     fallback_on_length=True,

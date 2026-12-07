@@ -5,6 +5,7 @@ import type { MarketInterfaceReviewItem, MarketType } from "../../api/types";
 import { Panel } from "./common";
 import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
 import { fmt } from "./format";
+import { withReason } from "./reasonPrompt";
 
 /**
  * Интерфейс по коду в написании (23.11.2026, раздел 122 ARCHITECTURE.md). Аналитик: «надо, чтобы интерфейсы
@@ -42,9 +43,12 @@ export function InterfaceChoice({
   const save = async (next: string | null) => {
     setBusy(true);
     try {
-      const result = await api.put<{ interface: string | null; review: string | null }>(`/meter-market/variants/${variantId}/interface`, {
-        interface: next,
-      });
+      const result = await withReason(`Почему интерфейс «${raw}» другой?`, (reason) =>
+        api.put<{ interface: string | null; review: string | null }>(`/meter-market/variants/${variantId}/interface`, {
+          interface: next,
+          ...reason,
+        }));
+      if (result === null) return;
       onDone(
         next === null
           ? `Интерфейс «${raw}» — решение снято${result.review ? ", снова на согласовании" : ""}`
@@ -177,7 +181,9 @@ export function InterfaceCodes({
   const save = async () => {
     setBusy(true);
     try {
-      await api.patch(`/meter-market/types/${type.id}`, { interface_codes: value });
+      const done = await withReason(`Почему меняете таблицу кодов ${type.mit_number}?`, (reason) =>
+        api.patch(`/meter-market/types/${type.id}`, { interface_codes: value, ...reason }));
+      if (done === null) return;
       report(`Таблица кодов интерфейсов ${type.mit_number} сохранена — интерфейсы написаний пересчитаны`);
       onSaved();
     } catch (err) {

@@ -51,6 +51,7 @@ from app.models.job import BackgroundJob, JobKind, JobStatus
 from app.models.log import Log
 from app.models.meter_market import (
     MeterMarketCodeEntry,
+    MeterMarketEdit,
     MeterMarketGroup,
     MeterMarketGroupMember,
     MeterMarketLoad,
@@ -121,6 +122,7 @@ __all__ = [
     "MeterMarketGroupMember",
     "MeterMarketLoad",
     "MeterMarketManufacturer",
+    "MeterMarketEdit",
     "MeterMarketModification",
     "MeterMarketOrg",
     "MeterMarketScoreThreshold",

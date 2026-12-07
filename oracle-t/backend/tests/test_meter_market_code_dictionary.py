@@ -63,11 +63,23 @@ def test_type_and_code_entries_crud_with_permissions(client, admin_token):
 
     entries = client.get(entry_url, headers=editor)
     assert entries.status_code == 200 and entries.json()[0]["meaning"] == "NB-IoT и RS-485"
+    # правка заполненного значения без причины не сохраняется (раздел 160)
+    refused = client.put(f"/meter-market/code-entries/{entry_id}", json={"code": "G3E", "meaning": "NB-IoT"}, headers=editor)
+    assert refused.status_code == 422 and "почему" in refused.json()["detail"]
+    assert client.get(entry_url, headers=editor).json()[0]["meaning"] == "NB-IoT и RS-485"
     changed = client.put(
-        f"/meter-market/code-entries/{entry_id}", json={"code": "G3E", "meaning": "NB-IoT"}, headers=editor
+        f"/meter-market/code-entries/{entry_id}",
+        json={"code": "G3E", "meaning": "NB-IoT", "reason": "RS-485 в G3E нет по РЭ", "reason_kind": "source"},
+        headers=editor,
     )
     assert changed.status_code == 200 and changed.json()["meaning"] == "NB-IoT"
-    assert client.delete(f"/meter-market/code-entries/{entry_id}", headers=editor).status_code == 200
+    assert client.delete(f"/meter-market/code-entries/{entry_id}", headers=editor).status_code == 422
+    assert client.delete(f"/meter-market/code-entries/{entry_id}", params={"reason": "такого кода нет"}, headers=editor).status_code == 200
+    journal = client.get(f"/meter-market/edits?type_id={type_id}", headers={"Authorization": f"Bearer {admin_token}"}).json()
+    assert [i["action"] for i in journal["items"]] == ["code_entry_delete", "code_entry_edit", "code_entry_add"]
+    assert journal["items"][1]["changes"]["meaning"] == {"before": "NB-IoT и RS-485", "after": "NB-IoT"}
+    assert journal["items"][1]["reason_kind"] == "source"
+    assert client.get("/meter-market/edits", headers=editor).status_code == 403  # журнал — только администратору
     assert client.get(entry_url, headers=editor).json() == []
     with SessionLocal() as session:
         session.execute(text("DELETE FROM meter_market_types WHERE id = :i"), {"i": type_id})

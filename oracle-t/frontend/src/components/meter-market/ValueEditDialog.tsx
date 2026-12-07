@@ -5,6 +5,9 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../../api/client";
 import type { MarketEditScope, MarketEditScopeVariant } from "../../api/types";
 import { dialogVariants, scrimVariants } from "../../utils/motion";
+import { ReasonFields } from "./EditReason";
+import { reasonReady, withReason } from "./reasonPrompt";
+import type { EditReasonValue } from "./reasonPrompt";
 import { BUTTON, PRIMARY } from "./ModificationForm";
 import { fmt } from "./format";
 
@@ -96,6 +99,8 @@ export function ValueEditDialog({
   const [noInterface, setNoInterface] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Причина правки (раздел 160): обязательна, если меняется уже заполненное значение (ИИ, правило по коду, импорт).
+  const [reason, setReason] = useState<EditReasonValue>({ reason: "", reason_kind: null });
 
   useEffect(() => {
     let alive = true;
@@ -147,17 +152,28 @@ export function ValueEditDialog({
     : [];
   const variantSeparate = scope?.variant.pick === "v" && scope.variant.own_source === "manual";
   const needsConfirm = target === "modification" && (overriddenRules.length > 0 || following.length > 1);
+  const before = target === "variant" ? scope?.variant.own_value : scope?.modification?.value;
+  const reasonRequired = before !== null && before !== undefined && before !== "" && before !== NO_INTERFACE;
+  const reasonBody = reasonReady(reason) ? { reason: reason.reason.trim(), reason_kind: reason.reason_kind } : {};
+  // Своя причина из окна; если сервер всё же попросит (значение успели заполнить) — спросит отдельным окном.
+  const send = (title: string, call: (body: object) => Promise<unknown>) =>
+    withReason(title, (asked) => call(asked ?? reasonBody));
 
   const save = async () => {
     if (!scope || !valueChosen) return;
     setBusy(true);
     try {
       if (target === "variant") {
-        await api.put(`/meter-market/variants/${variantId}/${field === "smart_890" ? "smart" : "interface"}`,
-          field === "smart_890" ? { smart_890: newValue } : { interface: newValue });
+        const done = await send(`Почему меняете ${label}?`, (body) =>
+          api.put(`/meter-market/variants/${variantId}/${field === "smart_890" ? "smart" : "interface"}`,
+            { ...(field === "smart_890" ? { smart_890: newValue } : { interface: newValue }), ...body }));
+        if (done === null) return;
         onDone(`${label} «${scope.variant.raw}» — ${show(field, newValue)} (только это обозначение)`);
       } else if (scope.modification) {
-        await api.patch(`/meter-market/modifications/${scope.modification.id}`, { [field]: newValue });
+        const modificationId = scope.modification.id;
+        const done = await send(`Почему меняете ${label} модификации?`, (body) =>
+          api.patch(`/meter-market/modifications/${modificationId}`, { [field]: newValue, ...body }));
+        if (done === null) return;
         onDone(`${label} модификации «${scope.modification.name}» — ${show(field, newValue)}; изменилось обозначений: ${following.length}`);
       }
       onClose();
@@ -172,8 +188,10 @@ export function ValueEditDialog({
     if (!scope) return;
     setBusy(true);
     try {
-      await api.put(`/meter-market/variants/${variantId}/${field === "smart_890" ? "smart" : "interface"}`,
-        field === "smart_890" ? { smart_890: null } : { interface: null });
+      const done = await send("Почему снимаете решение?", (body) =>
+        api.put(`/meter-market/variants/${variantId}/${field === "smart_890" ? "smart" : "interface"}`,
+          { ...(field === "smart_890" ? { smart_890: null } : { interface: null }), ...body }));
+      if (done === null) return;
       onDone(`${label} «${scope.variant.raw}»: решение у обозначения снято — значение снова по коду или от модификации`);
       onClose();
     } catch (err) {
@@ -187,7 +205,10 @@ export function ValueEditDialog({
     if (!scope?.modification) return;
     setBusy(true);
     try {
-      await api.patch(`/meter-market/modifications/${scope.modification.id}`, { smart_890: null });
+      const modificationId = scope.modification.id;
+      const done = await send("Почему снимаете решение модификации?", (body) =>
+        api.patch(`/meter-market/modifications/${modificationId}`, { smart_890: null, ...body }));
+      if (done === null) return;
       onDone(`ПП 890 модификации «${scope.modification.name}»: ручное решение снято — у обозначений снова правило по коду или оценка ИИ`);
       onClose();
     } catch (err) {
@@ -430,7 +451,17 @@ export function ValueEditDialog({
               </section>
             )}
 
-            {/* 5. Снять решения */}
+            {/* 5. Причина — в журнал правок и подсказкой ИИ (раздел 160) */}
+            <ReasonFields
+              value={reason}
+              onChange={setReason}
+              required={reasonRequired}
+              hint={reasonRequired
+                ? "Сейчас здесь значение, которое поставила система или вы раньше: без причины правка не сохранится. Причина попадёт в журнал и станет подсказкой ИИ для похожих обозначений."
+                : undefined}
+            />
+
+            {/* 6. Снять решения */}
             {(variantSeparate || (field === "smart_890" && scope.modification?.manual)) && (
               <section className="rounded-lg border border-white/[0.06] p-3">
                 <h3 className="mb-1 text-xs font-medium text-zinc-400">Вернуть автоматическое значение</h3>
@@ -464,7 +495,7 @@ export function ValueEditDialog({
             <button
               type="button"
               className={PRIMARY}
-              disabled={busy || !scope || !valueChosen || (target === "modification" && (!scope.modification || (needsConfirm && !confirmed)))}
+              disabled={busy || !scope || !valueChosen || (reasonRequired && !reasonReady(reason)) || (target === "modification" && (!scope.modification || (needsConfirm && !confirmed)))}
               onClick={() => void save()}
             >
               {busy ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}

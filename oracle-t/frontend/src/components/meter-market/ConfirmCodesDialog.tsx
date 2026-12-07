@@ -5,6 +5,9 @@ import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import type { MarketCodePreview, MarketType } from "../../api/types";
 import { dialogVariants, scrimVariants } from "../../utils/motion";
+import { ReasonFields } from "./EditReason";
+import { reasonReady, withReason } from "./reasonPrompt";
+import type { EditReasonValue } from "./reasonPrompt";
 import { BUTTON, PRIMARY } from "./ModificationForm";
 import { fmt } from "./format";
 
@@ -33,6 +36,7 @@ export function ConfirmCodesDialog({
   const { conflicts } = preview;
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [reason, setReason] = useState<EditReasonValue>({ reason: "", reason_kind: null });
   const needsCheck = target && conflicts.variants > 0;
 
   useEffect(() => {
@@ -46,7 +50,13 @@ export function ConfirmCodesDialog({
   const save = async () => {
     setBusy(true);
     try {
-      await api.patch(`/meter-market/types/${type.id}`, { codes_confirmed: target });
+      const body = reasonReady(reason) ? { reason: reason.reason.trim(), reason_kind: reason.reason_kind } : {};
+      const done = await withReason(target ? "Почему отмечаете расшифровку проверенной?" : "Почему снимаете отметку?", (asked) =>
+        api.patch(`/meter-market/types/${type.id}`, { codes_confirmed: target, ...(asked ?? body) }));
+      if (done === null) {
+        setBusy(false);
+        return;
+      }
       await onSaved(target);
     } catch (err) {
       fail(err, "Не удалось сохранить отметку");
@@ -146,6 +156,15 @@ export function ConfirmCodesDialog({
             )}
           </section>
 
+          <ReasonFields
+            value={reason}
+            onChange={setReason}
+            required
+            hint={target
+              ? "Например: «сверила коды с РЭ 2024 г., G4 — NB-IoT» — это объяснение увидит и ИИ при разметке."
+              : "Что в расшифровке оказалось неверным — это увидит и ИИ при разметке."}
+          />
+
           {needsCheck && (
             <label className="flex items-start gap-2 rounded-lg border border-amber-500/20 bg-amber-500/[0.05] p-3 text-xs text-amber-100">
               <input type="checkbox" className="mt-0.5" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
@@ -161,7 +180,7 @@ export function ConfirmCodesDialog({
           <button type="button" className={BUTTON} onClick={onClose} disabled={busy}>
             Отмена
           </button>
-          <button type="button" className={PRIMARY} onClick={() => void save()} disabled={busy || (needsCheck && !checked)}>
+          <button type="button" className={PRIMARY} onClick={() => void save()} disabled={busy || (needsCheck && !checked) || !reasonReady(reason)}>
             {busy && <Loader2 size={13} className="animate-spin" />}
             {target ? "Отметить проверенной" : "Снять отметку"}
           </button>

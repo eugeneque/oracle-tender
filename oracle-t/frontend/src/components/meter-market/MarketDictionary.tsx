@@ -9,7 +9,9 @@ import type {
   MarketUnmappedItem,
 } from "../../api/types";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { useAuth } from "../../context/useAuth";
 import { CodeDictionary } from "./CodeDictionary";
+import { EditJournal } from "./EditJournal";
 import { DeviceCatalog } from "./DeviceCatalog";
 import { NewTypesTable } from "./NewTypesTable";
 import { Panel } from "./common";
@@ -25,11 +27,13 @@ import { fmt } from "./format";
  * правки всё видно, но кнопки неактивны с подсказкой.
  */
 
-type Tab = "unmapped" | "review" | "new" | "types" | "codes" | "groups" | "thresholds" | "import";
+type Tab = "unmapped" | "review" | "new" | "types" | "codes" | "groups" | "thresholds" | "import" | "journal";
 
 
 export function MarketDictionary({ status, onChanged }: { status: MarketStatus; onChanged: () => void }) {
   const [tab, setTab] = useState<Tab>("unmapped");
+  // Журнал правок с причинами (раздел 160) — администратору.
+  const isAdmin = useAuth().user?.role === "admin";
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const report = (message: string) => {
@@ -57,6 +61,7 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
           { value: "groups", label: "Группы компаний" },
           { value: "thresholds", label: "Пороги баллов" },
           { value: "import", label: "Импорт" },
+          ...(isAdmin ? [{ value: "journal" as Tab, label: "Журнал правок" }] : []),
         ]}
       />
       {!status.can_edit && <p className="text-xs text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
@@ -72,6 +77,7 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
       {tab === "groups" && <Groups {...props} />}
       {tab === "thresholds" && <Thresholds {...props} status={status} />}
       {tab === "import" && <Import {...props} />}
+      {tab === "journal" && isAdmin && <EditJournal fail={fail} />}
     </div>
   );
 }

@@ -14,6 +14,7 @@ import { fmt } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
 import { ValueEditDialog } from "./ValueEditDialog";
 import type { EditField } from "./ValueEditDialog";
+import { withReason } from "./reasonPrompt";
 
 const DESIGN_LABEL = Object.fromEntries(DESIGNS.map((d) => [d.value, d.label]));
 const REVIEW_LABEL: Record<MarketType["review_status"], string> = { new: "на решении", included: "в отчёте", excluded: "не в отчёте" };
@@ -304,7 +305,9 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
                             <ModificationForm initial={row.modification} submitLabel="Сохранить" onCancel={() => setEditing(null)} onSubmit={async (values) => {
                               const modificationId = row.modification!.id;
                               try {
-                                await api.patch(`/meter-market/modifications/${modificationId}`, values);
+                                const done = await withReason(`Почему меняете модификацию «${values.name}»?`, (reason) =>
+                                  api.patch(`/meter-market/modifications/${modificationId}`, { ...values, ...reason }));
+                                if (done === null) return;
                                 setEditing(null);
                                 report(`«${values.name}» сохранена`);
                                 load();

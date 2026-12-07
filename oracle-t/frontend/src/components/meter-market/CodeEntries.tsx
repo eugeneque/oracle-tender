@@ -6,6 +6,7 @@ import type { FormEvent, KeyboardEvent } from "react";
 import { api } from "../../api/client";
 import type { MarketCodeEntry, MarketCodePreview, MarketType } from "../../api/types";
 import { ConfirmCodesDialog } from "./ConfirmCodesDialog";
+import { reasonQuery, withReason } from "./reasonPrompt";
 import { fmt } from "./format";
 import { BUTTON, INPUT, PRIMARY } from "./ModificationForm";
 
@@ -116,7 +117,9 @@ export function CodeEntries({
     if (busy || !editing || !filled(editing)) return;
     setBusy(true);
     try {
-      await api.put(`/meter-market/code-entries/${editing.id}`, { code: editing.code, meaning: editing.meaning });
+      const done = await withReason(`Почему меняете расшифровку ${editing.code.trim()}?`, (reason) =>
+        api.put(`/meter-market/code-entries/${editing.id}`, { code: editing.code, meaning: editing.meaning, ...reason }));
+      if (done === null) return;
       await Promise.all([load(), onChanged()]);
       setEditing(null);
       report(`Расшифровка ${editing.code.trim()} изменена`);
@@ -140,7 +143,9 @@ export function CodeEntries({
   const remove = async (entry: MarketCodeEntry) => {
     if (!window.confirm(`Удалить расшифровку ${entry.code}?`)) return;
     try {
-      await api.delete(`/meter-market/code-entries/${entry.id}`);
+      const done = await withReason(`Почему удаляете расшифровку ${entry.code}?`, (reason) =>
+        api.delete(`/meter-market/code-entries/${entry.id}${reasonQuery(reason)}`));
+      if (done === null) return;
       await Promise.all([load(), onChanged()]);
       report(`Расшифровка ${entry.code} удалена`);
     } catch (err) {

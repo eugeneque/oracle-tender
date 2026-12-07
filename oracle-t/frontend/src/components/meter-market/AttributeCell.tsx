@@ -3,6 +3,7 @@ import { Check, Pencil, X } from "lucide-react";
 import { ApiError, api } from "../../api/client";
 import type { MarketAttributeMetadata } from "../../api/types";
 import { BUTTON } from "./ModificationForm";
+import { withReason } from "./reasonPrompt";
 
 const SOURCE = { script: "скрипт", ai: "ИИ", manual: "вручную", import: "Excel" } as const;
 
@@ -31,7 +32,9 @@ export function AttributeCell({
   const unresolved = metadata?.status === "unresolved";
   const act = async (action: "confirm" | "reject") => {
     try {
-      await api.post(`/meter-market/modifications/${modificationId}/attributes/${field}/${action}`, {});
+      const done = await withReason("Почему отклоняете предложение ИИ?", (reason) =>
+        api.post(`/meter-market/modifications/${modificationId}/attributes/${field}/${action}`, reason ?? {}));
+      if (done === null) return;
       onDone(action === "confirm" ? `«${value}» подтверждено аналитиком` : `Предложение ИИ для поля «${field}» отклонено`);
     } catch (err) {
       onError(err instanceof ApiError ? err : new Error("Не удалось сохранить решение"), "Не удалось сохранить решение");

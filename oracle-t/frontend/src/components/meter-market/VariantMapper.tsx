@@ -5,6 +5,7 @@ import { ApiError, api } from "../../api/client";
 import type { MarketModification } from "../../api/types";
 import { fmt } from "./format";
 import { BUTTON, DESIGNS, INPUT, ModificationForm, NO_RIGHT, PRIMARY } from "./ModificationForm";
+import { withReason } from "./reasonPrompt";
 
 /**
  * Привязка написания к модификации справочника (очередь «Разметить» и «Переразметить» в детализации).
@@ -132,7 +133,9 @@ export function VariantMapper({
   const map = async () => {
     setBusy(true);
     try {
-      const result = await api.put<{ same_key_mapped: number }>(`/meter-market/variants/${variantId}`, { modification_id: Number(target) });
+      const result = await withReason("Почему меняете привязку к модификации?", (reason) =>
+        api.put<{ same_key_mapped: number }>(`/meter-market/variants/${variantId}`, { modification_id: Number(target), ...reason }));
+      if (result === null) return;
       onDone(`«${raw}» привязано к «${selected?.name ?? "модификации"}»${result.same_key_mapped ? `, ещё ${result.same_key_mapped} написаний сведено` : ""}`);
     } catch (err) {
       fail(err, "Не удалось привязать");
@@ -143,7 +146,9 @@ export function VariantMapper({
   const setSmart = async (value: boolean | null) => {
     if (!selected) return;
     try {
-      await api.patch(`/meter-market/modifications/${selected.id}`, { smart_890: value });
+      const done = await withReason("Почему меняете ПП 890 модификации?", (reason) =>
+        api.patch(`/meter-market/modifications/${selected.id}`, { smart_890: value, ...reason }));
+      if (done === null) return;
       const refresh = (m: Mod): Mod =>
         m.id !== selected.id
           ? m

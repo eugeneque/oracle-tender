@@ -29,6 +29,7 @@ from sqlalchemy import text as sql_text
 from sqlalchemy.orm import Session
 
 from app.models.meter_market import MeterMarketModification, MeterMarketType
+from app.services import meter_market_edits as edits
 from app.services.ai_client import run_structured
 
 REQUIREMENTS = (Path(__file__).resolve().parent.parent / "seed" / "pp890_section_iii.txt").read_text(encoding="utf-8")
@@ -113,7 +114,10 @@ def description_excerpt(db: Session, mit_number: str) -> str | None:
 
 
 def _type_text(
-    meter_type: MeterMarketType, modifications: list[MeterMarketModification], description: str | None = None
+    meter_type: MeterMarketType,
+    modifications: list[MeterMarketModification],
+    description: str | None = None,
+    lessons: str | None = None,
 ) -> str:
     lines = [
         f"Тип СИ: {meter_type.mit_number}",
@@ -128,6 +132,8 @@ def _type_text(
             f"- id={mod.id}; {mod.name}; фаза: {mod.phase or 'н/д'}; интерфейс: {mod.interface or 'н/д'}; "
             f"МПИ, лет: {mod.mpi_years if mod.mpi_years is not None else 'н/д'}"
         )
+    if lessons:  # правки аналитика с причинами (раздел 160)
+        lines += ["", lessons]
     if description:
         lines += ["", "Фрагмент «Описания типа» (ФГИС «Аршин»):", description]
     else:
@@ -141,7 +147,9 @@ def classify_type(db: Session, meter_type: MeterMarketType, modifications: list[
     answer = run_structured(
         db,
         system_prompt=SYSTEM_PROMPT,
-        user_text=_type_text(meter_type, modifications, description_excerpt(db, meter_type.mit_number)),
+        user_text=_type_text(
+            meter_type, modifications, description_excerpt(db, meter_type.mit_number), edits.lessons_block(db, meter_type.id)
+        ),
         response_model=TypeAnswer,
         temperature=0.0,
     )

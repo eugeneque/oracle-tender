@@ -16,7 +16,7 @@ from loguru import logger
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_analytics
+from app.api.deps import get_current_user, require_admin, require_analytics
 from app.db.session import get_db
 from app.models.meter_market import MeterMarketManufacturer, MeterMarketModification, MeterMarketType
 from app.models.user import User
@@ -29,6 +29,8 @@ from app.schemas.meter_market import (
     ThresholdsIn,
     TypeCreateIn,
     TypeIn,
+    EditReason,
+    REASON_FIELDS,
     TypeSmartIn,
     TypesMarkupIn,
     VariantInterfaceIn,
@@ -37,6 +39,7 @@ from app.schemas.meter_market import (
 )
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_dictionary as dictionary
+from app.services import meter_market_edits as edits
 from app.services import meter_market_explain as explain
 from app.services import meter_market_report as report
 from app.services.audit import log_action
@@ -340,8 +343,12 @@ def put_variant(
     db: Session = Depends(get_db),
     user: User = Depends(require_analytics),
 ) -> dict[str, Any]:
+    before = edits.snapshot_variant(db, variant_id)
     variant = dictionary.map_variant(db, variant_id, modification_id=payload.modification_id)
     same = dictionary.map_same_key(db, variant) if payload.apply_same_key else 0
+    edits.record(db, user_id=user.id, action="variant_map", before=before, after=edits.snapshot_variant(db, variant_id),
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="привязку обозначения к модификации",
+                 extra={"same_key_mapped": same})
     log_action(
         db,
         component="meter_market",
@@ -363,7 +370,10 @@ def put_variant_smart(
 ) -> dict[str, Any]:
     """Ручное решение ПП 890 по одному написанию (главнее правила по протоколу и модификации)."""
 
+    before = edits.snapshot_variant(db, variant_id)
     variant = dictionary.set_variant_smart(db, variant_id, payload.smart_890)
+    edits.record(db, user_id=user.id, action="variant_smart", before=before, after=edits.snapshot_variant(db, variant_id),
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="ПП 890 обозначения")
     log_action(
         db,
         component="meter_market",
@@ -385,7 +395,14 @@ def put_variant_interface(
 ) -> dict[str, Any]:
     """Согласование интерфейса написания: подтвердить/исправить (главнее таблицы кодов и модификации) или снять."""
 
+    before = edits.snapshot_variant(db, variant_id)
     variant = dictionary.set_variant_interface(db, variant_id, payload.interface)
+    # На согласовании: выбрать не то, что предлагал код, — тоже исправление системы, нужна причина (раздел 160).
+    suggested = ((before or {}).get("meta", {}).get("interface") or {}).get("suggested")
+    if suggested and variant.interface and variant.interface != suggested and len((payload.reason or "").strip()) < edits.REASON_MIN_CHARS:
+        raise edits.ReasonRequired(f"интерфейс: по коду предлагалось «{suggested}»")
+    edits.record(db, user_id=user.id, action="variant_interface", before=before, after=edits.snapshot_variant(db, variant_id),
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="интерфейс обозначения")
     log_action(
         db,
         component="meter_market",
@@ -484,7 +501,9 @@ def get_code_entries(
 def post_code_entry(
     type_id: int, payload: CodeEntryIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
 ) -> dict[str, Any]:
-    entry = dictionary.save_code_entry(db, payload.model_dump(), type_id=type_id)
+    entry = dictionary.save_code_entry(db, payload.model_dump(exclude=REASON_FIELDS), type_id=type_id)
+    edits.record(db, user_id=user.id, action="code_entry_add", before=None, after=edits.snapshot_code_entry(db, entry.id),
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="расшифровку кода", require=False)
     log_action(
         db,
         component="meter_market",
@@ -501,7 +520,10 @@ def post_code_entry(
 def put_code_entry(
     entry_id: int, payload: CodeEntryIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
 ) -> dict[str, Any]:
-    entry = dictionary.save_code_entry(db, payload.model_dump(), entry_id=entry_id)
+    before = edits.snapshot_code_entry(db, entry_id)
+    entry = dictionary.save_code_entry(db, payload.model_dump(exclude=REASON_FIELDS), entry_id=entry_id)
+    edits.record(db, user_id=user.id, action="code_entry_edit", before=before, after=edits.snapshot_code_entry(db, entry.id),
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="расшифровку кода")
     log_action(
         db,
         component="meter_market",
@@ -516,9 +538,16 @@ def put_code_entry(
 
 @router.delete("/code-entries/{entry_id}")
 def delete_code_entry(
-    entry_id: int, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+    entry_id: int,
+    reason: str | None = Query(default=None, max_length=2000),
+    reason_kind: str | None = Query(default=None, max_length=20),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_analytics),
 ) -> dict[str, Any]:
+    before = edits.snapshot_code_entry(db, entry_id)
     entry = dictionary.delete_code_entry(db, entry_id)
+    edits.record(db, user_id=user.id, action="code_entry_delete", before=before, after=None,
+                 reason=reason, reason_kind=reason_kind, what="расшифровку кода (удаление)")
     log_action(
         db,
         component="meter_market",
@@ -535,13 +564,16 @@ def delete_code_entry(
 def patch_type(
     type_id: int, payload: TypeIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
 ) -> dict[str, Any]:
-    si_type = dictionary.update_type(db, type_id, payload.model_dump(exclude_unset=True))
+    before = edits.snapshot_type(db, type_id)
+    si_type = dictionary.update_type(db, type_id, payload.model_dump(exclude_unset=True, exclude=REASON_FIELDS))
+    edits.record(db, user_id=user.id, action="type", before=before, after=edits.snapshot_type(db, type_id),
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="настройку типа СИ")
     log_action(
         db,
         component="meter_market",
         action=f"update_type:{si_type.mit_number}",
         result="success",
-        details=str(payload.model_dump(exclude_unset=True, mode="json")),
+        details=str(payload.model_dump(exclude_unset=True, exclude=REASON_FIELDS, mode="json")),
         user_id=user.id,
     )
     db.commit()
@@ -558,7 +590,16 @@ def post_type_smart(
     si_type = db.get(MeterMarketType, type_id)
     if si_type is None:
         raise HTTPException(status_code=404, detail="Тип не найден")
+    decided = db.execute(text("SELECT count(*) FROM meter_market_modifications WHERE type_id = :t AND smart_890 IS NOT NULL"),
+                         {"t": type_id}).scalar()
     changed = dictionary.set_type_smart(db, type_id, payload.smart_890)
+    if changed:
+        edits.record(db, user_id=user.id, action="type_smart",
+                     before={"type_id": type_id, "values": {"smart_890_all": "по модификациям" if decided else None},
+                             "context": edits.snapshot_type(db, type_id)["context"]},
+                     after={"type_id": type_id, "values": {"smart_890_all": payload.smart_890}},
+                     reason=payload.reason, reason_kind=payload.reason_kind, what="ПП 890 всех модификаций типа",
+                     extra={"modifications_changed": changed})
     log_action(
         db,
         component="meter_market",
@@ -903,10 +944,15 @@ def post_modification(
 ) -> dict[str, Any]:
     """Новая модификация из неразмеченного написания: сразу с привязкой этого написания."""
 
-    values = payload.model_dump(exclude_unset=True, exclude={"variant_id"})
+    values = payload.model_dump(exclude_unset=True, exclude={"variant_id", *REASON_FIELDS})
+    before = edits.snapshot_variant(db, payload.variant_id)
     modification = dictionary.create_modification(db, type_id, values)
     variant = dictionary.map_variant(db, payload.variant_id, modification_id=modification.id)
     same = dictionary.map_same_key(db, variant) + dictionary.remap_auto(db, type_id)
+    edits.record(db, user_id=user.id, action="modification_create", before=before,
+                 after=edits.snapshot_variant(db, payload.variant_id), reason=payload.reason,
+                 reason_kind=payload.reason_kind, what="привязку обозначения к новой модификации",
+                 extra={"new_modification": edits.snapshot_modification(db, modification.id)["values"]})
     log_action(
         db,
         component="meter_market",
@@ -929,13 +975,17 @@ def patch_modification(
     modification = db.get(MeterMarketModification, modification_id)
     if modification is None:
         raise HTTPException(status_code=404, detail="Модификация не найдена")
-    dictionary.update_modification(db, modification, payload.model_dump(exclude_unset=True))
+    before = edits.snapshot_modification(db, modification_id)
+    dictionary.update_modification(db, modification, payload.model_dump(exclude_unset=True, exclude=REASON_FIELDS))
+    edits.record(db, user_id=user.id, action="modification", before=before,
+                 after=edits.snapshot_modification(db, modification_id), reason=payload.reason,
+                 reason_kind=payload.reason_kind, what="значение модификации")
     log_action(
         db,
         component="meter_market",
         action="update_modification",
         result="success",
-        details=f"«{modification.name}»: {payload.model_dump(exclude_unset=True, mode='json')}",
+        details=f"«{modification.name}»: {payload.model_dump(exclude_unset=True, exclude=REASON_FIELDS, mode='json')}",
         user_id=user.id,
     )
     db.commit()
@@ -948,12 +998,14 @@ def _attribute_action(
     action: str,
     db: Session,
     user: User,
+    reason: EditReason | None = None,
 ) -> dict[str, Any]:
     if field_name not in characteristics.TRACKED_FIELDS:
         raise HTTPException(status_code=422, detail="Неизвестная характеристика модификации")
     modification = db.get(MeterMarketModification, modification_id)
     if modification is None:
         raise HTTPException(status_code=404, detail="Модификация не найдена")
+    before = edits.snapshot_modification(db, modification_id)
     changed = (
         characteristics.confirm_attribute(db, modification, field_name)
         if action == "confirm"
@@ -961,6 +1013,18 @@ def _attribute_action(
     )
     if not changed:
         raise HTTPException(status_code=409, detail="У этой характеристики нет предложения ИИ, ожидающего решения")
+    # Подтверждение — пример верной разметки ИИ, отклонение — ошибки (причина обязательна).
+    proposed = before["values"].get(field_name) if before else None
+    edits.record(
+        db, user_id=user.id, action=f"attribute_{action}",
+        before={**(before or {}), "values": {f"{field_name}:{action}": None},
+                "meta": {f"{field_name}:{action}": (before or {}).get("meta", {}).get(field_name, {})}},
+        after={**(before or {}), "values": {f"{field_name}:{action}": proposed}},
+        reason=reason.reason if reason else None, reason_kind=reason.reason_kind if reason else None,
+        what="предложение ИИ", require=False, extra={"field": field_name},
+    )
+    if action == "reject" and not ((reason.reason if reason else "") or "").strip():
+        raise edits.ReasonRequired("значение, предложенное ИИ (отклонение)")
     log_action(
         db,
         component="meter_market",
@@ -974,16 +1038,83 @@ def _attribute_action(
 
 @router.post("/modifications/{modification_id}/attributes/{field_name}/confirm")
 def confirm_modification_attribute(
-    modification_id: int, field_name: str, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+    modification_id: int, field_name: str, payload: EditReason | None = None, db: Session = Depends(get_db),
+    user: User = Depends(require_analytics),
 ) -> dict[str, Any]:
-    return _attribute_action(modification_id, field_name, "confirm", db, user)
+    return _attribute_action(modification_id, field_name, "confirm", db, user, payload)
 
 
 @router.post("/modifications/{modification_id}/attributes/{field_name}/reject")
 def reject_modification_attribute(
-    modification_id: int, field_name: str, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+    modification_id: int, field_name: str, payload: EditReason | None = None, db: Session = Depends(get_db),
+    user: User = Depends(require_analytics),
 ) -> dict[str, Any]:
-    return _attribute_action(modification_id, field_name, "reject", db, user)
+    return _attribute_action(modification_id, field_name, "reject", db, user, payload)
+
+
+@router.get("/edit-reasons")
+def get_edit_reasons(_: User = Depends(get_current_user)) -> list[dict[str, str]]:
+    """Виды причин правки для окна правки (раздел 160)."""
+
+    return [{"kind": k, "label": v} for k, v in edits.REASON_KINDS.items()]
+
+
+@router.get("/edits")
+def get_edits(
+    type_id: int | None = None,
+    manufacturer: str | None = None,
+    kind: str | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+) -> dict[str, Any]:
+    """Журнал правок аналитика с причинами — для разбора и обучения ИИ-разметки (только администратор)."""
+
+    return edits.journal(db, type_id=type_id, manufacturer=manufacturer, kind=kind, limit=limit, offset=offset)
+
+
+@router.get("/edits/export")
+def export_edits(
+    format: str = Query(default="xlsx", pattern="^(xlsx|jsonl)$"),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+) -> Response:
+    """Выгрузка журнала по строке на поле: Excel для чтения, JSONL — пары «вход → ответ» для дообучения."""
+
+    import json
+
+    rows = edits.export_rows(db)
+    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if format == "jsonl":
+        body = "\n".join(json.dumps(r, ensure_ascii=False, default=str) for r in rows).encode("utf-8")
+        name = f"Правки рынка ПУ {stamp}.jsonl"
+        media = "application/x-ndjson"
+    else:
+        from openpyxl import Workbook
+
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "Правки"
+        headers = [
+            ("created_at", "Когда"), ("author", "Кто"), ("manufacturer", "Производитель"), ("mit_number", "Тип СИ"),
+            ("raw", "Обозначение"), ("modification", "Модификация"), ("count", "Поверок"), ("field", "Поле"),
+            ("before", "Было"), ("before_source", "Кто поставил"), ("before_note", "Объяснение системы"),
+            ("after", "Стало"), ("reason_kind", "Вид ошибки"), ("reason", "Причина"), ("action", "Действие"),
+        ]
+        sheet.append([title for _, title in headers])
+        for r in rows:
+            r = {**r, "field": edits.FIELD_LABELS.get(r["field"], r["field"]),
+                 "before_source": edits.SOURCE_LABELS.get(r["before_source"] or "", r["before_source"]),
+                 "reason_kind": edits.REASON_KINDS.get(r["reason_kind"] or "", r["reason_kind"])}
+            sheet.append([r.get(key) if not isinstance(r.get(key), (dict, list)) else str(r.get(key)) for key, _ in headers])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        body = buffer.getvalue()
+        name = f"Правки рынка ПУ {stamp}.xlsx"
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(content=body, media_type=media,
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
 @router.get("/modifications/{modification_id}/variants")

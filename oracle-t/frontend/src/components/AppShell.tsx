@@ -20,6 +20,7 @@ import { useUpdatePulse } from "./nav/updatePulse";
 import { WhatsNewPill } from "./nav/WhatsNew";
 import { NAV_GROUPS, isNavItemActive, visibleNavItems } from "./nav/navConfig";
 import type { NavItem } from "./nav/navConfig";
+import { EditReasonHost } from "./meter-market/EditReason";
 
 const COLLAPSED_KEY = "nav.sidebarCollapsed";
 // Какие группы боковой панели раскрыты («Тендеры» → «Релевантные», «Неактуальные»).
@@ -71,6 +72,8 @@ export function AppLayout() {
       <PageHeaderSlotContext.Provider value={headerSlot}>
         <Outlet />
       </PageHeaderSlotContext.Provider>
+      {/* Окно причины правки «Рынка ПУ» (раздел 160): один хост на приложение — правки идут из разных экранов. */}
+      <EditReasonHost />
     </main>
   );
   // Тема переехала в меню аватара (14.10.2026): переключают её раз в жизни, а в шапке она
