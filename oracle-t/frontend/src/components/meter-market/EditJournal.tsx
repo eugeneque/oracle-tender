@@ -46,7 +46,7 @@ const ACTIONS: Record<string, string> = {
   attribute_confirm: "ИИ подтверждён",
   attribute_reject: "ИИ отклонён",
 };
-const PAGE = 100;
+const PAGE = 50;
 const ALL = "all";
 
 export function EditJournal({ fail }: { fail: (err: unknown, fallback: string) => void }) {

@@ -8,10 +8,10 @@ import { Drawer, DrawerBody, DrawerHeader, DrawerSection } from "../board/Drawer
 import { InfoTip, Input } from "../board/Field";
 import { Chip } from "../board/Chip";
 import { EmptyState } from "../board/Surface";
-import { TableFrame, THead, Td, Th, Tr } from "../board/Table";
+import { Pagination, TableFrame, THead, Td, Th, Tr } from "../board/Table";
 import { Banner } from "../board/Surface";
 import { NO_RIGHT } from "./ModificationForm";
-import { fmt } from "./format";
+import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
 import { withReason } from "./reasonPrompt";
 
 /**
@@ -96,6 +96,7 @@ export function InterfaceReviewQueue({ canEdit, report, fail }: { canEdit: boole
   const [data, setData] = useState<{ items: MarketInterfaceReviewItem[]; total: number } | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const [lastOpen, setLastOpen] = useState<MarketInterfaceReviewItem | null>(null);
+  const [page, setPage] = useState(0);
   const load = useCallback(() => {
     api
       .get<{ items: MarketInterfaceReviewItem[]; total: number }>("/meter-market/interface-review")
@@ -129,7 +130,7 @@ export function InterfaceReviewQueue({ canEdit, report, fail }: { canEdit: boole
           </tr>
         </THead>
         <tbody>
-          {data.items.map((item) => (
+          {pageSlice(data.items, page).map((item) => (
             <Tr key={item.id} interactive selected={item.id === openId} onClick={() => setOpenId(item.id)}>
               <Td className="max-w-[22rem]">
                 <button type="button" className="block w-full truncate text-left text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70" onClick={(e) => { e.stopPropagation(); setOpenId(item.id); }}>
@@ -146,6 +147,7 @@ export function InterfaceReviewQueue({ canEdit, report, fail }: { canEdit: boole
           ))}
         </tbody>
       </TableFrame>
+      <Pagination page={clampPage(page, data.items.length)} pageSize={PAGE_SIZE} total={data.items.length} onPage={setPage} />
       <Drawer isOpen={open !== null} onOpenChange={(v) => !v && setOpenId(null)} label="Интерфейс на согласовании">
         {lastOpen && <InterfaceReviewCard key={lastOpen.id} item={lastOpen} canEdit={canEdit} fail={fail} onDone={done} onClose={() => setOpenId(null)} />}
       </Drawer>

@@ -10,3 +10,19 @@ export function quarterLabel(key: string): string {
   const [year, quarter] = key.split("-");
   return `${quarter} кв. ${year}`;
 }
+
+/**
+ * Длинные списки «Аналитики» — по 50 строк на страницу (решение пользователя 07.12.2026, раздел 163).
+ * Очереди после решения перезагружаются и укорачиваются: номер страницы прижимаем к последней, чтобы
+ * не остаться на пустой странице за концом списка.
+ */
+export const PAGE_SIZE = 50;
+
+export function clampPage(page: number, total: number): number {
+  return Math.max(0, Math.min(page, Math.ceil(total / PAGE_SIZE) - 1));
+}
+
+export function pageSlice<T>(items: T[], page: number): T[] {
+  const start = clampPage(page, items.length) * PAGE_SIZE;
+  return items.slice(start, start + PAGE_SIZE);
+}

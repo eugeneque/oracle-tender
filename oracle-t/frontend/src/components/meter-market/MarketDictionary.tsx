@@ -17,7 +17,7 @@ import { Chip } from "../board/Chip";
 import { Drawer, DrawerBody, DrawerFooter, DrawerHeader, DrawerSection } from "../board/Drawer";
 import { InfoTip, Input, Select } from "../board/Field";
 import { Segmented } from "../board/Segmented";
-import { TableFrame, THead, Td, Th, Tr } from "../board/Table";
+import { Pagination, TableFrame, THead, Td, Th, Tr } from "../board/Table";
 import { Card, EmptyState } from "../board/Surface";
 import { confirmAction, toast } from "../board/Feedback";
 import { Tabs } from "../board/Tabs";
@@ -29,7 +29,7 @@ import { NewTypesTable } from "./NewTypesTable";
 import { NO_RIGHT } from "./ModificationForm";
 import { InterfaceReviewQueue } from "./InterfaceReview";
 import { VariantMapper } from "./VariantMapper";
-import { fmt } from "./format";
+import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
 import { getProposalsVersion, openPreview, subscribeProposals } from "./previewStore";
 
 /**
@@ -235,6 +235,7 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
   const [data, setData] = useState<{ items: MarketUnmappedItem[]; variants: number; verifications: number } | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
   const [lastOpen, setLastOpen] = useState<MarketUnmappedItem | null>(null);
+  const [page, setPage] = useState(0);
   const load = useCallback(() => {
     api.get<typeof data>("/meter-market/unmapped").then(setData).catch((err) => fail(err, "Не удалось загрузить очередь"));
   }, [fail]);
@@ -293,7 +294,7 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
             </tr>
           </THead>
           <tbody>
-            {data.items.map((item) => (
+            {pageSlice(data.items, page).map((item) => (
               <Tr key={item.id} interactive selected={item.id === openId} onClick={() => setOpenId(item.id)}>
                 <Td className="max-w-[26rem]">
                   <button type="button" className="block w-full truncate text-left text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70" onClick={(e) => { e.stopPropagation(); setOpenId(item.id); }}>
@@ -310,6 +311,7 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
           </tbody>
         </TableFrame>
       )}
+      <Pagination page={clampPage(page, data.items.length)} pageSize={PAGE_SIZE} total={data.items.length} onPage={setPage} />
       <Drawer isOpen={open !== null} onOpenChange={(v) => !v && setOpenId(null)} label="Разметить написание">
         {lastOpen && (
           <>

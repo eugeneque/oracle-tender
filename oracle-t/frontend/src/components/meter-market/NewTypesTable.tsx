@@ -7,9 +7,9 @@ import { Button } from "../board/Button";
 import { Checkbox, InfoTip, Select } from "../board/Field";
 import { SearchField } from "../board/SearchField";
 import { EmptyState } from "../board/Surface";
-import { SelectionBar, TableFrame, THead, Td, Th, Tr } from "../board/Table";
+import { Pagination, SelectionBar, TableFrame, THead, Td, Th, Tr } from "../board/Table";
 import { CatalogJobs } from "./CatalogJobs";
-import { fmt } from "./format";
+import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
 import { withReason } from "./reasonPrompt";
 
@@ -34,6 +34,8 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [page, setPage] = useState(0);
+  useEffect(() => setPage(0), [search]);
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(draft.trim()), 300);
     return () => window.clearTimeout(timer);
@@ -46,7 +48,19 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
   useEffect(load, [load]);
   const { jobs, startJob, cancelJob, hasRunning } = useCatalogJobs(load, fail);
   const ids = (types ?? []).map((type) => type.id);
-  const allSelected = ids.length > 0 && ids.every((id) => selected.has(id));
+  // Флажок в шапке — про видимую страницу (как в почте): «Разметить все новые» отдельной кнопкой берёт весь список.
+  const pageRows = pageSlice(types ?? [], page);
+  const pageIds = pageRows.map((type) => type.id);
+  const allSelected = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const togglePage = () =>
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const id of pageIds) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
   const decide = async (type: MarketType, status: MarketType["review_status"]) => {
     if (status === type.review_status) return;
     try {
@@ -88,7 +102,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
           <THead>
             <tr>
               <Th className="w-10 !pr-0">
-                <Checkbox ariaLabel="Выбрать все новые типы" isSelected={allSelected} isIndeterminate={!allSelected && selected.size > 0} onChange={() => setSelected(allSelected ? new Set() : new Set(ids))} />
+                <Checkbox ariaLabel="Выбрать типы на странице" isSelected={allSelected} isIndeterminate={!allSelected && pageIds.some((id) => selected.has(id))} onChange={togglePage} />
               </Th>
               <Th>Тип</Th>
               <Th>Производитель</Th>
@@ -99,7 +113,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
             </tr>
           </THead>
           <tbody>
-            {types.map((type) => (
+            {pageRows.map((type) => (
               <Tr key={type.id} selected={selected.has(type.id)}>
                 <Td className="w-10 !pr-0">
                   <Checkbox ariaLabel={`Выбрать ${type.mit_number}`} isSelected={selected.has(type.id)} onChange={() => toggle(type.id)} />
@@ -130,6 +144,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
           </tbody>
         </TableFrame>
       )}
+      {types && <Pagination page={clampPage(page, types.length)} pageSize={PAGE_SIZE} total={types.length} onPage={setPage} />}
       <SelectionBar count={selected.size} noun="типов" onClear={() => setSelected(new Set())}>
         <Button size="sm" variant="primary" icon={Sparkles} disabled={!canEdit || hasRunning} onClick={() => void startJob("/meter-market/types/markup", { type_ids: [...selected] })}>
           Разметить ИИ
