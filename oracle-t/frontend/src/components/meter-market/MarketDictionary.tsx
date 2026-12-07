@@ -12,7 +12,11 @@ import type {
 } from "../../api/types";
 import { useAuth } from "../../context/useAuth";
 import { Button } from "../board/Button";
+import { Chip } from "../board/Chip";
+import { Drawer, DrawerBody, DrawerHeader, DrawerSection } from "../board/Drawer";
+import { InfoTip } from "../board/Field";
 import { Segmented } from "../board/Segmented";
+import { TableFrame, THead, Td, Th, Tr } from "../board/Table";
 import { EmptyState } from "../board/Surface";
 import { toast } from "../board/Feedback";
 import { Tabs } from "../board/Tabs";
@@ -55,7 +59,6 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
     toast(err instanceof ApiError ? err.message : fallback, "error");
   }, []);
   const props = { canEdit: status.can_edit, report, fail };
-  const proposals = status.proposals_pending ?? 0;
   return (
     <div className="space-y-5">
       <Tabs<Tab>
@@ -68,19 +71,8 @@ export function MarketDictionary({ status, onChanged }: { status: MarketStatus; 
           { id: "codes", label: "Расшифровка кодов" },
           { id: "settings", label: "Настройки" },
         ]}
-        trailing={
-          <Button
-            size="sm"
-            variant={proposals > 0 ? "primary" : "secondary"}
-            icon={GitCompareArrows}
-            onClick={() => openPreview(null)}
-            title="Что автозаполнение предлагает изменить — принять или отметить ошибки"
-          >
-            Предложения ИИ{proposals > 0 ? ` · ${fmt(proposals)}` : ""}
-          </Button>
-        }
       />
-      {!status.can_edit && <p className="text-xs text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
+      {!status.can_edit && <p className="text-[13px] text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
       {tab === "tasks" && <Tasks status={status} {...props} />}
       {tab === "devices" && <DeviceCatalog {...props} />}
       {tab === "codes" && <CodeDictionary {...props} />}
@@ -107,19 +99,19 @@ function Tasks({ status, ...props }: EditProps & { status: MarketStatus }) {
   const [task, setTask] = useState<Task>(() => (["proposals", "unmapped", "review", "new"] as Task[]).find((t) => counts[t] > 0) ?? "unmapped");
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <Segmented<Task>
           label="Что разобрать"
           value={task}
           onChange={setTask}
           items={[
             { id: "proposals", label: "Предложения ИИ", count: counts.proposals },
-            { id: "unmapped", label: "Разметить", count: counts.unmapped },
-            { id: "review", label: "На согласование", count: counts.review },
+            { id: "unmapped", label: "Неразмеченные", count: counts.unmapped },
+            { id: "review", label: "Интерфейс на согласовании", count: counts.review },
             { id: "new", label: "Новые типы", count: counts.new },
           ]}
         />
-        <p className="text-xs text-zinc-500">{TASK_HINTS[task]}</p>
+        <InfoTip label="Что это за очередь">{TASK_HINTS[task]}</InfoTip>
       </div>
       {task === "proposals" && <ProposalRuns />}
       {task === "unmapped" && <UnmappedQueue {...props} />}
@@ -130,10 +122,10 @@ function Tasks({ status, ...props }: EditProps & { status: MarketStatus }) {
 }
 
 const TASK_HINTS: Record<Task, string> = {
-  proposals: "Автозаполнение не меняет справочник само — примите его предложения или отметьте ошибки.",
-  unmapped: "Написания, которые Сова не свела с модификацией.",
-  review: "Код в обозначении говорит одно, модификация — другое.",
-  new: "Типы СИ, впервые встреченные в поверках.",
+  proposals: "Автозаполнение (ИИ-разметка, «Расшифровать заново», «Пересчитать разметку») не меняет справочник само: здесь его предложения ждут решения — принять или отметить ошибки.",
+  unmapped: "Написания из поверок, которые Сова не свела ни с одной модификацией. Щёлкните строку, чтобы привязать или завести модификацию.",
+  review: "Код интерфейса в обозначении говорит одно, модификация — другое, или канал зависит от модуля. Пока решения нет, в отчёте — интерфейс модификации.",
+  new: "Типы СИ, впервые встреченные в поверках. Разметьте характеристики и решите, включать ли тип в отчёт.",
 };
 
 function ProposalRuns() {
@@ -142,37 +134,56 @@ function ProposalRuns() {
   useEffect(() => {
     api.get<{ runs: MarketProposalRun[] }>("/meter-market/proposals/summary").then((r) => setRuns(r.runs)).catch(() => setRuns([]));
   }, [version]);
-  if (!runs) return <p className="py-12 text-center text-sm text-zinc-600">Загружаю…</p>;
+  if (!runs) return <p className="py-12 text-center text-sm text-zinc-500">Загружаю…</p>;
   if (runs.length === 0)
     return (
-      <div className="rounded-2xl border border-white/[0.08]">
-        <EmptyState
-          icon={Inbox}
-          title="Предложений нет"
-          description="Когда вы запустите ИИ-разметку, «Расшифровать заново» или «Пересчитать разметку», изменения придут сюда на проверку — справочник сам не поменяется."
-        />
-      </div>
+      <EmptyState
+        icon={Inbox}
+        title="Предложений нет"
+        description="Запустите ИИ-разметку или «Пересчитать разметку» — изменения придут сюда на проверку, справочник сам не поменяется."
+      />
     );
+  const pending = runs.reduce((sum, run) => sum + run.pending, 0);
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/[0.08]">
-      <ul className="divide-y divide-white/[0.06]">
-        {runs.map((run) => (
-          <li key={run.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-            <div className="min-w-0">
-              <p className="truncate text-sm text-zinc-100">{run.label}</p>
-              <p className="text-xs text-zinc-500">
-                {new Date(run.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })} · ждут решения{" "}
-                {fmt(run.pending)} · затрагивают {fmt(run.weight)} поверок
-                {run.state === "running" && " · разметка ещё идёт"}
-              </p>
-            </div>
-            <Button size="sm" icon={GitCompareArrows} onClick={() => openPreview(run.id)}>
-              Посмотреть
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-zinc-400">
+          Ждут решения: <span className="font-medium text-zinc-100">{fmt(pending)}</span> в {fmt(runs.length)} запусках
+        </p>
+        <Button variant="primary" icon={GitCompareArrows} onClick={() => openPreview(null)}>
+          Разобрать все
+        </Button>
+      </div>
+      <TableFrame>
+        <THead>
+          <tr>
+            <Th>Запуск</Th>
+            <Th>Когда</Th>
+            <Th align="right">Ждут решения</Th>
+            <Th align="right">Затрагивают поверок</Th>
+            <Th className="w-32" />
+          </tr>
+        </THead>
+        <tbody>
+          {runs.map((run) => (
+            <Tr key={run.id} interactive onClick={() => openPreview(run.id)}>
+              <Td className="text-zinc-100">
+                {run.label}
+                {run.state === "running" && <span className="ml-2 text-xs text-amber-300">идёт</span>}
+              </Td>
+              <Td className="text-zinc-400">{new Date(run.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}</Td>
+              <Td align="right">{fmt(run.pending)}</Td>
+              <Td align="right" className="text-zinc-400">{fmt(run.weight)}</Td>
+              <Td align="right">
+                <Button size="sm" onClick={(e) => { e.stopPropagation(); openPreview(run.id); }}>
+                  Посмотреть
+                </Button>
+              </Td>
+            </Tr>
+          ))}
+        </tbody>
+      </TableFrame>
+    </>
   );
 }
 
@@ -222,6 +233,8 @@ function SettingsPane({ status, isAdmin, ...props }: EditProps & { status: Marke
 
 function UnmappedQueue({ canEdit, report, fail }: EditProps) {
   const [data, setData] = useState<{ items: MarketUnmappedItem[]; variants: number; verifications: number } | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [lastOpen, setLastOpen] = useState<MarketUnmappedItem | null>(null);
   const load = useCallback(() => {
     api.get<typeof data>("/meter-market/unmapped").then(setData).catch((err) => fail(err, "Не удалось загрузить очередь"));
   }, [fail]);
@@ -231,12 +244,14 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
     if (version) load();
   }, [version, load]);
   const [remapping, setRemapping] = useState(false);
+  const open = data?.items.find((item) => item.id === openId) ?? null;
+  if (open && open !== lastOpen) setLastOpen(open);
   const remap = async () => {
     setRemapping(true);
     try {
       const result = await api.post<{ remapped: number; run_id: number; proposals: number }>("/meter-market/remap", {});
       if (result.proposals > 0) {
-        report(`Шаблоны справочника предлагают привязать ${fmt(result.proposals)} написаний — проверьте в предпросмотре`);
+        report(`Шаблоны предлагают привязать ${fmt(result.proposals)} написаний — проверьте в предпросмотре`);
         openPreview(result.run_id);
       } else {
         report("Пересчёт разметки: новых привязок шаблоны не нашли");
@@ -247,20 +262,15 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
       setRemapping(false);
     }
   };
-  if (!data) return <div className="py-16 text-center text-sm text-zinc-600">Загружаю очередь…</div>;
+  if (!data) return <div className="py-16 text-center text-sm text-zinc-500">Загружаю очередь…</div>;
   return (
-    <div className="overflow-hidden rounded-2xl border border-white/[0.08]">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3">
-        <div>
-          <h3 className="text-sm font-semibold text-zinc-100">
-            {fmt(data.variants)} неразмеченных написаний · {fmt(data.verifications)} поверок
-          </h3>
-          <p className="mt-0.5 text-xs text-zinc-500">
-            Привяжите к модификации или заведите новую — такое же написание (регистр, пробелы, латиница) сведётся само.
-          </p>
-        </div>
+    <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[13px] text-zinc-400">
+          <span className="font-medium text-zinc-100">{fmt(data.variants)}</span> неразмеченных написаний ·{" "}
+          <span className="font-medium text-zinc-100">{fmt(data.verifications)}</span> поверок
+        </p>
         <Button
-          size="sm"
           icon={BookOpenCheck}
           busy={remapping}
           disabled={!canEdit}
@@ -269,50 +279,86 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
         >
           Пересчитать разметку
         </Button>
-      </header>
+      </div>
       {data.items.length === 0 ? (
         <EmptyState icon={BookOpenCheck} title="Всё размечено" description="Новые написания появятся после ночной загрузки поверок." />
       ) : (
-        <div className="divide-y divide-white/[0.05] px-5">
-          {data.items.map((item) => (
-            <UnmappedRow key={item.id} item={item} canEdit={canEdit} fail={fail} onDone={(m) => { report(m); load(); }} />
-          ))}
-        </div>
+        <TableFrame className="max-h-[calc(100vh-16rem)]">
+          <THead>
+            <tr>
+              <Th>Обозначение в Аршине</Th>
+              <Th>Тип</Th>
+              <Th>Производитель</Th>
+              <Th align="right">Поверок</Th>
+            </tr>
+          </THead>
+          <tbody>
+            {data.items.map((item) => (
+              <Tr key={item.id} interactive selected={item.id === openId} onClick={() => setOpenId(item.id)}>
+                <Td className="max-w-[26rem]">
+                  <button type="button" className="block w-full truncate text-left text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70" onClick={(e) => { e.stopPropagation(); setOpenId(item.id); }}>
+                    {item.raw}
+                  </button>
+                </Td>
+                <Td className="max-w-[18rem] truncate text-zinc-400">
+                  {item.notation ?? item.mit_number} <span className="text-zinc-600">{item.mit_number}</span>
+                </Td>
+                <Td className="text-zinc-400">{item.manufacturer ?? "не указан"}</Td>
+                <Td align="right">{fmt(item.count)}</Td>
+              </Tr>
+            ))}
+          </tbody>
+        </TableFrame>
       )}
-    </div>
-  );
-}
-
-function UnmappedRow({
-  item,
-  canEdit,
-  fail,
-  onDone,
-}: {
-  item: MarketUnmappedItem;
-  canEdit: boolean;
-  fail: (err: unknown, fallback: string) => void;
-  onDone: (message: string) => void;
-}) {
-  return (
-    <div className="py-4">
-      <div className="min-w-0">
-        <div className="whitespace-pre-wrap font-mono text-sm text-zinc-100">«{item.raw}»</div>
-        <div className="mt-1 text-sm text-zinc-500">
-          {item.mit_number} {item.notation} · {item.manufacturer ?? "производитель не указан"} ·{" "}
-          <span className="tabular-nums text-zinc-300">{fmt(item.count)}</span> поверок
-        </div>
-        {(item.orgs.length > 0 || item.mi_numbers.length > 0) && (
-          <div className="mt-0.5 truncate text-sm text-zinc-600">
-            {item.orgs.join("; ")}
-            {item.mi_numbers.length > 0 && ` · зав. № ${item.mi_numbers.join(", ")}`}
-          </div>
+      <Drawer isOpen={open !== null} onOpenChange={(v) => !v && setOpenId(null)} label="Разметить написание">
+        {lastOpen && (
+          <>
+            <DrawerHeader
+              title={lastOpen.raw}
+              description={[lastOpen.mit_number, lastOpen.notation, lastOpen.manufacturer].filter(Boolean).join(" · ")}
+              onClose={() => setOpenId(null)}
+            >
+              <Chip>поверок {fmt(lastOpen.count)}</Chip>
+            </DrawerHeader>
+            <DrawerBody>
+              {(lastOpen.orgs.length > 0 || lastOpen.mi_numbers.length > 0) && (
+                <DrawerSection title="Из поверок">
+                  <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-2 text-[13px]">
+                    {lastOpen.orgs.length > 0 && (
+                      <>
+                        <dt className="text-zinc-500">Поверители</dt>
+                        <dd className="text-zinc-300">{lastOpen.orgs.join("; ")}</dd>
+                      </>
+                    )}
+                    {lastOpen.mi_numbers.length > 0 && (
+                      <>
+                        <dt className="text-zinc-500">Заводские №</dt>
+                        <dd className="break-all text-zinc-300">{lastOpen.mi_numbers.join(", ")}</dd>
+                      </>
+                    )}
+                  </dl>
+                </DrawerSection>
+              )}
+              <DrawerSection title="Разметить">
+                <VariantMapper
+                  key={lastOpen.id}
+                  typeId={lastOpen.type_id}
+                  variantId={lastOpen.id}
+                  raw={lastOpen.raw}
+                  canEdit={canEdit}
+                  fail={fail}
+                  onDone={(m) => {
+                    report(m);
+                    setOpenId(null);
+                    load();
+                  }}
+                />
+              </DrawerSection>
+            </DrawerBody>
+          </>
         )}
-      </div>
-      <div className="mt-2">
-        <VariantMapper typeId={item.type_id} variantId={item.id} raw={item.raw} canEdit={canEdit} fail={fail} onDone={onDone} />
-      </div>
-    </div>
+      </Drawer>
+    </>
   );
 }
 

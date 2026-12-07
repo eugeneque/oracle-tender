@@ -1,11 +1,14 @@
-import { Search } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api/client";
 import type { MarketType } from "../../api/types";
+import { Button } from "../board/Button";
+import { Checkbox, InfoTip, Select } from "../board/Field";
+import { SearchField } from "../board/SearchField";
+import { EmptyState } from "../board/Surface";
+import { SelectionBar, TableFrame, THead, Td, Th, Tr } from "../board/Table";
 import { CatalogJobs } from "./CatalogJobs";
-import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
-import { Panel } from "./common";
 import { fmt } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
 import { withReason } from "./reasonPrompt";
@@ -16,10 +19,25 @@ interface Props {
   fail: (err: unknown, fallback: string) => void;
 }
 
+const DECISIONS = [
+  { id: "new", label: "На решении" },
+  { id: "included", label: "В отчёте" },
+  { id: "excluded", label: "Не в отчёте" },
+] as const;
+
+/**
+ * «Новые типы» — типы СИ, впервые встреченные в поверках. 07.12.2026 (раздел 163): таблица BoardUI, решение по
+ * типу — выпадающим списком в строке (одно действие — один щелчок), ИИ-разметка выбранных — полоса снизу.
+ */
 export function NewTypesTable({ canEdit, report, fail }: Props) {
   const [types, setTypes] = useState<MarketType[] | null>(null);
+  const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(draft.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [draft]);
   const load = useCallback(() => {
     const params = new URLSearchParams({ review_status: "new" });
     if (search) params.set("search", search);
@@ -30,6 +48,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
   const ids = (types ?? []).map((type) => type.id);
   const allSelected = ids.length > 0 && ids.every((id) => selected.has(id));
   const decide = async (type: MarketType, status: MarketType["review_status"]) => {
+    if (status === type.review_status) return;
     try {
       const done = await withReason(`Почему меняете решение по типу ${type.mit_number}?`, (reason) =>
         api.patch(`/meter-market/types/${type.id}`, { review_status: status, ...reason }));
@@ -40,72 +59,82 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
       fail(err, "Не удалось сохранить решение по типу");
     }
   };
+  const toggle = (id: number) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   return (
-    <Panel
-      title="Новые типы счётчиков"
-      subtitle="Типы впервые встретились в поверках. Сначала разметьте характеристики, затем решите в последней колонке, включать ли тип в отчёт."
-      actions={
-        <label className="relative">
-          <Search size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
-          <input className={`${INPUT} w-80 pl-7`} placeholder="ГРСИ, обозначение, производитель" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </label>
-      }
-    >
+    <div>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-xs text-zinc-500">Новых типов: {types?.length ?? "…"}{selected.size > 0 && ` · выбрано ${selected.size}`}</span>
-        <button type="button" className={BUTTON} disabled={!canEdit || hasRunning || selected.size === 0} onClick={() => void startJob("/meter-market/types/markup", { type_ids: [...selected] })}>Разметить выбранные через ИИ</button>
-        <button type="button" className={PRIMARY} disabled={!canEdit || hasRunning || ids.length === 0} onClick={() => void startJob("/meter-market/types/markup", { type_ids: ids })}>Разметить все новые через ИИ</button>
+        <SearchField className="min-w-[16rem] flex-1" label="Поиск по новым типам" placeholder="ГРСИ, обозначение, производитель" value={draft} onChange={setDraft} />
+        <span className="flex items-center gap-1 text-[13px] text-zinc-400">
+          Новых типов: {types ? fmt(types.length) : "…"}
+          <InfoTip>Сначала разметьте характеристики (ИИ или вручную в «Приборах»), затем решите, включать ли тип в отчёт.</InfoTip>
+        </span>
+        <Button variant="primary" icon={Sparkles} disabled={!canEdit || hasRunning || ids.length === 0} onClick={() => void startJob("/meter-market/types/markup", { type_ids: ids })}>
+          Разметить все новые
+        </Button>
       </div>
       <CatalogJobs jobs={jobs} onCancel={cancelJob} />
-      {!canEdit && <p className="mb-2 text-xs text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
       {!types ? (
-        <div className="py-12 text-center text-sm text-zinc-600">Загружаю…</div>
+        <div className="py-12 text-center text-sm text-zinc-500">Загружаю…</div>
       ) : types.length === 0 ? (
-        <p className="py-8 text-center text-sm text-zinc-500">Новых типов нет</p>
+        <EmptyState title="Новых типов нет" description="Они появятся после ночной загрузки, если в поверках встретится незнакомый тип." />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
-          <table className="w-full min-w-[1000px] text-sm">
-            <thead className="bg-white/[0.02] text-zinc-500">
-              <tr>
-                <th className="w-8 px-2 py-2"><input type="checkbox" className="accent-indigo-500" checked={allSelected} onChange={() => setSelected(allSelected ? new Set() : new Set(ids))} aria-label="Выбрать все новые типы" /></th>
-                <th className="px-4 py-3 text-left font-medium">ГРСИ</th>
-                <th className="px-4 py-3 text-left font-medium">Обозначение</th>
-                <th className="px-4 py-3 text-left font-medium">Наименование</th>
-                <th className="px-4 py-3 text-left font-medium">Производитель</th>
-                <th className="px-4 py-3 text-right font-medium">Поверок</th>
-                <th className="px-4 py-3 text-right font-medium">Модификаций</th>
-                <th className="px-4 py-3 text-right font-medium">Неразмечено</th>
-                <th className="px-4 py-3 text-left font-medium">Решение</th>
-              </tr>
-            </thead>
-            <tbody>
-              {types.map((type) => (
-                <tr key={type.id} className="border-t border-white/[0.05] text-zinc-300">
-                  <td className="px-3 py-3"><input type="checkbox" className="accent-indigo-500" checked={selected.has(type.id)} onChange={() => setSelected((current) => {
-                    const next = new Set(current);
-                    if (next.has(type.id)) next.delete(type.id); else next.add(type.id);
-                    return next;
-                  })} aria-label={`Выбрать ${type.mit_number}`} /></td>
-                  <td className="px-4 py-3 whitespace-nowrap font-mono text-zinc-100">{type.mit_number}</td>
-                  <td className="px-4 py-3">{type.notation ?? "—"}</td>
-                  <td className="px-4 py-3 text-zinc-400">{type.title ?? "—"}</td>
-                  <td className="px-4 py-3">{type.manufacturer ?? "не указан"}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{fmt(type.count)}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{type.modifications}</td>
-                  <td className="px-4 py-3 text-right tabular-nums">{type.unmapped}</td>
-                  <td className="px-4 py-3">
-                    <select className={`${INPUT} min-w-[9rem] py-1`} value={type.review_status} disabled={!canEdit} onChange={(e) => void decide(type, e.target.value as MarketType["review_status"])}>
-                      <option value="new" className="bg-zinc-900">на решении</option>
-                      <option value="included" className="bg-zinc-900">в отчёте</option>
-                      <option value="excluded" className="bg-zinc-900">не в отчёте</option>
-                    </select>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <TableFrame className="max-h-[calc(100vh-16rem)]">
+          <THead>
+            <tr>
+              <Th className="w-10 !pr-0">
+                <Checkbox ariaLabel="Выбрать все новые типы" isSelected={allSelected} isIndeterminate={!allSelected && selected.size > 0} onChange={() => setSelected(allSelected ? new Set() : new Set(ids))} />
+              </Th>
+              <Th>Тип</Th>
+              <Th>Производитель</Th>
+              <Th align="right">Поверок</Th>
+              <Th align="right">Модификаций</Th>
+              <Th align="right">Не размечено</Th>
+              <Th className="w-44">Решение</Th>
+            </tr>
+          </THead>
+          <tbody>
+            {types.map((type) => (
+              <Tr key={type.id} selected={selected.has(type.id)}>
+                <Td className="w-10 !pr-0">
+                  <Checkbox ariaLabel={`Выбрать ${type.mit_number}`} isSelected={selected.has(type.id)} onChange={() => toggle(type.id)} />
+                </Td>
+                <Td className="max-w-[24rem]">
+                  <span className="block truncate text-zinc-100">{type.notation ?? type.mit_number}</span>
+                  <span className="block truncate text-xs text-zinc-500">
+                    {type.mit_number}
+                    {type.title ? ` · ${type.title}` : ""}
+                  </span>
+                </Td>
+                <Td className="text-zinc-300">{type.manufacturer ?? "не указан"}</Td>
+                <Td align="right">{fmt(type.count)}</Td>
+                <Td align="right" className="text-zinc-400">{type.modifications}</Td>
+                <Td align="right" className={type.unmapped ? "text-amber-300" : "text-zinc-500"}>{type.unmapped}</Td>
+                <Td className="w-44">
+                  <Select
+                    size="sm"
+                    ariaLabel={`Решение по типу ${type.mit_number}`}
+                    isDisabled={!canEdit}
+                    value={type.review_status}
+                    onChange={(v) => void decide(type, v)}
+                    options={DECISIONS.map((d) => ({ id: d.id, label: d.label }))}
+                  />
+                </Td>
+              </Tr>
+            ))}
+          </tbody>
+        </TableFrame>
       )}
-    </Panel>
+      <SelectionBar count={selected.size} noun="типов" onClear={() => setSelected(new Set())}>
+        <Button size="sm" variant="primary" icon={Sparkles} disabled={!canEdit || hasRunning} onClick={() => void startJob("/meter-market/types/markup", { type_ids: [...selected] })}>
+          Разметить ИИ
+        </Button>
+      </SelectionBar>
+    </div>
   );
 }

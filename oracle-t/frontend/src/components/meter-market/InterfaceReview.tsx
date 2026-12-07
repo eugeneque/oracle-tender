@@ -1,17 +1,26 @@
+import { AlertTriangle, Check, FileText, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api/client";
 import type { MarketInterfaceReviewItem, MarketType } from "../../api/types";
-import { Panel } from "./common";
-import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
+import { Button } from "../board/Button";
+import { Drawer, DrawerBody, DrawerHeader, DrawerSection } from "../board/Drawer";
+import { InfoTip, Input } from "../board/Field";
+import { Chip } from "../board/Chip";
+import { EmptyState } from "../board/Surface";
+import { TableFrame, THead, Td, Th, Tr } from "../board/Table";
+import { Banner } from "../board/Surface";
+import { NO_RIGHT } from "./ModificationForm";
 import { fmt } from "./format";
 import { withReason } from "./reasonPrompt";
 
 /**
  * Интерфейс по коду в написании (23.11.2026, раздел 122 ARCHITECTURE.md). Аналитик: «надо, чтобы интерфейсы
  * сверялись с описанием типа и руководством по эксплуатации, и спорные моменты выносились бы на согласование».
- * Таблица кодов типа («RF2400/1 = ZigBee») решает однозначные коды; спорные — во вкладке «На согласование»:
- * подтвердить предложение Совы, исправить или дописать строку в таблицу кодов (решит все такие написания).
+ * Таблица кодов типа («RF2400/1 = ZigBee») решает однозначные коды; спорные — в очереди «Интерфейс на
+ * согласовании»: подтвердить предложение Совы, исправить или дописать строку в таблицу кодов.
+ *
+ * 07.12.2026 (раздел 163): очередь — таблица, решение — в боковой панели по щелчку на строку.
  */
 
 const CHANNELS = ["RS", "RF", "PLC", "GSM", "NB-IoT", "LTE", "LoRaWAN", "ZigBee", "Bluetooth", "Wi-Fi", "Ethernet", "н/д"];
@@ -61,40 +70,32 @@ export function InterfaceChoice({
     }
   };
   const listId = `iface-channels-${variantId}`;
+  if (!canEdit) return <p className="text-[13px] text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <input
-        className={`${INPUT} w-56 py-1 text-xs`}
-        list={listId}
-        value={value}
-        disabled={!canEdit || busy}
-        placeholder="RS, ZigBee"
-        onChange={(e) => setValue(e.target.value)}
-      />
+      <Input className="w-56" list={listId} value={value} disabled={busy} placeholder="RS, ZigBee" onChange={(e) => setValue(e.target.value)} aria-label="Интерфейс" />
       <datalist id={listId}>
         {CHANNELS.map((c) => (
           <option key={c} value={c} />
         ))}
       </datalist>
-      <button type="button" className={PRIMARY} disabled={!canEdit || busy || !value.trim()} title={canEdit ? "Через запятую: «RS, ZigBee»; «н/д» — интерфейса нет" : NO_RIGHT}
-        onClick={() => void save(value.trim())}>
+      <Button variant="primary" icon={Check} busy={busy} disabled={!value.trim()} onClick={() => void save(value.trim())} title="Через запятую: «RS, ZigBee»; «н/д» — интерфейса нет">
         {initial && value.trim() === initial ? "Подтвердить" : "Сохранить"}
-      </button>
+      </Button>
       {manual && (
-        <button type="button" className={BUTTON} disabled={!canEdit || busy} title={canEdit ? "Вернуть расшифровку по таблице кодов типа" : NO_RIGHT}
-          onClick={() => void save(null)}>
+        <Button icon={RotateCcw} disabled={busy} onClick={() => void save(null)} title="Вернуть расшифровку по таблице кодов типа">
           Снять решение
-        </button>
+        </Button>
       )}
     </div>
   );
 }
 
-/** Вкладка справочника «На согласование». */
+/** Очередь «Интерфейс на согласовании». */
 export function InterfaceReviewQueue({ canEdit, report, fail }: { canEdit: boolean; report: (m: string) => void; fail: Fail }) {
   const [data, setData] = useState<{ items: MarketInterfaceReviewItem[]; total: number } | null>(null);
-  const [types, setTypes] = useState<Record<number, MarketType>>({});
-  const [codesFor, setCodesFor] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [lastOpen, setLastOpen] = useState<MarketInterfaceReviewItem | null>(null);
   const load = useCallback(() => {
     api
       .get<{ items: MarketInterfaceReviewItem[]; total: number }>("/meter-market/interface-review")
@@ -102,62 +103,131 @@ export function InterfaceReviewQueue({ canEdit, report, fail }: { canEdit: boole
       .catch((err) => fail(err, "Не удалось загрузить очередь согласования"));
   }, [fail]);
   useEffect(load, [load]);
-  const openCodes = async (typeId: number) => {
-    if (codesFor === typeId) {
-      setCodesFor(null);
+  const open = data?.items.find((item) => item.id === openId) ?? null;
+  if (open && open !== lastOpen) setLastOpen(open);
+  const done = (message: string) => {
+    report(message);
+    setOpenId(null);
+    load();
+  };
+  if (!data) return <div className="py-16 text-center text-sm text-zinc-500">Загружаю очередь…</div>;
+  if (data.items.length === 0)
+    return <EmptyState icon={Check} title="Спорных интерфейсов нет" description="Сюда попадают написания, где код интерфейса расходится с модификацией или зависит от модуля." />;
+  return (
+    <>
+      <p className="mb-3 text-[13px] text-zinc-400">
+        {fmt(data.total)} написаний — код интерфейса в обозначении спорный. Пока решения нет, в отчёте интерфейс модификации.
+      </p>
+      <TableFrame className="max-h-[calc(100vh-16rem)]">
+        <THead>
+          <tr>
+            <Th>Обозначение</Th>
+            <Th>Тип</Th>
+            <Th>Предлагает Сова</Th>
+            <Th>Сейчас в отчёте</Th>
+            <Th align="right">Поверок</Th>
+          </tr>
+        </THead>
+        <tbody>
+          {data.items.map((item) => (
+            <Tr key={item.id} interactive selected={item.id === openId} onClick={() => setOpenId(item.id)}>
+              <Td className="max-w-[22rem]">
+                <button type="button" className="block w-full truncate text-left text-zinc-100 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400/70" onClick={(e) => { e.stopPropagation(); setOpenId(item.id); }}>
+                  {item.raw}
+                </button>
+              </Td>
+              <Td className="max-w-[16rem] truncate text-zinc-400">
+                {item.notation ?? item.mit_number} · {item.manufacturer ?? "—"}
+              </Td>
+              <Td className="text-zinc-100">{item.suggested ?? "—"}</Td>
+              <Td className="text-zinc-400">{item.modification_interface ?? "—"}</Td>
+              <Td align="right" className="text-zinc-400">{fmt(item.count)}</Td>
+            </Tr>
+          ))}
+        </tbody>
+      </TableFrame>
+      <Drawer isOpen={open !== null} onOpenChange={(v) => !v && setOpenId(null)} label="Интерфейс на согласовании">
+        {lastOpen && <InterfaceReviewCard key={lastOpen.id} item={lastOpen} canEdit={canEdit} fail={fail} onDone={done} onClose={() => setOpenId(null)} />}
+      </Drawer>
+    </>
+  );
+}
+
+function InterfaceReviewCard({
+  item,
+  canEdit,
+  fail,
+  onDone,
+  onClose,
+}: {
+  item: MarketInterfaceReviewItem;
+  canEdit: boolean;
+  fail: Fail;
+  onDone: (message: string) => void;
+  onClose: () => void;
+}) {
+  const [type, setType] = useState<MarketType | null>(null);
+  const [showCodes, setShowCodes] = useState(false);
+  const openCodes = async () => {
+    if (showCodes) {
+      setShowCodes(false);
       return;
     }
     try {
       const list = await api.get<MarketType[]>(`/meter-market/types`);
-      setTypes(Object.fromEntries(list.map((t) => [t.id, t])));
-      setCodesFor(typeId);
+      setType(list.find((t) => t.id === item.type_id) ?? null);
+      setShowCodes(true);
     } catch (err) {
       fail(err, "Не удалось открыть таблицу кодов");
     }
   };
-  const done = (message: string) => {
-    report(message);
-    load();
-  };
-  if (!data) return <div className="py-16 text-center text-sm text-zinc-600">Загружаю очередь…</div>;
   return (
-    <Panel
-      title={`Интерфейс на согласовании: ${fmt(data.total)} написаний`}
-      subtitle="Сова расшифровала код интерфейса в написании по таблице кодов типа, но не уверена: код не расшифрован, канал зависит от номера модуля (это знает руководство по эксплуатации) или расшифровка по описанию типа расходится со справочником. Пока решения нет, в отчёте — интерфейс модификации."
-    >
-      {data.items.length === 0 ? (
-        <p className="py-8 text-center text-sm text-zinc-500">Спорных интерфейсов нет</p>
-      ) : (
-        <div className="divide-y divide-white/[0.05]">
-          {data.items.map((item) => (
-            <div key={item.id} className="py-4">
-              <div className="whitespace-pre-wrap font-mono text-sm text-zinc-100">«{item.raw}»</div>
-              <div className="mt-1 text-sm text-zinc-500">
-                {item.mit_number} {item.notation} · {item.manufacturer ?? "производитель не указан"} ·{" "}
-                <span className="tabular-nums text-zinc-300">{fmt(item.count)}</span> поверок
-                {!item.in_report && " · тип не в отчёте"}
-              </div>
-              <div className="mt-1 text-sm text-amber-300/90">{item.review}</div>
-              <div className="mt-0.5 text-sm text-zinc-500">
-                Предложение Совы: <span className="text-zinc-200">{item.suggested ?? "нет"}</span>
-                {" · "}сейчас в отчёте (модификация «{item.modification ?? "не размечено"}»):{" "}
-                <span className="text-zinc-200">{item.modification_interface ?? "нет данных"}</span>
-              </div>
-              {item.note && <div className="mt-0.5 text-sm text-zinc-600">{item.note}</div>}
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                <InterfaceChoice variantId={item.id} raw={item.raw} initial={item.suggested} manual={false} canEdit={canEdit} fail={fail} onDone={done} />
-                <button type="button" className="text-xs text-indigo-300 hover:text-indigo-200" onClick={() => void openCodes(item.type_id)}>
-                  {codesFor === item.type_id ? "Скрыть таблицу кодов" : "Таблица кодов типа…"}
-                </button>
-              </div>
-              {codesFor === item.type_id && types[item.type_id] && (
-                <InterfaceCodes type={types[item.type_id]} canEdit={canEdit} report={done} fail={fail} onSaved={() => setCodesFor(null)} />
-              )}
-            </div>
-          ))}
+    <>
+      <DrawerHeader title={item.raw} description={[item.mit_number, item.notation, item.manufacturer].filter(Boolean).join(" · ")} onClose={onClose}>
+        <Chip>поверок {fmt(item.count)}</Chip>
+        {!item.in_report && <Chip>тип не в отчёте</Chip>}
+      </DrawerHeader>
+      <DrawerBody>
+        <div className="mb-6">
+          <Banner tone="warn" icon={AlertTriangle} title="Почему на согласовании">
+            {item.review}
+          </Banner>
         </div>
-      )}
-    </Panel>
+        <DrawerSection title="Интерфейс">
+          <dl className="grid grid-cols-[9rem_1fr] gap-x-3 gap-y-2 text-[13px]">
+            <dt className="text-zinc-500">Предлагает Сова</dt>
+            <dd className="font-medium text-zinc-100">{item.suggested ?? "нет предложения"}</dd>
+            <dt className="text-zinc-500">Сейчас в отчёте</dt>
+            <dd className="text-zinc-200">
+              {item.modification_interface ?? "нет данных"} <span className="text-zinc-500">· модификация «{item.modification ?? "не размечено"}»</span>
+            </dd>
+            {item.note && (
+              <>
+                <dt className="text-zinc-500">Расшифровка</dt>
+                <dd className="text-zinc-400">{item.note}</dd>
+              </>
+            )}
+          </dl>
+        </DrawerSection>
+        <DrawerSection title="Решение для этого обозначения">
+          <InterfaceChoice variantId={item.id} raw={item.raw} initial={item.suggested} manual={false} canEdit={canEdit} fail={fail} onDone={onDone} />
+        </DrawerSection>
+        <DrawerSection
+          title="Или для всех таких обозначений — таблица кодов типа"
+          action={
+            <Button size="xs" variant="ghost" icon={FileText} onClick={() => void openCodes()}>
+              {showCodes ? "Скрыть" : "Открыть"}
+            </Button>
+          }
+        >
+          {showCodes && type ? (
+            <InterfaceCodes type={type} canEdit={canEdit} report={onDone} fail={fail} onSaved={() => setShowCodes(false)} />
+          ) : (
+            <p className="text-xs text-zinc-500">Строка в таблице кодов решит все написания типа с этим кодом сразу.</p>
+          )}
+        </DrawerSection>
+      </DrawerBody>
+    </>
   );
 }
 
@@ -204,32 +274,31 @@ export function InterfaceCodes({
     }
   };
   return (
-    <div className="mt-2 rounded-xl border border-white/[0.06] px-3 py-2">
-      <label className="text-xs text-zinc-500" htmlFor={`iface-codes-${type.id}`}>
-        Коды интерфейсов в обозначении — по ним интерфейс берётся из самого написания, а не из модификации
-        {type.interface_review > 0 && <span className="text-amber-400"> · на согласовании {type.interface_review}</span>}
-      </label>
+    <div>
+      <div className="mb-1.5 flex items-center gap-1.5 text-[13px] font-medium text-zinc-300">
+        <label htmlFor={`iface-codes-${type.id}`}>Коды интерфейсов в обозначении</label>
+        <InfoTip>
+          «КОД = канал»; «/n» — любой номер модуля; «= ? канал» — на согласование с предложением; «A + B = ? …» — сочетание
+          кодов; после «#» — комментарий («# из описания типа» — строка не от аналитика). Нет кода в написании — «н/д».
+          Пустая таблица — интерфейс из модификации.
+        </InfoTip>
+        {type.interface_review > 0 && <span className="text-xs font-normal text-amber-300">· на согласовании {type.interface_review}</span>}
+      </div>
       <textarea
         id={`iface-codes-${type.id}`}
-        className={`${INPUT} mt-1 min-h-[6rem] w-full font-mono text-xs`}
+        className="block min-h-[8rem] w-full resize-y rounded-[10px] border border-white/10 bg-white/[0.03] px-3 py-2 font-mono text-xs text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-indigo-400/60"
         placeholder={"RS485 = RS\nRF433/n = RF\nRF2400/1 = ZigBee\nG/n = ? GSM  # канал зависит от модуля"}
         value={value}
         disabled={!canEdit}
         onChange={(e) => setValue(e.target.value)}
       />
-      <p className="mt-1 text-xs text-zinc-600">
-        «КОД = канал»; «/n» — любой номер модуля; «= ? канал» — на согласование с предложением; «A + B = ? …» — сочетание кодов;
-        после «#» — комментарий («# из описания типа» — строка не от аналитика: расхождение с модификацией уйдёт на согласование).
-        Нет кода в написании — «н/д». Пустая таблица — интерфейс из модификации.
-      </p>
-      <div className="mt-1.5 flex flex-wrap items-center gap-2">
-        <button type="button" className={PRIMARY} disabled={!canEdit || !dirty || busy} title={canEdit ? undefined : NO_RIGHT} onClick={() => void save()}>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button variant="primary" disabled={!canEdit || !dirty} busy={busy} title={canEdit ? undefined : NO_RIGHT} onClick={() => void save()}>
           Сохранить и пересчитать
-        </button>
-        <button type="button" className={BUTTON} disabled={!canEdit || busy} title={canEdit ? "Черновик из блоков «Основной / Дополнительные интерфейсы» описания типа" : NO_RIGHT}
-          onClick={() => void draft()}>
+        </Button>
+        <Button disabled={!canEdit || busy} title="Черновик из блоков «Основной / Дополнительные интерфейсы» описания типа" onClick={() => void draft()}>
           Заполнить из описания типа
-        </button>
+        </Button>
       </div>
     </div>
   );
