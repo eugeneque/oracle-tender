@@ -112,13 +112,15 @@ export function DeviceDrawer({
               onCancel={() => setMode({ kind: "view" })}
               onSubmit={async (values) => {
                 const modificationId = shown.modification!.id;
+                // Форма отдаёт только изменённые поля — имя может не прийти.
+                const name = values.name ?? shown.modification!.name;
                 try {
-                  const done = await withReason(`Почему меняете модификацию «${values.name}»?`, (reason) =>
+                  const done = await withReason(`Почему меняете модификацию «${name}»?`, (reason) =>
                     api.patch(`/meter-market/modifications/${modificationId}`, { ...values, ...reason }),
                   );
                   if (done === null) return;
                   setMode({ kind: "view" });
-                  onChanged(`«${values.name}» сохранена`);
+                  onChanged(`«${name}» сохранена`);
                 } catch (err) {
                   onError(err, "Не удалось сохранить модификацию");
                 }

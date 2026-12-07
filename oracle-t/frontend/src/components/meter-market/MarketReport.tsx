@@ -1,4 +1,4 @@
-import { AlertTriangle, ChevronRight, Info, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronRight, Info, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ApiError, api } from "../../api/client";
@@ -13,13 +13,18 @@ import type {
   MarketStatus,
 } from "../../api/types";
 import { Segmented } from "../board/Segmented";
-import { SegmentedControl } from "../ui/SegmentedControl";
-import { StatCard } from "../board/Surface";
+import { Banner, EmptyState, StatCard } from "../board/Surface";
+import { Button } from "../board/Button";
+import { Drawer, DrawerBody, DrawerHeader } from "../board/Drawer";
+import { Select } from "../board/Field";
+import { THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { Tabs } from "../board/Tabs";
+import { toast } from "../board/Feedback";
 import { Tooltip } from "../ui/Tooltip";
 import { BarList, Donut, ExplainNumber, ExportButton, MatrixTable, Panel } from "./common";
 import { ExplainPanel, type ExplainScope } from "./ExplainPanel";
 import { fmt, fmtShare, quarterLabel } from "./format";
+import { useReportVersion } from "./reportStore";
 
 /**
  * Отчёт «Рынок ПУ» по поверкам ФГИС «Аршин» (раздел 79 ARCHITECTURE.md, раздел 8 ТЗ).
@@ -41,7 +46,6 @@ const SCREENS: { value: Screen; label: string }[] = [
 ];
 
 const MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
-const INPUT = "rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-sm text-zinc-200";
 
 function lastFullMonth(edge: string): { year: number; month: number } {
   const [y, m] = edge.split("-").map(Number);
@@ -101,7 +105,7 @@ function PeriodPicker({
     }
   };
   const chip = (active: boolean, disabled: boolean) =>
-    `rounded-lg border px-2.5 py-1.5 text-sm transition-colors ${
+    `h-8 rounded-lg border px-2.5 text-[13px] transition-colors ${
       active
         ? "border-indigo-400/40 bg-indigo-500/20 text-indigo-200"
         : "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.06]"
@@ -109,34 +113,31 @@ function PeriodPicker({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <SegmentedControl<PeriodKind>
+      <Segmented<PeriodKind>
         size="sm"
         value={kind}
         onChange={switchKind}
-        ariaLabel="Период"
-        segments={[
-          { value: "ytd", label: "Год" },
-          { value: "quarters", label: "Кварталы" },
-          { value: "months", label: "Месяцы" },
-          { value: "all", label: "Все годы" },
+        label="Период"
+        items={[
+          { id: "ytd", label: "Год" },
+          { id: "quarters", label: "Кварталы" },
+          { id: "months", label: "Месяцы" },
+          { id: "all", label: "Все годы" },
         ]}
       />
       {kind !== "all" && (
-        <select
-          className={INPUT}
-          value={viewYear}
-          onChange={(e) => {
-            const y = Number(e.target.value);
+        <Select
+          size="sm"
+          className="w-24"
+          ariaLabel="Год"
+          value={String(viewYear)}
+          onChange={(v) => {
+            const y = Number(v);
             setViewYear(y);
             if (kind === "ytd") onChange(`ytd:${y}`);
           }}
-        >
-          {years.map((y) => (
-            <option key={y} value={y} className="bg-zinc-900">
-              {y}
-            </option>
-          ))}
-        </select>
+          options={years.map((y) => ({ id: String(y), label: String(y) }))}
+        />
       )}
       {kind === "quarters" &&
         [1, 2, 3, 4].map((q) => (
@@ -191,7 +192,9 @@ function query(params: Record<string, string | number | null | undefined>): stri
 export function MarketReport({ status }: { status: MarketStatus }) {
   const [screen, setScreen] = useState<Screen>("overview");
   const [period, setPeriod] = useState(() => `ytd:${lastFullMonth(status.edge!).year}`);
-  const [error, setError] = useState<string | null>(null);
+  // Ошибка загрузки — всплывающим сообщением (раздел 163), а не полосой над отчётом. Стабильная ссылка: она в
+  // зависимостях загрузчиков экранов.
+  const onError = useCallback((message: string) => toast(message, "error"), []);
   const [drill, setDrill] = useState<{ manufacturerId: number; name: string } | null>(null);
   const [explain, setExplain] = useState<ExplainScope | null>(null);
 
@@ -204,28 +207,27 @@ export function MarketReport({ status }: { status: MarketStatus }) {
         items={SCREENS.map((s) => ({ id: s.value, label: s.label }))}
         trailing={screen === "overview" ? <PeriodPicker edge={status.edge!} loadedMonth={status.loaded_month} value={period} onChange={setPeriod} /> : undefined}
       />
-      {error && (
-        <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-400">{error}</div>
-      )}
       {screen === "overview" && (
         <OverviewScreen
           period={period}
-          onError={setError}
+          onError={onError}
           onDrill={(id, name) => setDrill({ manufacturerId: id, name })}
           onExplain={setExplain}
         />
       )}
-      {screen === "designs" && <DesignsScreen onError={setError} onExplain={setExplain} />}
-      {screen === "groups" && <GroupsScreen onError={setError} onExplain={setExplain} />}
-      {screen === "localization" && <LocalizationScreen status={status} onError={setError} onExplain={setExplain} />}
-      {drill && <DrillPanel period={period} start={drill} onClose={() => setDrill(null)} />}
-      {explain && <ExplainPanel scope={explain} onClose={() => setExplain(null)} canEdit={status.can_edit} />}
+      {screen === "designs" && <DesignsScreen onError={onError} onExplain={setExplain} />}
+      {screen === "groups" && <GroupsScreen onError={onError} onExplain={setExplain} />}
+      {screen === "localization" && <LocalizationScreen status={status} onError={onError} onExplain={setExplain} />}
+      <DrillPanel period={period} start={drill} onClose={() => setDrill(null)} />
+      <ExplainPanel scope={explain} onClose={() => setExplain(null)} canEdit={status.can_edit} />
     </div>
   );
 }
 
 function useLoad<T>(path: string, onError: (message: string) => void): T | null {
   const [data, setData] = useState<T | null>(null);
+  // Правка в детализации поднимает версию — экран перечитывает данные, не дожидаясь нового открытия.
+  const version = useReportVersion();
   useEffect(() => {
     let cancelled = false;
     api
@@ -235,7 +237,7 @@ function useLoad<T>(path: string, onError: (message: string) => void): T | null 
     return () => {
       cancelled = true;
     };
-  }, [path, onError]);
+  }, [path, onError, version]);
   return data;
 }
 
@@ -500,14 +502,15 @@ function DesignsScreen({ onError, onExplain }: { onError: (message: string) => v
       subtitle="производитель → исполнения, по годам поверки"
       actions={
         <div className="flex items-center gap-2">
-          <SegmentedControl<string>
+          <Segmented<string>
             size="sm"
-            value={phase}
-            onChange={setPhase}
-            segments={[
-              { value: "", label: "Все" },
-              { value: "1ф", label: "1ф" },
-              { value: "3ф", label: "3ф" },
+            label="Тип ПУ"
+            value={phase || "all"}
+            onChange={(v) => setPhase(v === "all" ? "" : v)}
+            items={[
+              { id: "all", label: "Все" },
+              { id: "1ф", label: "1ф" },
+              { id: "3ф", label: "3ф" },
             ]}
           />
           <ExportButton query={query({ table: "designs_by_year", phase })} onError={onError} />
@@ -613,12 +616,12 @@ function LocalizationScreen({
         subtitle="Точкой отсчёта является дата включения исполнения в реестр российской промышленной продукции"
         actions={
           <div className="flex items-center gap-2">
-            <SegmentedControl<string>
+            <Segmented<string>
               size="sm"
-              value={requirement}
-              onChange={setRequirement}
-              ariaLabel="Соответствие требованиям года"
-              segments={[{ value: "", label: "Все" }, ...years.map((y) => ({ value: y, label: `Требования ${y}` }))]}
+              label="Соответствие требованиям года"
+              value={requirement || "all"}
+              onChange={(v) => setRequirement(v === "all" ? "" : v)}
+              items={[{ id: "all", label: "Все" }, ...years.map((y) => ({ id: y, label: `Требования ${y}` }))]}
             />
             <ExportButton query={query({ table: "localization", requirement })} onError={onError} />
           </div>
@@ -680,17 +683,23 @@ function DrillPanel({
   onClose,
 }: {
   period: string;
-  start: { manufacturerId: number; name: string };
+  start: { manufacturerId: number; name: string } | null;
   onClose: () => void;
 }) {
-  const [stack, setStack] = useState<DrillLevel[]>([
-    { kind: "types", manufacturerId: start.manufacturerId, title: start.name },
-  ]);
+  // 07.12.2026 (раздел 163): та же боковая панель BoardUI, что в справочнике; путь вглубь — «крошками» в шапке,
+  // уровни — таблицей. Пока панель уезжает, показываем последний производитель.
+  const [stack, setStack] = useState<DrillLevel[]>([]);
+  const [lastStart, setLastStart] = useState<typeof start>(null);
+  if (start && start !== lastStart) {
+    setLastStart(start);
+    setStack([{ kind: "types", manufacturerId: start.manufacturerId, title: start.name }]);
+  }
   const [rows, setRows] = useState<unknown[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const level = stack[stack.length - 1];
+  const level = stack[stack.length - 1] as DrillLevel | undefined;
 
   const load = useCallback(async () => {
+    if (!level) return;
     setRows(null);
     setError(null);
     try {
@@ -718,118 +727,125 @@ function DrillPanel({
   }, [load]);
 
   const push = (next: DrillLevel) => setStack((prev) => [...prev, next]);
-  const rowClass = "flex w-full items-baseline justify-between gap-3 rounded-lg px-3 py-2 text-left text-sm hover:bg-white/[0.04]";
+  const countCell = (count: number) => (
+    <Td align="right" className="text-zinc-200">
+      {fmt(count)}
+    </Td>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={onClose}>
-      <aside
-        className="flex h-full w-full max-w-xl flex-col border-l border-white/[0.08] bg-zinc-950 shadow-[0_20px_60px_rgba(0,0,0,.12)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-start justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
-          <nav className="flex flex-wrap items-center gap-1 text-sm">
-            {stack.map((item, index) => (
-              <span key={index} className="flex items-center gap-1">
-                {index > 0 && <ChevronRight size={13} className="text-zinc-600" />}
-                <button
-                  type="button"
-                  disabled={index === stack.length - 1}
-                  onClick={() => setStack((prev) => prev.slice(0, index + 1))}
-                  className={index === stack.length - 1 ? "font-semibold text-zinc-100" : "text-zinc-500 hover:text-zinc-300"}
-                >
-                  {item.title}
-                </button>
-              </span>
-            ))}
-          </nav>
-          <button type="button" onClick={onClose} className="rounded p-1 text-zinc-500 hover:bg-white/[0.06]" aria-label="Закрыть">
-            <X size={16} />
-          </button>
-        </header>
-        <div className="flex-1 overflow-y-auto p-3">
-          {error && <p className="px-3 py-2 text-sm text-red-400">{error}</p>}
-          {!rows && !error && <p className="px-3 py-6 text-center text-sm text-zinc-600">Загружаю…</p>}
-          {rows && rows.length === 0 && <p className="px-3 py-6 text-center text-sm text-zinc-600">Нет поверок за период</p>}
-          {rows &&
-            level.kind === "types" &&
-            (rows as MarketDrillType[]).map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                className={rowClass}
-                onClick={() => push({ kind: "modifications", typeId: row.id, title: `${row.mit_number} ${row.notation ?? ""}` })}
-              >
-                <span className="min-w-0">
-                  <span className="text-zinc-200">{row.mit_number}</span>
-                  <span className="ml-2 text-zinc-500">{row.notation}</span>
-                  <span className="block truncate text-xs text-zinc-600">{row.title}</span>
-                </span>
-                <span className="shrink-0 tabular-nums text-zinc-300">{fmt(row.count)}</span>
-              </button>
-            ))}
-          {rows &&
-            level.kind === "modifications" &&
-            (rows as MarketDrillModification[]).map((row) => (
-              <button
-                key={row.id ?? "unmapped"}
-                type="button"
-                className={rowClass}
-                onClick={() =>
-                  push({ kind: "variants", modificationId: row.id, typeId: level.typeId, title: row.name })
-                }
-              >
-                <span className="min-w-0">
-                  <span className={row.id === null ? "text-amber-400" : "text-zinc-200"}>{row.name}</span>
-                  {row.id !== null && (
-                    <span className="block text-xs text-zinc-600">
-                      {[row.phase, row.design, row.interface].filter(Boolean).join(" · ")}
+    <Drawer isOpen={start !== null} onOpenChange={(open) => !open && onClose()} size="lg" label="Вглубь по производителю">
+      {level && (
+        <>
+          <DrawerHeader
+            title={level.title}
+            onClose={onClose}
+            leading={
+              stack.length > 1 ? (
+                <Button size="sm" variant="ghost" iconOnly icon={ArrowLeft} aria-label="Назад" onClick={() => setStack((prev) => prev.slice(0, -1))} />
+              ) : undefined
+            }
+            description={
+              stack.length > 1 && (
+                <nav className="flex flex-wrap items-center gap-1" aria-label="Путь">
+                  {stack.slice(0, -1).map((item, index) => (
+                    <span key={index} className="flex items-center gap-1">
+                      {index > 0 && <ChevronRight size={12} className="text-zinc-600" />}
+                      <button type="button" onClick={() => setStack((prev) => prev.slice(0, index + 1))} className="hover:text-zinc-200">
+                        {item.title}
+                      </button>
                     </span>
-                  )}
-                </span>
-                <span className="shrink-0 tabular-nums text-zinc-300">{fmt(row.count)}</span>
-              </button>
-            ))}
-          {rows &&
-            level.kind === "variants" &&
-            (rows as MarketDrillVariant[]).map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                className={rowClass}
-                onClick={() => push({ kind: "samples", variantId: row.id, title: `«${row.raw}»` })}
-              >
-                <span className="min-w-0 whitespace-pre-wrap font-mono text-xs text-zinc-200">
-                  «{row.raw}»
-                  {row.mapped_by && <span className="ml-2 font-sans text-zinc-600">{MAPPED_BY[row.mapped_by]}</span>}
-                </span>
-                <span className="shrink-0 tabular-nums text-zinc-300">{fmt(row.count)}</span>
-              </button>
-            ))}
-          {rows && level.kind === "samples" && (
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-zinc-500">
-                  <th className="px-3 py-2 text-left font-medium">Дата</th>
-                  <th className="px-3 py-2 text-left font-medium">Поверитель</th>
-                  <th className="px-3 py-2 text-left font-medium">Зав. №</th>
-                  <th className="px-3 py-2 text-right font-medium">ID ФГИС</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(rows as MarketSample[]).map((row) => (
-                  <tr key={row.global_id} className={`border-t border-white/[0.05] ${row.annulled || !row.applicable ? "text-zinc-600 line-through" : "text-zinc-300"}`}>
-                    <td className="px-3 py-1.5">{row.verification_date.split("-").reverse().join(".")}</td>
-                    <td className="px-3 py-1.5">{row.org}</td>
-                    <td className="px-3 py-1.5 font-mono">{row.mi_number}</td>
-                    <td className="px-3 py-1.5 text-right font-mono">{row.global_id}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      </aside>
-    </div>
+                  ))}
+                </nav>
+              )
+            }
+          />
+          <DrawerBody>
+            {error && <Banner tone="error">{error}</Banner>}
+            {!rows && !error && <p className="py-10 text-center text-sm text-zinc-500">Загружаю…</p>}
+            {rows && rows.length === 0 && <EmptyState title="Нет поверок за период" />}
+            {rows && rows.length > 0 && (
+              <TableFrame>
+                {level.kind === "samples" ? (
+                  <>
+                    <THead>
+                      <tr>
+                        <Th>Дата</Th>
+                        <Th>Поверитель</Th>
+                        <Th>Зав. №</Th>
+                        <Th align="right">ID ФГИС</Th>
+                      </tr>
+                    </THead>
+                    <tbody>
+                      {(rows as MarketSample[]).map((row) => (
+                        <Tr key={row.global_id} className={row.annulled || !row.applicable ? "text-zinc-500 line-through" : "text-zinc-300"}>
+                          <Td className="whitespace-nowrap">{row.verification_date.split("-").reverse().join(".")}</Td>
+                          <Td>{row.org}</Td>
+                          <Td className="font-mono">{row.mi_number}</Td>
+                          <Td align="right" className="font-mono">
+                            {row.url ? (
+                              <a href={row.url} target="_blank" rel="noreferrer" className="text-indigo-300 hover:text-indigo-200">
+                                {row.global_id}
+                              </a>
+                            ) : (
+                              row.global_id
+                            )}
+                          </Td>
+                        </Tr>
+                      ))}
+                    </tbody>
+                  </>
+                ) : (
+                  <>
+                    <THead>
+                      <tr>
+                        <Th>{level.kind === "types" ? "Тип СИ" : level.kind === "modifications" ? "Модификация" : "Написание в Аршине"}</Th>
+                        <Th align="right">Поверок</Th>
+                      </tr>
+                    </THead>
+                    <tbody>
+                      {level.kind === "types" &&
+                        (rows as MarketDrillType[]).map((row) => (
+                          <Tr key={row.id} interactive onClick={() => push({ kind: "modifications", typeId: row.id, title: `${row.mit_number} ${row.notation ?? ""}` })}>
+                            <Td>
+                              <span className="text-zinc-100">{row.mit_number}</span>
+                              <span className="ml-2 text-zinc-400">{row.notation}</span>
+                              <span className="block truncate text-xs text-zinc-500">{row.title}</span>
+                            </Td>
+                            {countCell(row.count)}
+                          </Tr>
+                        ))}
+                      {level.kind === "modifications" &&
+                        (rows as MarketDrillModification[]).map((row) => (
+                          <Tr key={row.id ?? "unmapped"} interactive onClick={() => push({ kind: "variants", modificationId: row.id, typeId: level.typeId, title: row.name })}>
+                            <Td>
+                              <span className={row.id === null ? "text-amber-300" : "text-zinc-100"}>{row.name}</span>
+                              {row.id !== null && (
+                                <span className="block text-xs text-zinc-500">{[row.phase, row.design, row.interface].filter(Boolean).join(" · ")}</span>
+                              )}
+                            </Td>
+                            {countCell(row.count)}
+                          </Tr>
+                        ))}
+                      {level.kind === "variants" &&
+                        (rows as MarketDrillVariant[]).map((row) => (
+                          <Tr key={row.id} interactive onClick={() => push({ kind: "samples", variantId: row.id, title: `«${row.raw}»` })}>
+                            <Td>
+                              <span className="break-all font-mono text-xs text-zinc-100">{row.raw}</span>
+                              {row.mapped_by && <span className="block text-xs text-zinc-500">{MAPPED_BY[row.mapped_by]}</span>}
+                            </Td>
+                            {countCell(row.count)}
+                          </Tr>
+                        ))}
+                    </tbody>
+                  </>
+                )}
+              </TableFrame>
+            )}
+          </DrawerBody>
+        </>
+      )}
+    </Drawer>
   );
 }
 

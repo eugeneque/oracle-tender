@@ -52,13 +52,37 @@ export function ModificationForm({
   note?: string;
 }) {
   const formId = useId();
-  const [values, setValues] = useState<ModValues>({
+  const isNew = (initial as Partial<MarketModification>).id === undefined;
+  // Исходные значения в виде формы. Тип ПУ не подставляем: до 07.12.2026 пустой тип ПУ показывался как «1ф» и
+  // молча записывался при любом сохранении (НАРТИС-100.121RL в отчёте «нет данных», а в форме — «1ф»).
+  const [start] = useState<ModValues>(() => ({
     design: "nd",
-    phase: "1ф",
     ...initial,
+    phase: initial.phase || null,
     // В форме — только ручное решение; вердикт ИИ показан в таблице и не должен стать ручным при правке.
     smart_890: (initial as Partial<MarketModification>).smart_890_source === "manual" ? initial.smart_890 : null,
-  });
+  }));
+  const [values, setValues] = useState<ModValues>(start);
+  /**
+   * У существующей модификации отправляем только изменённые поля. Раньше форма слала всё: правка комментария
+   * помечала локализацию (РПП, баллы, дата) ручной — и она переставала обновляться из ГИСП, а в журнал правок
+   * попадали «изменения» вида «пусто → пусто».
+   */
+  const changedValues = (): ModValues => {
+    if (isNew) return values;
+    const same = (a: unknown, b: unknown) => (a ?? "") === (b ?? "") || (a === "" && b == null) || (a == null && b === "");
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (!same(value, (start as Record<string, unknown>)[key])) out[key] = value;
+    }
+    // РПП, баллы и дата сохраняются вместе: сервер помечает локализацию ручной целиком.
+    if (["in_rpp", "score", "rpp_included_at"].some((key) => key in out)) {
+      out.in_rpp = values.in_rpp ?? false;
+      out.score = values.score ?? null;
+      out.rpp_included_at = values.rpp_included_at ?? null;
+    }
+    return out as ModValues;
+  };
   const [busy, setBusy] = useState(false);
   const set = (patch: ModValues) => setValues((prev) => ({ ...prev, ...patch }));
   const fields = (
@@ -67,9 +91,14 @@ export function ModificationForm({
       className="grid grid-cols-2 gap-x-3 gap-y-4"
       onSubmit={async (e) => {
         e.preventDefault();
+        const payload = changedValues();
+        if (Object.keys(payload).length === 0) {
+          onCancel();
+          return;
+        }
         setBusy(true);
         try {
-          await onSubmit(values);
+          await onSubmit(payload);
         } finally {
           setBusy(false);
         }
@@ -81,9 +110,10 @@ export function ModificationForm({
       </Field>
       <Select
         label="Тип ПУ"
-        value={values.phase ?? "1ф"}
-        onChange={(phase) => set({ phase })}
+        value={values.phase || "nd"}
+        onChange={(phase) => set({ phase: phase === "nd" ? null : phase })}
         options={[
+          { id: "nd", label: "Не определено" },
           { id: "1ф", label: "1ф — однофазный" },
           { id: "3ф", label: "3ф — трёхфазный" },
         ]}

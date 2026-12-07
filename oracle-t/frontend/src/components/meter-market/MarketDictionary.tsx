@@ -1,6 +1,7 @@
-import { BookOpenCheck, GitCompareArrows, History, Inbox, Plus, SlidersHorizontal, Upload, Users2, X } from "lucide-react";
+import { BookOpenCheck, GitCompareArrows, History, Inbox, Pencil, Plus, SlidersHorizontal, Trash2, Upload, Users2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 
 import { ApiError, api, uploadFile } from "../../api/client";
 import type {
@@ -13,20 +14,19 @@ import type {
 import { useAuth } from "../../context/useAuth";
 import { Button } from "../board/Button";
 import { Chip } from "../board/Chip";
-import { Drawer, DrawerBody, DrawerHeader, DrawerSection } from "../board/Drawer";
-import { InfoTip } from "../board/Field";
+import { Drawer, DrawerBody, DrawerFooter, DrawerHeader, DrawerSection } from "../board/Drawer";
+import { InfoTip, Input, Select } from "../board/Field";
 import { Segmented } from "../board/Segmented";
 import { TableFrame, THead, Td, Th, Tr } from "../board/Table";
-import { EmptyState } from "../board/Surface";
-import { toast } from "../board/Feedback";
+import { Card, EmptyState } from "../board/Surface";
+import { confirmAction, toast } from "../board/Feedback";
 import { Tabs } from "../board/Tabs";
 import { cx } from "../board/cx";
 import { CodeDictionary } from "./CodeDictionary";
 import { EditJournal } from "./EditJournal";
 import { DeviceCatalog } from "./DeviceCatalog";
 import { NewTypesTable } from "./NewTypesTable";
-import { Panel } from "./common";
-import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
+import { NO_RIGHT } from "./ModificationForm";
 import { InterfaceReviewQueue } from "./InterfaceReview";
 import { VariantMapper } from "./VariantMapper";
 import { fmt } from "./format";
@@ -364,10 +364,24 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
 
 // ── Группы компаний ────────────────────────────────────────────────────────────────────────
 
+/** Заголовок раздела настроек: название, «?» с пояснением и действие справа — вместо абзаца под заголовком. */
+function SettingHeader({ title, tip, action }: { title: string; tip: string; action?: ReactNode }) {
+  return (
+    <div className="mb-3 flex min-h-[2.25rem] flex-wrap items-center gap-2">
+      <h2 className="text-[15px] font-semibold text-white">{title}</h2>
+      <InfoTip>{tip}</InfoTip>
+      <div className="ml-auto">{action}</div>
+    </div>
+  );
+}
+
+const yearValue = (value: string): number | null => (value.trim() ? Number(value) : null);
+
 function Groups({ canEdit, report, fail }: EditProps) {
   const [groups, setGroups] = useState<MarketGroup[] | null>(null);
   const [manufacturers, setManufacturers] = useState<MarketManufacturer[]>([]);
   const [draft, setDraft] = useState<MarketGroup | null>(null);
+  const [busy, setBusy] = useState(false);
   const load = useCallback(() => {
     api.get<MarketGroup[]>("/meter-market/company-groups").then(setGroups).catch((err) => fail(err, "Не удалось загрузить группы"));
   }, [fail]);
@@ -378,101 +392,160 @@ function Groups({ canEdit, report, fail }: EditProps) {
 
   const save = async () => {
     if (!draft) return;
+    setBusy(true);
     try {
-      const body = { name: draft.name, members: draft.members.map(({ manufacturer_id, year_from, year_to }) => ({ manufacturer_id, year_from, year_to })) };
+      const body = { name: draft.name.trim(), members: draft.members.map(({ manufacturer_id, year_from, year_to }) => ({ manufacturer_id, year_from, year_to })) };
       if (draft.id) await api.put(`/meter-market/company-groups/${draft.id}`, body);
       else await api.post("/meter-market/company-groups", body);
       setDraft(null);
-      report(`Группа «${draft.name}» сохранена`);
+      report(`Группа «${body.name}» сохранена`);
       load();
     } catch (err) {
       fail(err, "Не удалось сохранить группу");
+    } finally {
+      setBusy(false);
     }
   };
-  const yearInput = (value: number | null, onChange: (v: number | null) => void, placeholder: string) => (
-    <input className={`${INPUT} w-20 py-1`} type="number" placeholder={placeholder} value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)} />
-  );
+  const remove = async (group: MarketGroup) => {
+    const ok = await confirmAction({
+      title: `Удалить группу «${group.name}»?`,
+      description: "Компании группы снова будут считаться в отчёте каждая сама по себе.",
+      confirmLabel: "Удалить",
+      tone: "danger",
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/meter-market/company-groups/${group.id}`);
+      report(`Группа «${group.name}» удалена`);
+      load();
+    } catch (err) {
+      fail(err, "Не удалось удалить группу");
+    }
+  };
+  const setMember = (index: number, patch: Partial<MarketGroup["members"][number]>) =>
+    draft && setDraft({ ...draft, members: draft.members.map((m, i) => (i === index ? { ...m, ...patch } : m)) });
+  const manufacturerOptions = manufacturers.map((m) => ({ id: String(m.id), label: m.name }));
+  const years = (m: MarketGroup["members"][number]) =>
+    m.year_from || m.year_to ? [m.year_from ? `с ${m.year_from}` : "", m.year_to ? `по ${m.year_to}` : ""].filter(Boolean).join(" ") : "";
 
   return (
-    <Panel
-      title="Группы компаний"
-      subtitle="Компания в группе с годами участия; производитель без группы показывается группой из одной компании"
-      actions={
-        <button type="button" className={BUTTON} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => setDraft({ id: 0, name: "", members: [] })}>
-          <Plus size={13} /> Группа
-        </button>
-      }
-    >
-      {draft && (
-        <div className="mb-4 space-y-2 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
-          <input className={`${INPUT} w-full`} placeholder="Название группы" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
-          {draft.members.map((member, index) => (
-            <div key={index} className="flex flex-wrap items-center gap-2">
-              <select className={`${INPUT} py-1`} value={member.manufacturer_id} onChange={(e) => {
-                const members = [...draft.members];
-                members[index] = { ...member, manufacturer_id: Number(e.target.value) };
-                setDraft({ ...draft, members });
-              }}>
-                {manufacturers.map((m) => (
-                  <option key={m.id} value={m.id} className="bg-zinc-900">{m.name}</option>
-                ))}
-              </select>
-              {yearInput(member.year_from, (v) => { const members = [...draft.members]; members[index] = { ...member, year_from: v }; setDraft({ ...draft, members }); }, "с года")}
-              {yearInput(member.year_to, (v) => { const members = [...draft.members]; members[index] = { ...member, year_to: v }; setDraft({ ...draft, members }); }, "по год")}
-              <button type="button" className="text-zinc-500 hover:text-red-400" onClick={() => setDraft({ ...draft, members: draft.members.filter((_, i) => i !== index) })}>
-                <X size={14} />
-              </button>
-            </div>
-          ))}
-          <div className="flex justify-between">
-            <button type="button" className={BUTTON} disabled={manufacturers.length === 0}
-              onClick={() => setDraft({ ...draft, members: [...draft.members, { manufacturer_id: manufacturers[0].id, name: null, year_from: null, year_to: null }] })}>
-              <Plus size={13} /> Компания
-            </button>
-            <div className="flex gap-2">
-              <button type="button" className={BUTTON} onClick={() => setDraft(null)}>Отмена</button>
-              <button type="button" className={PRIMARY} disabled={!draft.name.trim()} onClick={() => void save()}>Сохранить</button>
-            </div>
-          </div>
-        </div>
-      )}
+    <div>
+      <SettingHeader
+        title="Группы компаний"
+        tip="Компании одной группы в отчёте считаются вместе, с годами участия. Производитель без группы — группа из одной компании."
+        action={
+          <Button icon={Plus} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => setDraft({ id: 0, name: "", members: [] })}>
+            Группа
+          </Button>
+        }
+      />
       {!groups ? (
-        <div className="py-12 text-center text-sm text-zinc-600">Загружаю…</div>
+        <div className="py-12 text-center text-sm text-zinc-500">Загружаю…</div>
+      ) : groups.length === 0 ? (
+        <EmptyState title="Групп нет" description="Каждый производитель считается отдельно." />
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {groups.map((group) => (
-            <div key={group.id} className="rounded-xl border border-white/[0.06] p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-zinc-100">{group.name}</span>
-                <div className="flex gap-2">
-                  <button type="button" className="text-xs text-zinc-500 hover:text-zinc-200 disabled:opacity-40" disabled={!canEdit} onClick={() => setDraft(group)}>изменить</button>
-                  <button type="button" className="text-xs text-zinc-500 hover:text-red-400 disabled:opacity-40" disabled={!canEdit}
-                    onClick={async () => {
-                      try {
-                        await api.delete(`/meter-market/company-groups/${group.id}`);
-                        report(`Группа «${group.name}» удалена`);
-                        load();
-                      } catch (err) {
-                        fail(err, "Не удалось удалить группу");
-                      }
-                    }}>удалить</button>
-                </div>
-              </div>
-              <ul className="mt-2 space-y-1 text-sm text-zinc-400">
-                {group.members.map((m) => (
-                  <li key={`${m.manufacturer_id}-${m.year_from}`}>
-                    {m.name}
-                    {(m.year_from || m.year_to) && (
-                      <span className="text-zinc-600"> · {m.year_from ? `с ${m.year_from}` : ""}{m.year_from && m.year_to ? " " : ""}{m.year_to ? `по ${m.year_to}` : ""}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
+        <TableFrame>
+          <THead>
+            <tr>
+              <Th className="w-64">Группа</Th>
+              <Th>Компании и годы</Th>
+              {canEdit && <Th className="w-24" />}
+            </tr>
+          </THead>
+          <tbody>
+            {groups.map((group) => (
+              <Tr key={group.id} interactive={canEdit} onClick={() => canEdit && setDraft(group)}>
+                <Td className="align-top font-medium text-zinc-100">{group.name}</Td>
+                <Td className="align-top">
+                  <span className="flex flex-wrap gap-1">
+                    {group.members.map((m) => (
+                      <Chip key={`${m.manufacturer_id}-${m.year_from}`}>
+                        {m.name}
+                        {years(m) && <span className="font-normal text-zinc-500">· {years(m)}</span>}
+                      </Chip>
+                    ))}
+                  </span>
+                </Td>
+                {canEdit && (
+                  <Td className="align-top">
+                    <div className="flex justify-end gap-0.5">
+                      <Button size="sm" variant="ghost" iconOnly icon={Pencil} aria-label={`Изменить группу ${group.name}`} onClick={(e) => { e.stopPropagation(); setDraft(group); }} />
+                      <Button size="sm" variant="ghost" iconOnly icon={Trash2} aria-label={`Удалить группу ${group.name}`} className="hover:!text-red-300" onClick={(e) => { e.stopPropagation(); void remove(group); }} />
+                    </div>
+                  </Td>
+                )}
+              </Tr>
+            ))}
+          </tbody>
+        </TableFrame>
       )}
-    </Panel>
+
+      <Drawer isOpen={draft !== null} onOpenChange={(open) => !open && setDraft(null)} size="lg" isDismissable={false} label="Группа компаний">
+        {draft && (
+          <>
+            <DrawerHeader title={draft.id ? `Группа «${draft.name || "без названия"}»` : "Новая группа"} onClose={() => setDraft(null)} />
+            <DrawerBody>
+              <DrawerSection title="Название">
+                <Input autoFocus aria-label="Название группы" placeholder="Например, МИРТЕК" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+              </DrawerSection>
+              <DrawerSection
+                title="Компании"
+                action={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    icon={Plus}
+                    disabled={manufacturers.length === 0}
+                    onClick={() => setDraft({ ...draft, members: [...draft.members, { manufacturer_id: manufacturers[0].id, name: null, year_from: null, year_to: null }] })}
+                  >
+                    Компания
+                  </Button>
+                }
+              >
+                {draft.members.length === 0 ? (
+                  <p className="text-[13px] text-zinc-500">Добавьте компании группы. Годы пустые — участвует во всех годах.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {draft.members.map((member, index) => (
+                      <div key={index} className="flex items-center gap-2">
+                        <Select
+                          className="min-w-0 flex-1"
+                          ariaLabel="Компания"
+                          value={String(member.manufacturer_id)}
+                          onChange={(v) => setMember(index, { manufacturer_id: Number(v) })}
+                          options={manufacturerOptions}
+                        />
+                        <div className="w-24">
+                          <Input type="number" aria-label="С года" placeholder="с года" value={member.year_from ?? ""} onChange={(e) => setMember(index, { year_from: yearValue(e.target.value) })} />
+                        </div>
+                        <div className="w-24">
+                          <Input type="number" aria-label="По год" placeholder="по год" value={member.year_to ?? ""} onChange={(e) => setMember(index, { year_to: yearValue(e.target.value) })} />
+                        </div>
+                        <Button
+                          variant="ghost"
+                          iconOnly
+                          icon={X}
+                          aria-label="Убрать компанию"
+                          onClick={() => setDraft({ ...draft, members: draft.members.filter((_, i) => i !== index) })}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </DrawerSection>
+            </DrawerBody>
+            <DrawerFooter>
+              <Button variant="ghost" onClick={() => setDraft(null)}>
+                Отмена
+              </Button>
+              <Button variant="primary" busy={busy} disabled={!draft.name.trim()} onClick={() => void save()}>
+                Сохранить
+              </Button>
+            </DrawerFooter>
+          </>
+        )}
+      </Drawer>
+    </div>
   );
 }
 
@@ -480,77 +553,103 @@ function Groups({ canEdit, report, fail }: EditProps) {
 
 function Thresholds({ canEdit, report, fail, status }: EditProps & { status: MarketStatus }) {
   const [rows, setRows] = useState(status.thresholds);
+  const [busy, setBusy] = useState(false);
+  const changed = JSON.stringify(rows) !== JSON.stringify(status.thresholds);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.put("/meter-market/thresholds", { thresholds: rows });
+      report("Пороги сохранены");
+    } catch (err) {
+      fail(err, "Не удалось сохранить пороги");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <Panel
-      title="Пороги баллов ПП 719"
-      subtitle="«Соответствие требованиям года» — наибольший год, чей минимум не выше баллов исполнения. Нижняя граница 2024 и порог 2026 у аналитика не подтверждены."
-    >
-      <div className="space-y-2">
-        {rows.map((row, index) => (
-          <div key={index} className="flex items-center gap-2 text-sm text-zinc-400">
-            требования
-            <input className={`${INPUT} w-24`} type="number" value={row.year} disabled={!canEdit}
-              onChange={(e) => setRows(rows.map((r, i) => (i === index ? { ...r, year: Number(e.target.value) } : r)))} />
-            года — от
-            <input className={`${INPUT} w-24`} type="number" value={row.min_score} disabled={!canEdit}
-              onChange={(e) => setRows(rows.map((r, i) => (i === index ? { ...r, min_score: Number(e.target.value) } : r)))} />
-            баллов
-            <button type="button" className="text-zinc-500 hover:text-red-400 disabled:opacity-40" disabled={!canEdit || rows.length === 1}
-              onClick={() => setRows(rows.filter((_, i) => i !== index))}>
-              <X size={14} />
-            </button>
+    <div className="max-w-xl">
+      <SettingHeader
+        title="Пороги баллов ПП 719"
+        tip="«Соответствие требованиям года» — наибольший год, чей минимум не выше баллов исполнения. Нижняя граница 2024 и порог 2026 у аналитика не подтверждены."
+      />
+      <TableFrame>
+        <THead>
+          <tr>
+            <Th>Требования года</Th>
+            <Th>Минимум баллов</Th>
+            {canEdit && <Th className="w-12" />}
+          </tr>
+        </THead>
+        <tbody>
+          {rows.map((row, index) => (
+            <Tr key={index}>
+              <Td>
+                <Input fieldSize="sm" type="number" aria-label="Год" value={row.year} disabled={!canEdit} onChange={(e) => setRows(rows.map((r, i) => (i === index ? { ...r, year: Number(e.target.value) } : r)))} />
+              </Td>
+              <Td>
+                <Input fieldSize="sm" type="number" aria-label="Минимум баллов" value={row.min_score} disabled={!canEdit} onChange={(e) => setRows(rows.map((r, i) => (i === index ? { ...r, min_score: Number(e.target.value) } : r)))} />
+              </Td>
+              {canEdit && (
+                <Td>
+                  <Button size="sm" variant="ghost" iconOnly icon={X} aria-label={`Убрать ${row.year}`} disabled={rows.length === 1} onClick={() => setRows(rows.filter((_, i) => i !== index))} />
+                </Td>
+              )}
+            </Tr>
+          ))}
+        </tbody>
+      </TableFrame>
+      {canEdit && (
+        <div className="mt-3 flex justify-between gap-2">
+          <Button
+            variant="ghost"
+            icon={Plus}
+            onClick={() => setRows([...rows, { year: (rows[rows.length - 1]?.year ?? 2025) + 1, min_score: rows[rows.length - 1]?.min_score ?? 113 }])}
+          >
+            Год
+          </Button>
+          <div className="flex gap-2">
+            {changed && (
+              <Button variant="ghost" onClick={() => setRows(status.thresholds)}>
+                Отменить
+              </Button>
+            )}
+            <Button variant="primary" busy={busy} disabled={!changed} onClick={() => void save()}>
+              Сохранить
+            </Button>
           </div>
-        ))}
-        <div className="flex gap-2 pt-2">
-          <button type="button" className={BUTTON} disabled={!canEdit}
-            onClick={() => setRows([...rows, { year: (rows[rows.length - 1]?.year ?? 2025) + 1, min_score: rows[rows.length - 1]?.min_score ?? 113 }])}>
-            <Plus size={13} /> Год
-          </button>
-          <button type="button" className={PRIMARY} disabled={!canEdit}
-            onClick={async () => {
-              try {
-                await api.put("/meter-market/thresholds", { thresholds: rows });
-                report("Пороги сохранены");
-              } catch (err) {
-                fail(err, "Не удалось сохранить пороги");
-              }
-            }}>
-            Сохранить
-          </button>
         </div>
-      </div>
-    </Panel>
+      )}
+    </div>
   );
 }
 
 function Import({ canEdit, report, fail }: EditProps) {
   const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
-    <Panel
-      title="Импорт справочника из Excel"
-      subtitle="Лист «Лист1» с колонками файла «3 кв 2026.xlsx»: производитель, номер ГРСИ, тип ПУ, исполнение, интерфейс, модификация, локализация. Ручная разметка и ручная локализация не перезаписываются."
-    >
-      <label className={`${PRIMARY} cursor-pointer ${!canEdit || busy ? "pointer-events-none opacity-40" : ""}`}>
-        <Upload size={13} />
-        {busy ? "Загружаю…" : "Выбрать файл .xlsx"}
+    <div className="max-w-xl">
+      <SettingHeader
+        title="Импорт справочника из Excel"
+        tip="Лист «Лист1» с колонками файла «3 кв 2026.xlsx»: производитель, номер ГРСИ, тип ПУ, исполнение, интерфейс, модификация, локализация."
+      />
+      <Card>
+        <p className="text-[13px] text-zinc-400">Ручная разметка и ручная локализация при импорте не перезаписываются.</p>
+        <Button className="mt-3" variant="primary" icon={Upload} busy={busy} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => inputRef.current?.click()}>
+          {busy ? "Загружаю…" : "Выбрать файл .xlsx"}
+        </Button>
         <input
+          ref={inputRef}
           type="file"
           accept=".xlsx"
           className="hidden"
-          disabled={!canEdit || busy}
           onChange={async (e) => {
             const file = e.target.files?.[0];
             e.target.value = "";
             if (!file) return;
             setBusy(true);
             try {
-              const stats = await uploadFile<{ rows: number; types: number; modifications: number; variants: number; remapped: number }>(
-                "/meter-market/import",
-                file,
-              );
-              report(
-                `Строк ${fmt(stats.rows)}: новых типов ${stats.types}, модификаций ${stats.modifications}, написаний ${stats.variants}; пересведено ${stats.remapped}`,
-              );
+              const stats = await uploadFile<{ rows: number; types: number; modifications: number; variants: number; remapped: number }>("/meter-market/import", file);
+              report(`Строк ${fmt(stats.rows)}: новых типов ${stats.types}, модификаций ${stats.modifications}, написаний ${stats.variants}; пересведено ${stats.remapped}`);
             } catch (err) {
               fail(err, "Не удалось импортировать файл");
             } finally {
@@ -558,7 +657,7 @@ function Import({ canEdit, report, fail }: EditProps) {
             }
           }}
         />
-      </label>
-    </Panel>
+      </Card>
+    </div>
   );
 }

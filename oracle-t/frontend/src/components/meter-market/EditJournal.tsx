@@ -2,8 +2,11 @@ import { Download } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, downloadFile } from "../../api/client";
-import { Panel } from "./common";
-import { BUTTON } from "./ModificationForm";
+import { Button } from "../board/Button";
+import { Chip } from "../board/Chip";
+import { InfoTip, Select } from "../board/Field";
+import { EmptyState } from "../board/Surface";
+import { Pagination, THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { fmt } from "./format";
 
 /**
@@ -44,6 +47,7 @@ const ACTIONS: Record<string, string> = {
   attribute_reject: "ИИ отклонён",
 };
 const PAGE = 100;
+const ALL = "all";
 
 export function EditJournal({ fail }: { fail: (err: unknown, fallback: string) => void }) {
   const [kind, setKind] = useState<string>("");
@@ -65,94 +69,86 @@ export function EditJournal({ fail }: { fail: (err: unknown, fallback: string) =
       fail(err, "Не удалось выгрузить журнал"),
     );
 
+  const kindOptions = data
+    ? [
+        { id: ALL, label: `Все причины · ${fmt(data.kinds.reduce((sum, k) => sum + k.count, 0))}` },
+        ...data.kinds.filter((k) => k.kind).map((k) => ({ id: k.kind as string, label: `${k.label} · ${fmt(k.count)}` })),
+      ]
+    : [{ id: ALL, label: "Все причины" }];
+
   return (
-    <Panel
-      title="Журнал правок"
-      subtitle="Что аналитик исправил за системой и почему. Правки с причиной подсказываются ИИ при разметке того же типа и производителя. Видно только администратору."
-      actions={
-        <div className="flex gap-2">
-          <button type="button" className={BUTTON} onClick={() => void download("xlsx")}>
-            <Download size={12} /> Excel
-          </button>
-          <button type="button" className={BUTTON} onClick={() => void download("jsonl")} title="По строке на правку — для дообучения модели">
-            <Download size={12} /> JSONL
-          </button>
+    <div>
+      <div className="mb-3 flex min-h-[2.25rem] flex-wrap items-center gap-2">
+        <h2 className="text-[15px] font-semibold text-white">Журнал правок</h2>
+        <InfoTip>
+          Что аналитик исправил за системой и почему. Правки с причиной подсказываются ИИ при разметке того же типа и производителя. Видно только
+          администратору.
+        </InfoTip>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Select
+            ariaLabel="Вид ошибки"
+            className="w-64"
+            value={kind || ALL}
+            onChange={(v) => {
+              setKind(v === ALL ? "" : v);
+              setOffset(0);
+            }}
+            options={kindOptions}
+          />
+          <Button icon={Download} onClick={() => void download("xlsx")}>
+            Excel
+          </Button>
+          <Button icon={Download} onClick={() => void download("jsonl")} title="По строке на правку — для дообучения модели">
+            JSONL
+          </Button>
         </div>
-      }
-    >
-      {data && data.kinds.length > 0 && (
-        <div className="mb-3 flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            className={`rounded-full border px-2.5 py-1 text-xs ${!kind ? "border-indigo-400/60 bg-indigo-500/15 text-indigo-100" : "border-white/10 text-zinc-400"}`}
-            onClick={() => { setKind(""); setOffset(0); }}
-          >
-            Все · {fmt(data.kinds.reduce((sum, k) => sum + k.count, 0))}
-          </button>
-          {data.kinds.filter((k) => k.kind).map((k) => (
-            <button
-              key={k.kind}
-              type="button"
-              className={`rounded-full border px-2.5 py-1 text-xs ${kind === k.kind ? "border-indigo-400/60 bg-indigo-500/15 text-indigo-100" : "border-white/10 text-zinc-400"}`}
-              onClick={() => { setKind(k.kind ?? ""); setOffset(0); }}
-            >
-              {k.label} · {fmt(k.count)}
-            </button>
-          ))}
-        </div>
-      )}
+      </div>
       {!data ? (
-        <p className="py-6 text-center text-sm text-zinc-600">Загружаю…</p>
+        <p className="py-6 text-center text-sm text-zinc-500">Загружаю…</p>
       ) : data.items.length === 0 ? (
-        <p className="py-6 text-center text-sm text-zinc-500">Правок пока нет — они появятся, когда аналитик начнёт исправлять значения.</p>
+        <EmptyState title="Правок пока нет" description="Они появятся, когда аналитик начнёт исправлять значения." />
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-white/[0.06]">
-          <table className="w-full min-w-[900px] text-xs">
-            <thead className="text-zinc-500">
+        <>
+          <TableFrame className="max-h-[calc(100vh-16rem)]">
+            <THead>
               <tr>
-                <th className="px-3 py-1.5 text-left font-medium">Когда, кто</th>
-                <th className="px-3 py-1.5 text-left font-medium">Что</th>
-                <th className="px-3 py-1.5 text-left font-medium">Было → стало</th>
-                <th className="px-3 py-1.5 text-left font-medium">Причина</th>
+                <Th className="w-36">Когда, кто</Th>
+                <Th>Что</Th>
+                <Th>Было → стало</Th>
+                <Th>Причина</Th>
               </tr>
-            </thead>
+            </THead>
             <tbody>
               {data.items.map((item) => (
-                <tr key={item.id} className="border-t border-white/[0.05] align-top">
-                  <td className="whitespace-nowrap px-3 py-2 text-zinc-400">
+                <Tr key={item.id}>
+                  <Td className="whitespace-nowrap align-top text-zinc-400">
                     {new Date(item.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}
-                    <div className="text-zinc-600">{item.user ?? "—"}</div>
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="text-zinc-300">{ACTIONS[item.action] ?? item.action}</div>
-                    <div className="break-all font-mono text-[11px] text-zinc-500">
-                      {item.context.raw ?? item.context.modification ?? ""}
-                    </div>
-                    <div className="text-[11px] text-zinc-600">
+                    <div className="text-xs text-zinc-500">{item.user ?? "—"}</div>
+                  </Td>
+                  <Td className="align-top">
+                    <div className="text-zinc-200">{ACTIONS[item.action] ?? item.action}</div>
+                    <div className="break-all font-mono text-xs text-zinc-500">{item.context.raw ?? item.context.modification ?? ""}</div>
+                    <div className="text-xs text-zinc-500">
                       {[item.context.manufacturer, item.context.mit_number].filter(Boolean).join(" · ")}
                       {item.context.count ? ` · поверок ${fmt(item.context.count)}` : ""}
                     </div>
-                  </td>
-                  <td className="px-3 py-2 text-zinc-300">{item.summary}</td>
-                  <td className="px-3 py-2">
-                    {item.reason_label && <span className="mb-1 inline-block rounded bg-indigo-500/10 px-1.5 py-0.5 text-[11px] text-indigo-200">{item.reason_label}</span>}
-                    <div className="whitespace-pre-wrap text-zinc-300">{item.reason ?? <span className="text-zinc-600">без причины (заполнено пустое)</span>}</div>
-                  </td>
-                </tr>
+                  </Td>
+                  <Td className="align-top text-zinc-300">{item.summary}</Td>
+                  <Td className="align-top">
+                    {item.reason_label && (
+                      <Chip size="sm" color="blue" className="mb-1">
+                        {item.reason_label}
+                      </Chip>
+                    )}
+                    <div className="whitespace-pre-wrap text-zinc-300">{item.reason ?? <span className="text-zinc-500">без причины (заполнено пустое)</span>}</div>
+                  </Td>
+                </Tr>
               ))}
             </tbody>
-          </table>
-        </div>
+          </TableFrame>
+          <Pagination page={Math.floor(offset / PAGE)} pageSize={PAGE} total={data.total} onPage={(p) => setOffset(p * PAGE)} />
+        </>
       )}
-      {data && data.total > PAGE && (
-        <div className="mt-2 flex items-center justify-between text-xs text-zinc-500">
-          <span>{fmt(offset + 1)}–{fmt(Math.min(offset + PAGE, data.total))} из {fmt(data.total)}</span>
-          <div className="flex gap-2">
-            <button type="button" className={BUTTON} disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Назад</button>
-            <button type="button" className={BUTTON} disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Дальше</button>
-          </div>
-        </div>
-      )}
-    </Panel>
+    </div>
   );
 }

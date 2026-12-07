@@ -23,7 +23,9 @@ import { SystemWidgets } from "../components/analytics/SystemWidgets";
 import { TrendChart } from "../components/analytics/TrendChart";
 import { AppShell } from "../components/AppShell";
 import { MarketTab } from "../components/meter-market/MarketTab";
-import { SegmentedControl } from "../components/ui/SegmentedControl";
+import { Button } from "../components/board/Button";
+import { Segmented } from "../components/board/Segmented";
+import { Banner } from "../components/board/Surface";
 import { staggerContainer, staggerItem } from "../utils/motion";
 import { PageHeader } from "../components/PageHeader";
 import { percentTextClass, tenderTypeLabel } from "../utils/format";
@@ -260,42 +262,24 @@ function TenderAnalytics() {
             </span>
           }
           actions={
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] p-1">
-                {PERIODS.map((option) => (
-                  <button
-                    key={option.key}
-                    onClick={() => setPeriod(option)}
-                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                      option.key === period.key
-                        ? "bg-white/10 text-white"
-                        : "text-zinc-500 hover:text-zinc-300"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                onClick={exportXlsx}
-                disabled={isExporting}
-                className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 transition-colors hover:bg-white/5 disabled:opacity-50"
-              >
-                <Download size={15} />
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented
+                size="sm"
+                label="Период"
+                value={period.key}
+                onChange={(key) => setPeriod(PERIODS.find((option) => option.key === key) ?? PERIODS[0])}
+                items={PERIODS.map((option) => ({ id: option.key, label: option.label }))}
+              />
+              <Button size="sm" icon={Download} busy={isExporting} onClick={() => void exportXlsx()}>
                 {isExporting ? "Формирую…" : "Выгрузить в Excel"}
-              </button>
+              </Button>
             </div>
           }
         />
 
-        {error && (
-          <div className="mb-5 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-400">
-            {error}
-          </div>
-        )}
-        {notice && (
-          <div className="mb-5 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-400">
-            {notice}
+        {(error || notice) && (
+          <div className="mb-5">
+            {error ? <Banner tone="error">{error}</Banner> : <Banner tone="success" onDismiss={() => setNotice(null)}>{notice}</Banner>}
           </div>
         )}
 
@@ -309,7 +293,7 @@ function TenderAnalytics() {
                 variants={staggerContainer}
                 initial="initial"
                 animate="animate"
-                className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+                className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5"
               >
                 <SummaryCard
                   icon={<Layers size={18} />}
@@ -430,11 +414,11 @@ export function AnalyticsPage() {
           читались сжато), остальные — с 01.12.2026, вместе со всеми страницами Sova. */}
       <div className="w-full px-6 py-8 lg:px-10">
         <div className="mb-6">
-          <SegmentedControl<AnalyticsTab>
+          <Segmented<AnalyticsTab>
             value={tab}
             onChange={(next) => setParams(next === "tenders" ? {} : { tab: next })}
-            segments={TABS}
-            ariaLabel="Раздел аналитики"
+            items={TABS.map((t) => ({ id: t.value, label: t.label }))}
+            label="Раздел аналитики"
           />
         </div>
         {tab === "tenders" ? (

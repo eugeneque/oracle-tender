@@ -81,11 +81,11 @@ def _position(row: dict[str, Any], names: dict[int, str], limits: list[tuple[int
     )
     rules.append(f"ПП 890: {smart_status} — {smart_reason}")
     if not unmapped and row.get("variant_phase"):
-        rules.append(f"Тип ПУ: {row['variant_phase']} — {row.get('phase_note')}")
+        rules.append(f"Тип ПУ: {row['variant_phase']} — {row.get('phase_note') or 'по коду в обозначении'}")
     elif not unmapped and row.get("phase_note"):
         rules.append(f"Тип ПУ — из модификации: {row['phase_note']}")
     if not unmapped and row.get("variant_design"):
-        rules.append(f"Исполнение: {_design(row.get('variant_design'))} — {row.get('design_note')}")
+        rules.append(f"Исполнение: {_design(row.get('variant_design'))} — {row.get('design_note') or 'по коду в обозначении'}")
     elif row.get("design_attribute"):
         rules.append(_attribute_rule("Исполнение", _design(row.get("design")), row["design_attribute"]))
     elif not unmapped and row.get("design_note"):
@@ -158,7 +158,9 @@ def _interface_rule(row: dict[str, Any], unmapped: bool) -> str | None:
             f"{row.get('interface_suggested') or 'нет'}, до решения — интерфейс модификации «{row.get('mod_interface') or report.NO_DATA}»"
         )
     if row.get("variant_interface_source") == "rule":
-        return f"Интерфейс: {row.get('interface')} — {row.get('interface_note')}"
+        # Примечание у правила по коду бывает пустым (написания, разобранные до раздела 145), — не «None» в тексте.
+        note = row.get("interface_note") or "по коду в обозначении"
+        return f"Интерфейс: {row.get('interface') or report.NO_DATA} — {note}"
     if row.get("interface_attribute"):
         return _attribute_rule("Интерфейс", row.get("interface") or report.NO_DATA, row["interface_attribute"])
     return ("Интерфейс — из модификации справочника (в написании нет кода интерфейса из справочника расшифровки "

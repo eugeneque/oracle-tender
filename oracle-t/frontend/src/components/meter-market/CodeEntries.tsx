@@ -1,14 +1,19 @@
 import { AlertTriangle, Pencil, Plus, Search, ShieldCheck, Trash2 } from "lucide-react";
-import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 
 import { api } from "../../api/client";
 import type { MarketCodeEntry, MarketCodePreview, MarketType } from "../../api/types";
+import { Button } from "../board/Button";
+import { Chip } from "../board/Chip";
+import { DrawerSection } from "../board/Drawer";
+import { confirmAction } from "../board/Feedback";
+import { InfoTip, Input } from "../board/Field";
+import { Banner, EmptyState } from "../board/Surface";
+import { THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { ConfirmCodesDialog } from "./ConfirmCodesDialog";
 import { reasonQuery, withReason } from "./reasonPrompt";
 import { fmt } from "./format";
-import { BUTTON, INPUT, PRIMARY } from "./ModificationForm";
 
 interface Draft {
   code: string;
@@ -16,15 +21,18 @@ interface Draft {
 }
 
 const EMPTY: Draft = { code: "", meaning: "" };
-const FIELD = `${INPUT} w-full placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none`;
 const filled = (draft: Draft) => Boolean(draft.code.trim() && draft.meaning.trim());
+const TEXTAREA =
+  "block w-full resize-y rounded-[10px] border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-indigo-400/60";
 
 /**
- * Раскрытый тип СИ в «Расшифровке кодов»: добавление сверху, ниже — список с правкой в строке.
+ * Расшифровки одного типа СИ — тело боковой панели «Расшифровки кодов».
  *
- * 30.11.2026, замечание пользователя «редактировать неудобно»: форма добавления с подписями и
- * Enter вместо последней строки таблицы (у типов с десятками кодов до неё приходилось листать),
- * заметные кнопки «Изменить» / «Удалить», значение правится в многострочном поле, Esc отменяет.
+ * 30.11.2026, замечание пользователя «редактировать неудобно»: добавление сверху (Enter), правка в строке
+ * (Enter — сохранить, Esc — отменить), значение — в многострочном поле.
+ *
+ * 07.12.2026 (раздел 163): на компонентах BoardUI — статус проверки баннером, расшифровки таблицей, длинная
+ * памятка «как писать значение» — под «?». Подтверждения — `confirmAction` вместо `window.confirm`.
  */
 export function CodeEntries({
   type,
@@ -38,7 +46,7 @@ export function CodeEntries({
   canEdit: boolean;
   report: (message: string) => void;
   fail: (err: unknown, fallback: string) => void;
-  /** Перечитать список типов — в нём счётчик расшифровок. */
+  /** Перечитать список типов — в нём счётчик расшифровок и отметка проверки. */
   onChanged: () => Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
 }) {
@@ -71,6 +79,10 @@ export function CodeEntries({
       setPreview(null);
     }
   }, [type.id]);
+  useEffect(() => {
+    void load();
+  }, [load]);
+
   const runProbe = async (event: FormEvent) => {
     event.preventDefault();
     if (!probe.trim()) return;
@@ -82,12 +94,13 @@ export function CodeEntries({
     }
   };
   const roles = new Map((preview?.entries ?? []).map((item) => [item.id, item]));
-  useEffect(() => { void load(); }, [load]);
 
   const original = entries?.find((entry) => entry.id === editing?.id);
   const editChanged = Boolean(editing && original && (editing.code !== original.code || editing.meaning !== original.meaning));
   const dirty = editChanged || Boolean(draft.code.trim() || draft.meaning.trim());
-  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -107,9 +120,13 @@ export function CodeEntries({
     }
   };
 
-  const startEditing = (entry: MarketCodeEntry) => {
+  const startEditing = async (entry: MarketCodeEntry) => {
     if (!canEdit || editing?.id === entry.id) return;
-    if (editChanged && !window.confirm("Изменения в открытой строке не сохранены. Отменить их?")) return;
+    if (
+      editChanged &&
+      !(await confirmAction({ title: "Отменить несохранённую правку?", description: `Изменения в строке ${editing?.code ?? ""} не сохранены.`, confirmLabel: "Отменить правку", tone: "danger" }))
+    )
+      return;
     setEditing({ id: entry.id, code: entry.code, meaning: entry.meaning });
   };
 
@@ -132,7 +149,9 @@ export function CodeEntries({
 
   const onEditKey = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
+      // Esc в строке отменяет только правку строки, а не закрывает всю панель.
       event.preventDefault();
+      event.stopPropagation();
       setEditing(null);
     } else if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
@@ -141,11 +160,18 @@ export function CodeEntries({
   };
 
   const remove = async (entry: MarketCodeEntry) => {
-    if (!window.confirm(`Удалить расшифровку ${entry.code}?`)) return;
+    const ok = await confirmAction({
+      title: `Удалить расшифровку ${entry.code}?`,
+      description: "Обозначения с этим кодом перестанут читаться по нему — интерфейс и исполнение возьмутся из модификации.",
+      confirmLabel: "Удалить",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       const done = await withReason(`Почему удаляете расшифровку ${entry.code}?`, (reason) =>
         api.delete(`/meter-market/code-entries/${entry.id}${reasonQuery(reason)}`));
       if (done === null) return;
+      if (editing?.id === entry.id) setEditing(null);
       await Promise.all([load(), onChanged()]);
       report(`Расшифровка ${entry.code} удалена`);
     } catch (err) {
@@ -154,124 +180,173 @@ export function CodeEntries({
   };
 
   return (
-    <div className="space-y-4">
-      {(type.title || type.notation) && <p className="text-sm text-zinc-400">{type.title ?? type.notation}</p>}
-
+    <div>
       {preview && <ConfirmationBar preview={preview} canEdit={canEdit} onOpen={() => setConfirming(true)} />}
-      <AnimatePresence>
-        {confirming && preview && (
-          <ConfirmCodesDialog
-            type={type}
-            preview={preview}
-            onClose={() => setConfirming(false)}
-            onSaved={async (confirmed) => {
-              setConfirming(false);
-              await Promise.all([load(), onChanged()]);
-              report(confirmed ? "Расшифровка отмечена проверенной — интерфейс по коду теперь главнее модификации" : "Отметка снята — расхождения с модификацией снова на согласовании");
-            }}
-            fail={fail}
-          />
-        )}
-      </AnimatePresence>
-
-      {canEdit && (
-        <form onSubmit={(event) => void add(event)} className="grid items-end gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 md:grid-cols-[16rem_minmax(0,1fr)_auto]">
-          <label className="text-xs text-zinc-500">
-            Буква / код
-            <input ref={codeRef} className={`${FIELD} mt-1 font-mono`} placeholder="Например, G3E" value={draft.code} onChange={(event) => setDraft({ ...draft, code: event.target.value })} />
-          </label>
-          <label className="text-xs text-zinc-500">
-            Значение
-            <input className={`${FIELD} mt-1`} placeholder="Например, NB-IoT и RS-485" value={draft.meaning} onChange={(event) => setDraft({ ...draft, meaning: event.target.value })} />
-          </label>
-          <button type="submit" className={`${PRIMARY} h-[34px] justify-center`} disabled={busy || !filled(draft)}>
-            <Plus size={13} /> Добавить расшифровку
-          </button>
-          <p className="text-xs text-zinc-500 md:col-span-3">
-            Чтобы код давал <span className="text-zinc-300">интерфейс</span>, назовите канал: RS-485, GSM, NB-IoT, NB-Fi, ZigBee, Bluetooth, PLC, RF,
-            LoRaWAN, Wi-Fi, Ethernet или «mod» (место под сменный модуль). <span className="text-zinc-300">Исполнение</span> — словами
-            «DIN-рейка», «шкафное», «сплит». «(n)» или «/n» в коде — любой номер. После сохранения строка ниже покажет, как код понят,
-            а «Проверка» — как читаются обозначения.
-          </p>
-        </form>
+      {preview && (
+        <ConfirmCodesDialog
+          isOpen={confirming}
+          type={type}
+          preview={preview}
+          onClose={() => setConfirming(false)}
+          onSaved={async (confirmed) => {
+            setConfirming(false);
+            await Promise.all([load(), onChanged()]);
+            report(confirmed ? "Расшифровка отмечена проверенной — интерфейс по коду теперь главнее модификации" : "Отметка снята — расхождения с модификацией снова на согласовании");
+          }}
+          fail={fail}
+        />
       )}
 
-      {!entries ? (
-        <div className="py-6 text-center text-sm text-zinc-600">Загружаю расшифровки…</div>
-      ) : entries.length === 0 ? (
-        <p className="py-4 text-center text-sm text-zinc-500">Для этого кода СИ расшифровок пока нет</p>
-      ) : (
-        <ul className="divide-y divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08]">
-          {entries.map((entry) =>
-            editing?.id === entry.id ? (
-              <li key={entry.id} className="grid items-start gap-3 bg-indigo-500/[0.07] p-4 md:grid-cols-[16rem_minmax(0,1fr)_auto]">
-                <input autoFocus className={`${FIELD} font-mono`} aria-label="Буква / код" value={editing.code} onChange={(event) => setEditing({ ...editing, code: event.target.value })} onKeyDown={onEditKey} />
-                <div>
-                  <textarea className={`${FIELD} block resize-y`} aria-label="Значение" rows={Math.max(2, editing.meaning.split("\n").length)} value={editing.meaning} onChange={(event) => setEditing({ ...editing, meaning: event.target.value })} onKeyDown={onEditKey} />
-                  <p className="mt-1 text-xs text-zinc-500">Enter — сохранить, Shift+Enter — новая строка, Esc — отменить</p>
-                </div>
-                <div className="flex gap-2">
-                  <button type="button" className={`${PRIMARY} h-[34px]`} disabled={busy || !filled(editing)} onClick={() => void saveEditing()}>Сохранить</button>
-                  <button type="button" className={`${BUTTON} h-[34px]`} disabled={busy} onClick={() => setEditing(null)}>Отмена</button>
-                </div>
-              </li>
-            ) : (
-              <li
-                key={entry.id}
-                className="grid items-center gap-3 px-4 py-2.5 hover:bg-white/[0.03] md:grid-cols-[16rem_minmax(0,1fr)_auto]"
-                onDoubleClick={() => startEditing(entry)}
-              >
-                <span className="justify-self-start rounded-md bg-white/[0.06] px-2 py-1 font-mono text-sm text-zinc-100">{entry.code}</span>
-                <span className="text-sm text-zinc-300">
-                  <span className="whitespace-pre-wrap">{entry.meaning}</span>
-                  <EntryRoles item={roles.get(entry.id)} />
-                </span>
-                {canEdit && (
-                  <div className="flex gap-2">
-                    <button type="button" className={BUTTON} aria-label={`Изменить ${entry.code}`} onClick={() => startEditing(entry)}>
-                      <Pencil size={12} /> Изменить
-                    </button>
-                    <button type="button" className={`${BUTTON} hover:border-red-500/40 hover:text-red-400`} aria-label={`Удалить ${entry.code}`} onClick={() => void remove(entry)}>
-                      <Trash2 size={12} /> Удалить
-                    </button>
-                  </div>
-                )}
-              </li>
-            ),
-          )}
-        </ul>
-      )}
-
-      <section className="rounded-xl border border-white/[0.08] p-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-medium text-zinc-200">Проверка: как читаются обозначения</h3>
-            <p className="text-xs text-zinc-500">
-              Самые частые обозначения этого типа в поверках — по текущему справочнику. Цветом — группы, в которых найдены коды; серым — не
-              расшифрованные.
-            </p>
-          </div>
-          <form onSubmit={(event) => void runProbe(event)} className="flex gap-2">
-            <input className={`${FIELD} w-72 font-mono text-xs`} placeholder="Вставьте обозначение из Аршина" value={probe} onChange={(e) => setProbe(e.target.value)} aria-label="Обозначение для проверки" />
-            <button type="submit" className={BUTTON} disabled={!probe.trim()}>
-              <Search size={12} /> Проверить
-            </button>
+      <DrawerSection
+        title={`Расшифровки${entries ? ` · ${entries.length}` : ""}`}
+        action={
+          <InfoTip label="Как писать значение">
+            Чтобы код давал интерфейс, назовите канал: RS-485, GSM, NB-IoT, NB-Fi, ZigBee, Bluetooth, PLC, RF, LoRaWAN, Wi-Fi, Ethernet или «mod»
+            (место под сменный модуль). Исполнение — словами «DIN-рейка», «шкафное», «сплит». «(n)» или «/n» в коде — любой номер.
+          </InfoTip>
+        }
+      >
+        {canEdit && (
+          <form onSubmit={(event) => void add(event)} className="mb-3 flex flex-wrap gap-2">
+            {/* Ширину задаёт обёртка: у поля набора своё `w-full`, а классы без tailwind-merge не перекрываются. */}
+            <div className="w-40">
+              <Input
+                ref={codeRef}
+                className="font-mono"
+                aria-label="Буква / код"
+                placeholder="Код, напр. G3E"
+                value={draft.code}
+                onChange={(event) => setDraft({ ...draft, code: event.target.value })}
+              />
+            </div>
+            <div className="min-w-[14rem] flex-1">
+              <Input
+                aria-label="Значение"
+                placeholder="Значение, напр. NB-IoT и RS-485"
+                value={draft.meaning}
+                onChange={(event) => setDraft({ ...draft, meaning: event.target.value })}
+              />
+            </div>
+            <Button type="submit" variant="primary" icon={Plus} busy={busy && !editing} disabled={!filled(draft)}>
+              Добавить
+            </Button>
           </form>
-        </div>
-        {probed && (
-          <div className="mt-3">
-            <SampleTable samples={probed} />
-            <button type="button" className="mt-1 text-xs text-zinc-500 hover:text-zinc-300" onClick={() => setProbed(null)}>
-              ← к частым обозначениям
-            </button>
-          </div>
         )}
-        {!probed && (preview ? (
-          preview.samples.length ? <div className="mt-3"><SampleTable samples={preview.samples} /></div> : <p className="mt-3 text-xs text-zinc-600">Поверок с обозначениями этого типа пока нет — проверьте своё обозначение выше.</p>
+
+        {!entries ? (
+          <p className="py-6 text-center text-sm text-zinc-500">Загружаю расшифровки…</p>
+        ) : entries.length === 0 ? (
+          <EmptyState title="Расшифровок пока нет" description={canEdit ? "Добавьте первый код в строке выше." : undefined} />
         ) : (
-          <p className="mt-3 text-xs text-zinc-600">Загружаю…</p>
-        ))}
-      </section>
+          <TableFrame>
+            <THead>
+              <tr>
+                <Th className="w-48">Код</Th>
+                <Th>Значение и как понято</Th>
+                {canEdit && <Th className="w-24" />}
+              </tr>
+            </THead>
+            <tbody>
+              {entries.map((entry) =>
+                editing?.id === entry.id ? (
+                  <Tr key={entry.id} selected>
+                    <Td className="w-48 max-w-[12rem] align-top">
+                      <Input
+                        autoFocus
+                        className="font-mono"
+                        aria-label="Буква / код"
+                        value={editing.code}
+                        onChange={(event) => setEditing({ ...editing, code: event.target.value })}
+                        onKeyDown={onEditKey}
+                      />
+                    </Td>
+                    <Td className="align-top">
+                      <textarea
+                        className={TEXTAREA}
+                        aria-label="Значение"
+                        rows={Math.max(2, editing.meaning.split("\n").length)}
+                        value={editing.meaning}
+                        onChange={(event) => setEditing({ ...editing, meaning: event.target.value })}
+                        onKeyDown={onEditKey}
+                      />
+                      <p className="mt-1 text-xs text-zinc-500">Enter — сохранить · Shift+Enter — новая строка · Esc — отменить</p>
+                    </Td>
+                    <Td className="align-top">
+                      <div className="flex flex-col gap-1.5">
+                        <Button size="sm" variant="primary" busy={busy} disabled={!filled(editing)} onClick={() => void saveEditing()}>
+                          Сохранить
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(null)}>
+                          Отмена
+                        </Button>
+                      </div>
+                    </Td>
+                  </Tr>
+                ) : (
+                  <Tr key={entry.id} interactive={canEdit} onDoubleClick={() => void startEditing(entry)}>
+                    <Td className="w-48 max-w-[12rem] align-top">
+                      {/* Не Chip: из описаний типа приходят и длинные «коды» вроде «(нет символа — …)» — их переносим. */}
+                      <span className="inline-block max-w-full break-words rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[13px] text-zinc-100">
+                        {entry.code}
+                      </span>
+                    </Td>
+                    <Td className="align-top">
+                      <span className="whitespace-pre-wrap text-zinc-200">{entry.meaning}</span>
+                      <EntryRoles item={roles.get(entry.id)} />
+                    </Td>
+                    {canEdit && (
+                      <Td className="align-top">
+                        <div className="flex justify-end gap-0.5">
+                          <Button size="sm" variant="ghost" iconOnly icon={Pencil} aria-label={`Изменить ${entry.code}`} title="Изменить" onClick={() => void startEditing(entry)} />
+                          <Button size="sm" variant="ghost" iconOnly icon={Trash2} aria-label={`Удалить ${entry.code}`} title="Удалить" className="hover:!text-red-300" onClick={() => void remove(entry)} />
+                        </div>
+                      </Td>
+                    )}
+                  </Tr>
+                ),
+              )}
+            </tbody>
+          </TableFrame>
+        )}
+      </DrawerSection>
+
+      <DrawerSection
+        title="Проверка: как читаются обозначения"
+        action={
+          <InfoTip>
+            Самые частые обозначения типа в поверках — по текущему справочнику. Цветом — группы, в которых найден код; пунктиром — не расшифрованные.
+          </InfoTip>
+        }
+      >
+        <form onSubmit={(event) => void runProbe(event)} className="mb-3 flex gap-2">
+          <Input
+            className="flex-1 font-mono text-[13px]"
+            placeholder="Вставьте обозначение из Аршина"
+            value={probe}
+            onChange={(e) => setProbe(e.target.value)}
+            aria-label="Обозначение для проверки"
+          />
+          <Button type="submit" icon={Search} disabled={!probe.trim()}>
+            Проверить
+          </Button>
+          {probed && (
+            <Button variant="ghost" onClick={() => setProbed(null)}>
+              К частым
+            </Button>
+          )}
+        </form>
+        {probed ? (
+          <SampleTable samples={probed} />
+        ) : preview ? (
+          preview.samples.length ? (
+            <SampleTable samples={preview.samples} />
+          ) : (
+            <p className="text-[13px] text-zinc-500">Поверок с обозначениями этого типа пока нет — проверьте своё обозначение.</p>
+          )
+        ) : (
+          <p className="text-[13px] text-zinc-500">Загружаю…</p>
+        )}
+      </DrawerSection>
     </div>
   );
 }
@@ -283,33 +358,41 @@ export function CodeEntries({
  */
 function ConfirmationBar({ preview, canEdit, onOpen }: { preview: MarketCodePreview; canEdit: boolean; onOpen: () => void }) {
   const { conflicts, confirmed } = preview;
-  if (confirmed) {
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-3 text-sm">
-        <span className="flex items-center gap-2 text-emerald-200">
-          <ShieldCheck size={15} /> Расшифровка проверена: интерфейс по коду в обозначении главнее интерфейса модификации.
-        </span>
-        {preview.confirmed_by_table ? (
-          <span className="text-xs text-emerald-200/70">по таблице кодов интерфейса аналитика</span>
-        ) : (
-          canEdit && <button type="button" className={BUTTON} onClick={onOpen}>Снять отметку…</button>
-        )}
-      </div>
-    );
-  }
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.05] px-4 py-3 text-sm">
-      <div className="text-amber-100">
-        <div className="flex items-center gap-2 font-medium">
-          <AlertTriangle size={15} /> Расшифровка ещё не проверена
-        </div>
-        <p className="mt-0.5 text-xs text-amber-100/70">
+    <div className="mb-6">
+      {confirmed ? (
+        <Banner
+          tone="success"
+          icon={ShieldCheck}
+          title="Расшифровка проверена"
+          action={
+            preview.confirmed_by_table ? undefined : canEdit ? (
+              <Button size="sm" variant="ghost" onClick={onOpen}>
+                Снять отметку
+              </Button>
+            ) : undefined
+          }
+        >
+          Интерфейс по коду в обозначении главнее модификации{preview.confirmed_by_table ? " (по таблице кодов интерфейса)" : ""}.
+        </Banner>
+      ) : (
+        <Banner
+          tone="warn"
+          icon={AlertTriangle}
+          title="Расшифровка не проверена"
+          action={
+            canEdit ? (
+              <Button size="sm" variant="primary" onClick={onOpen}>
+                Подтвердить
+              </Button>
+            ) : undefined
+          }
+        >
           {conflicts.variants
-            ? `У ${fmt(conflicts.variants)} обозначений (${fmt(conflicts.verifications)} поверок) код даёт другой интерфейс, чем модификация — они на согласовании, в отчёте пока интерфейс модификации.`
-            : "Расхождений кода с модификацией нет — где код найден, он уже применяется."}
-        </p>
-      </div>
-      {canEdit && <button type="button" className={PRIMARY} onClick={onOpen}>Проверить и подтвердить…</button>}
+            ? `${fmt(conflicts.variants)} обозначений (${fmt(conflicts.verifications)} поверок) расходятся с модификацией и ждут согласования.`
+            : "Расхождений с модификацией нет — найденные коды уже применяются."}
+        </Banner>
+      )}
     </div>
   );
 }
@@ -319,17 +402,17 @@ function EntryRoles({ item }: { item?: MarketCodePreview["entries"][number] }) {
   if (item.ignored) {
     return (
       <span className="mt-1 flex items-center gap-1 text-xs text-amber-300">
-        <AlertTriangle size={11} /> Код не распознан и не применяется — проверьте запись: буквы и цифры, «(n)» или «/n» для номера.
+        <AlertTriangle size={11} /> Код не распознан и не применяется: допустимы буквы и цифры, «(n)» или «/n» для номера.
       </span>
     );
   }
-  if (!item.roles.length) {
-    return <span className="mt-1 block text-xs text-zinc-600">Понят как код без влияния на интерфейс, исполнение и тип ПУ</span>;
-  }
+  if (!item.roles.length) return <span className="mt-1 block text-xs text-zinc-500">не влияет на интерфейс, исполнение и тип ПУ</span>;
   return (
     <span className="mt-1 flex flex-wrap gap-1">
       {item.roles.map((role) => (
-        <span key={role} className="rounded bg-indigo-500/10 px-1.5 py-0.5 text-[11px] text-indigo-200">{role}</span>
+        <Chip key={role} size="sm" color="blue">
+          {role}
+        </Chip>
       ))}
     </span>
   );
@@ -337,45 +420,52 @@ function EntryRoles({ item }: { item?: MarketCodePreview["entries"][number] }) {
 
 function SampleTable({ samples }: { samples: MarketCodePreview["samples"] }) {
   return (
-    <div className="overflow-x-auto rounded-lg border border-white/[0.06]">
-      <table className="w-full min-w-[720px] text-xs">
-        <thead className="text-zinc-500">
-          <tr>
-            <th className="px-3 py-1.5 text-left font-medium">Обозначение и группы кодов</th>
-            <th className="px-3 py-1.5 text-right font-medium">Поверок</th>
-            <th className="px-3 py-1.5 text-left font-medium">Интерфейс</th>
-            <th className="px-3 py-1.5 text-left font-medium">Исполнение</th>
-            <th className="px-3 py-1.5 text-left font-medium">Тип ПУ</th>
-          </tr>
-        </thead>
-        <tbody>
-          {samples.map((sample) => (
-            <tr key={sample.raw} className="border-t border-white/[0.05] align-top">
-              <td className="px-3 py-2">
-                <div className="break-all font-mono text-zinc-200">{sample.raw}</div>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {sample.groups.map((group, index) => (
-                    <span
-                      key={`${group.text}-${index}`}
-                      title={group.codes.length ? `коды справочника: ${group.codes.join(" + ")}` : "в справочнике не найдено"}
-                      className={`rounded px-1 font-mono text-[11px] ${group.codes.length ? "bg-indigo-500/10 text-indigo-200" : "border border-dashed border-white/10 text-zinc-600"}`}
-                    >
-                      {group.text}
-                      {group.codes.length > 0 && <span className="ml-1 text-[10px] text-indigo-300/60">{group.codes.join("+")}</span>}
-                    </span>
-                  ))}
-                </div>
-              </td>
-              <td className="px-3 py-2 text-right tabular-nums text-zinc-500">{sample.count === null ? "—" : fmt(sample.count)}</td>
-              <td className="px-3 py-2" title={sample.interface_note ?? undefined}>
-                {sample.interface ?? (sample.interface_review ? <span className="text-amber-300">на согласовании{sample.interface_suggested ? `: ${sample.interface_suggested}` : ""}</span> : <span className="text-zinc-600">кода нет — от модификации</span>)}
-              </td>
-              <td className="px-3 py-2" title={sample.design_note ?? undefined}>{sample.design ?? <span className="text-zinc-600">—</span>}</td>
-              <td className="px-3 py-2">{sample.phase ?? <span className="text-zinc-600">—</span>}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <TableFrame>
+      <THead>
+        <tr>
+          <Th>Обозначение и группы кодов</Th>
+          <Th align="right">Поверок</Th>
+          <Th>Интерфейс</Th>
+          <Th>Исполнение</Th>
+          <Th>Тип ПУ</Th>
+        </tr>
+      </THead>
+      <tbody>
+        {samples.map((sample) => (
+          <Tr key={sample.raw}>
+            <Td className="align-top">
+              <div className="break-all font-mono text-zinc-200">{sample.raw}</div>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {sample.groups.map((group, index) => (
+                  <span
+                    key={`${group.text}-${index}`}
+                    title={group.codes.length ? `коды справочника: ${group.codes.join(" + ")}` : "в справочнике не найдено"}
+                    className={`rounded px-1 font-mono text-[11px] ${group.codes.length ? "bg-sky-500/15 text-sky-200" : "border border-dashed border-white/15 text-zinc-500"}`}
+                  >
+                    {group.text}
+                    {group.codes.length > 0 && <span className="ml-1 text-[10px] opacity-60">{group.codes.join("+")}</span>}
+                  </span>
+                ))}
+              </div>
+            </Td>
+            <Td align="right" className="align-top text-zinc-500">
+              {sample.count === null ? "—" : fmt(sample.count)}
+            </Td>
+            <Td className="align-top" title={sample.interface_note ?? undefined}>
+              {sample.interface ??
+                (sample.interface_review ? (
+                  <span className="text-amber-300">на согласовании{sample.interface_suggested ? `: ${sample.interface_suggested}` : ""}</span>
+                ) : (
+                  <span className="text-zinc-500">от модификации</span>
+                ))}
+            </Td>
+            <Td className="align-top" title={sample.design_note ?? undefined}>
+              {sample.design ?? <span className="text-zinc-500">—</span>}
+            </Td>
+            <Td className="align-top">{sample.phase ?? <span className="text-zinc-500">—</span>}</Td>
+          </Tr>
+        ))}
+      </tbody>
+    </TableFrame>
   );
 }

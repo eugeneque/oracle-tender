@@ -1,11 +1,20 @@
-import { ChevronRight, Plus, Search } from "lucide-react";
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Plus, ShieldCheck } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api } from "../../api/client";
 import type { MarketManufacturer, MarketType } from "../../api/types";
-import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
+import { Button } from "../board/Button";
+import { Chip } from "../board/Chip";
+import { Drawer, DrawerBody, DrawerHeader } from "../board/Drawer";
+import { confirmAction } from "../board/Feedback";
+import { Field, InfoTip, Input, Select } from "../board/Field";
+import { Modal, ModalBody, ModalFooter, ModalHeader } from "../board/Modal";
+import { SearchField } from "../board/SearchField";
+import { EmptyState } from "../board/Surface";
+import { Pagination, THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { CodeEntries } from "./CodeEntries";
-import { Panel } from "./common";
+import { NO_RIGHT } from "./ModificationForm";
+import { fmt } from "./format";
 
 interface Props {
   canEdit: boolean;
@@ -15,59 +24,93 @@ interface Props {
 
 interface TypeDraft {
   mit_number: string;
-  manufacturer_id: number;
+  manufacturer_id: string | null;
   notation: string;
   title: string;
 }
 
-const EMPTY_TYPE: TypeDraft = { mit_number: "", manufacturer_id: 0, notation: "", title: "" };
+const EMPTY_TYPE: TypeDraft = { mit_number: "", manufacturer_id: null, notation: "", title: "" };
+const ALL = "all";
+const PAGE_SIZE = 50;
 
+/**
+ * «Расшифровка кодов» — справочник букв и составных кодов в обозначениях по каждому типу СИ (разделы 144–145).
+ *
+ * 07.12.2026 (раздел 163): было — раскрывающиеся строки, внутри которых форма, список и проверка на всю ширину;
+ * таблица уезжала вниз. Теперь таблица типов остаётся на месте, а расшифровки открываются в широкой боковой
+ * панели. Несохранённый ввод не теряется: панель не закрывается щелчком мимо, а крестик/Esc спрашивают.
+ */
 export function CodeDictionary({ canEdit, report, fail }: Props) {
   const [types, setTypes] = useState<MarketType[] | null>(null);
   const [manufacturers, setManufacturers] = useState<MarketManufacturer[]>([]);
-  const [manufacturerId, setManufacturerId] = useState<number | null>(null);
-  const [search, setSearch] = useState("");
+  const [manufacturerId, setManufacturerId] = useState<string>(ALL);
   const [draftSearch, setDraftSearch] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState<number | null>(null);
   const [typeDraft, setTypeDraft] = useState<TypeDraft | null>(null);
-  // Несохранённый ввод в раскрытом блоке: перед сворачиванием спрашиваем, чтобы набранное не пропало.
+  // Несохранённый ввод в панели: перед закрытием спрашиваем, чтобы набранное не пропало.
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(draftSearch.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [draftSearch]);
+  useEffect(() => setPage(0), [search, manufacturerId]);
+
   const load = useCallback(async () => {
     const params = new URLSearchParams();
-    if (manufacturerId !== null) params.set("manufacturer_id", String(manufacturerId));
+    if (manufacturerId !== ALL) params.set("manufacturer_id", manufacturerId);
     if (search) params.set("search", search);
     try {
       const rows = await api.get<MarketType[]>(`/meter-market/types?${params}`);
-      setTypes([...rows].sort((a, b) =>
-        (a.manufacturer ?? "Я").localeCompare(b.manufacturer ?? "Я", "ru")
-        || a.mit_number.localeCompare(b.mit_number, "ru"),
-      ));
+      setTypes(
+        [...rows].sort((a, b) => (a.manufacturer ?? "Я").localeCompare(b.manufacturer ?? "Я", "ru") || a.mit_number.localeCompare(b.mit_number, "ru")),
+      );
     } catch (err) {
       fail(err, "Не удалось загрузить коды СИ");
     }
   }, [manufacturerId, search, fail]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+  }, [load]);
   useEffect(() => {
     api.get<MarketManufacturer[]>("/meter-market/manufacturers").then(setManufacturers).catch(() => undefined);
   }, []);
 
-  const openType = (typeId: number) => {
-    if (dirty && !window.confirm("Есть несохранённая расшифровка. Закрыть без сохранения?")) return;
+  const manufacturerOptions = useMemo(
+    () => [{ id: ALL, label: "Все производители" }, ...manufacturers.map((m) => ({ id: String(m.id), label: m.name }))],
+    [manufacturers],
+  );
+  const opened = types?.find((type) => type.id === openId) ?? null;
+  const pageRows = (types ?? []).slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+
+  const close = async () => {
+    if (
+      dirty &&
+      !(await confirmAction({
+        title: "Закрыть без сохранения?",
+        description: "В панели есть несохранённая расшифровка.",
+        confirmLabel: "Закрыть",
+        tone: "danger",
+      }))
+    )
+      return;
     setDirty(false);
-    setOpenId(openId === typeId ? null : typeId);
+    setOpenId(null);
   };
 
   const createType = async () => {
-    if (!typeDraft) return;
+    if (!typeDraft?.manufacturer_id) return;
     setBusy(true);
     try {
       const created = await api.post<{ id: number; mit_number: string }>("/meter-market/types", {
-        ...typeDraft,
-        notation: typeDraft.notation || null,
-        title: typeDraft.title || null,
+        mit_number: typeDraft.mit_number.trim(),
+        manufacturer_id: Number(typeDraft.manufacturer_id),
+        notation: typeDraft.notation.trim() || null,
+        title: typeDraft.title.trim() || null,
       });
       setTypeDraft(null);
       await load();
@@ -82,106 +125,137 @@ export function CodeDictionary({ canEdit, report, fail }: Props) {
   };
 
   return (
-    <Panel
-      title="Расшифровка кодов"
-      subtitle="Ручные значения букв и составных кодов для каждого типа СИ. При разборе написаний ИИ ставит этот справочник выше описания типа и своих предположений."
-      actions={
-        <button type="button" className={PRIMARY} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => setTypeDraft(EMPTY_TYPE)}>
-          <Plus size={13} /> Добавить код СИ
-        </button>
-      }
-    >
-      <div className="mb-4 flex flex-wrap gap-2">
-        <form className="relative" onSubmit={(event) => { event.preventDefault(); setSearch(draftSearch.trim()); }}>
-          <Search size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
-          <input className={`${INPUT} w-72 pl-7`} placeholder="ГРСИ, обозначение, производитель" value={draftSearch} onChange={(event) => setDraftSearch(event.target.value)} />
-        </form>
-        <select className={INPUT} value={manufacturerId ?? ""} onChange={(event) => setManufacturerId(event.target.value ? Number(event.target.value) : null)} aria-label="Производитель">
-          <option value="" className="bg-zinc-900">Все производители</option>
-          {manufacturers.map((manufacturer) => <option key={manufacturer.id} value={manufacturer.id} className="bg-zinc-900">{manufacturer.name}</option>)}
-        </select>
-        <span className="ml-auto self-center text-xs text-zinc-500">Кодов СИ: {types?.length ?? "…"}</span>
+    <div>
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <SearchField className="min-w-[16rem] flex-1" label="Поиск по кодам СИ" placeholder="ГРСИ, обозначение, производитель" value={draftSearch} onChange={setDraftSearch} />
+        <Select ariaLabel="Производитель" className="w-60" value={manufacturerId} onChange={setManufacturerId} options={manufacturerOptions} />
+        <span className="flex items-center gap-1 px-1 text-[13px] text-zinc-400">
+          Кодов СИ: {types ? fmt(types.length) : "…"}
+          <InfoTip>
+            Ручные значения букв и кодов в обозначениях по каждому типу. При разборе написаний этот справочник главнее описания типа и
+            предположений ИИ.
+          </InfoTip>
+        </span>
+        <Button variant="primary" icon={Plus} disabled={!canEdit} title={canEdit ? undefined : NO_RIGHT} onClick={() => setTypeDraft(EMPTY_TYPE)}>
+          Добавить код СИ
+        </Button>
       </div>
 
-      {typeDraft && (
-        <div className="mb-4 grid gap-2 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.04] p-3 lg:grid-cols-[10rem_16rem_1fr_1fr_auto]">
-          <input className={INPUT} placeholder="Код СИ *" value={typeDraft.mit_number} onChange={(event) => setTypeDraft({ ...typeDraft, mit_number: event.target.value })} />
-          <select className={INPUT} value={typeDraft.manufacturer_id} onChange={(event) => setTypeDraft({ ...typeDraft, manufacturer_id: Number(event.target.value) })} aria-label="Производитель нового кода">
-            <option value={0} className="bg-zinc-900">Производитель *</option>
-            {manufacturers.map((manufacturer) => <option key={manufacturer.id} value={manufacturer.id} className="bg-zinc-900">{manufacturer.name}</option>)}
-          </select>
-          <input className={INPUT} placeholder="Обозначение" value={typeDraft.notation} onChange={(event) => setTypeDraft({ ...typeDraft, notation: event.target.value })} />
-          <input className={INPUT} placeholder="Наименование" value={typeDraft.title} onChange={(event) => setTypeDraft({ ...typeDraft, title: event.target.value })} />
-          <div className="flex gap-2">
-            <button type="button" className={BUTTON} onClick={() => setTypeDraft(null)}>Отмена</button>
-            <button type="button" className={PRIMARY} disabled={busy || !typeDraft.mit_number.trim() || !typeDraft.manufacturer_id} onClick={() => void createType()}>Сохранить</button>
-          </div>
-        </div>
+      {!types ? (
+        <div className="py-16 text-center text-sm text-zinc-500">Загружаю коды СИ…</div>
+      ) : types.length === 0 ? (
+        <EmptyState title="Ничего не найдено" description="Измените поиск или производителя." />
+      ) : (
+        <>
+          <TableFrame className="max-h-[calc(100vh-14rem)]">
+            <THead>
+              <tr>
+                <Th className="w-40">Код СИ</Th>
+                <Th>Обозначение</Th>
+                <Th>Производитель</Th>
+                <Th align="right">Расшифровок</Th>
+                <Th>Проверка</Th>
+              </tr>
+            </THead>
+            <tbody>
+              {pageRows.map((type) => (
+                <Tr
+                  key={type.id}
+                  interactive
+                  selected={type.id === openId}
+                  tabIndex={0}
+                  aria-label={`Открыть расшифровки ${type.mit_number}`}
+                  onClick={() => {
+                    // Выделение текста мышью (скопировать код СИ) не должно открывать панель.
+                    if (!window.getSelection()?.toString()) setOpenId(type.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setOpenId(type.id);
+                    }
+                  }}
+                >
+                  <Td className="whitespace-nowrap font-mono text-zinc-100">{type.mit_number}</Td>
+                  <Td className="max-w-[22rem]">
+                    <span className="block truncate text-zinc-200">{type.notation ?? "—"}</span>
+                  </Td>
+                  <Td className="text-zinc-400">{type.manufacturer ?? "не указан"}</Td>
+                  <Td align="right" className={type.code_entries ? "text-zinc-200" : "text-zinc-500"}>
+                    {type.code_entries}
+                  </Td>
+                  <Td>
+                    {type.codes_confirmed ? (
+                      <Chip color="green">
+                        <ShieldCheck size={12} /> проверена
+                      </Chip>
+                    ) : type.code_entries ? (
+                      <Chip color="amber">не проверена</Chip>
+                    ) : (
+                      <span className="text-zinc-500">—</span>
+                    )}
+                  </Td>
+                </Tr>
+              ))}
+            </tbody>
+          </TableFrame>
+          <Pagination page={page} pageSize={PAGE_SIZE} total={types.length} onPage={setPage} />
+        </>
       )}
 
-      {!canEdit && <p className="mb-3 text-xs text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
-      {!types ? (
-        <div className="py-12 text-center text-sm text-zinc-600">Загружаю коды СИ…</div>
-      ) : types.length === 0 ? (
-        <p className="py-8 text-center text-sm text-zinc-500">По текущим фильтрам кодов СИ нет</p>
-      ) : (
-        <div className="max-h-[calc(100vh-10rem)] overflow-auto rounded-xl border border-white/[0.06]">
-          <table className="w-full min-w-[820px] text-sm">
-            <thead className="sticky top-0 z-10 bg-zinc-950 text-xs text-zinc-500">
-              <tr>
-                <th className="w-12 px-3 py-3" />
-                <th className="w-40 px-4 py-3 text-left font-medium">Код СИ</th>
-                <th className="px-4 py-3 text-left font-medium">Обозначение</th>
-                <th className="w-[28%] px-4 py-3 text-left font-medium">Производитель</th>
-                <th className="w-36 px-4 py-3 text-right font-medium">Расшифровок</th>
-                <th className="w-44 px-4 py-3" />
-              </tr>
-            </thead>
-            <tbody>
-              {types.map((type) => {
-                const isOpen = openId === type.id;
-                return (
-                  <Fragment key={type.id}>
-                    <tr
-                      className={`cursor-pointer border-t border-white/[0.05] text-zinc-300 transition-colors ${isOpen ? "bg-indigo-500/10" : "hover:bg-white/[0.04]"}`}
-                      onClick={() => {
-                        // Выделение текста мышью (скопировать код СИ) не должно раскрывать строку.
-                        if (!window.getSelection()?.toString()) openType(type.id);
-                      }}
-                    >
-                      <td className="px-3 py-3 text-zinc-500">
-                        <ChevronRight size={16} className={`mx-auto transition-transform ${isOpen ? "rotate-90 text-indigo-300" : ""}`} />
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-zinc-100">{type.mit_number}</td>
-                      <td className="px-4 py-3">{type.notation ?? "—"}</td>
-                      <td className="px-4 py-3 text-zinc-400">{type.manufacturer ?? "не указан"}</td>
-                      <td className={`px-4 py-3 text-right tabular-nums ${type.code_entries ? "text-zinc-200" : "text-zinc-600"}`}>{type.code_entries}</td>
-                      <td className="px-4 py-2 text-right">
-                        <button
-                          type="button"
-                          className={`${BUTTON} w-32 justify-center`}
-                          aria-expanded={isOpen}
-                          aria-label={`${isOpen ? "Свернуть" : "Открыть"} расшифровки ${type.mit_number}`}
-                          onClick={(event) => { event.stopPropagation(); openType(type.id); }}
-                        >
-                          {isOpen ? "Свернуть" : !canEdit ? "Посмотреть" : type.code_entries ? "Редактировать" : "Заполнить"}
-                        </button>
-                      </td>
-                    </tr>
-                    {isOpen && (
-                      <tr className="bg-indigo-500/[0.03]">
-                        <td colSpan={6} className="border-l-2 border-indigo-500 px-6 py-5">
-                          <CodeEntries type={type} canEdit={canEdit} report={report} fail={fail} onChanged={load} onDirtyChange={setDirty} />
-                        </td>
-                      </tr>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Panel>
+      <Drawer isOpen={opened !== null} onOpenChange={(open) => !open && void close()} size="xl" isDismissable={!dirty} label="Расшифровки кода СИ">
+        {opened && (
+          <>
+            <DrawerHeader
+              title={
+                <>
+                  <span className="font-mono">{opened.mit_number}</span> · {opened.notation ?? opened.title ?? "без обозначения"}
+                </>
+              }
+              description={[opened.manufacturer, opened.title && opened.title !== opened.notation ? opened.title : null].filter(Boolean).join(" · ")}
+              onClose={() => void close()}
+            />
+            <DrawerBody>
+              {!canEdit && <p className="mb-4 text-[13px] text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
+              <CodeEntries key={opened.id} type={opened} canEdit={canEdit} report={report} fail={fail} onChanged={load} onDirtyChange={setDirty} />
+            </DrawerBody>
+          </>
+        )}
+      </Drawer>
+
+      <Modal isOpen={typeDraft !== null} onOpenChange={(open) => !open && setTypeDraft(null)} isDismissable={false}>
+        {typeDraft && (
+          <>
+            <ModalHeader title="Новый код СИ" description="Тип, которого ещё нет в справочнике: потом добавьте ему расшифровки." onClose={() => setTypeDraft(null)} />
+            <ModalBody className="grid gap-3">
+              <Field label="Код СИ (номер ГРСИ) *">
+                <Input autoFocus placeholder="Например, 71234-18" value={typeDraft.mit_number} onChange={(e) => setTypeDraft({ ...typeDraft, mit_number: e.target.value })} />
+              </Field>
+              <Select
+                label="Производитель *"
+                placeholder="Выберите производителя"
+                value={typeDraft.manufacturer_id}
+                onChange={(v) => setTypeDraft({ ...typeDraft, manufacturer_id: v })}
+                options={manufacturers.map((m) => ({ id: String(m.id), label: m.name }))}
+              />
+              <Field label="Обозначение">
+                <Input placeholder="МИРТЕК-12-РУ" value={typeDraft.notation} onChange={(e) => setTypeDraft({ ...typeDraft, notation: e.target.value })} />
+              </Field>
+              <Field label="Наименование">
+                <Input placeholder="Счётчики электрической энергии однофазные" value={typeDraft.title} onChange={(e) => setTypeDraft({ ...typeDraft, title: e.target.value })} />
+              </Field>
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="ghost" onClick={() => setTypeDraft(null)}>
+                Отмена
+              </Button>
+              <Button variant="primary" busy={busy} disabled={!typeDraft.mit_number.trim() || !typeDraft.manufacturer_id} onClick={() => void createType()}>
+                Добавить
+              </Button>
+            </ModalFooter>
+          </>
+        )}
+      </Modal>
+    </div>
   );
 }
