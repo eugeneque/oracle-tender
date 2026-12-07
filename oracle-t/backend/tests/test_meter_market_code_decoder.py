@@ -164,6 +164,14 @@ def test_dictionary_edit_recomputes_report_and_export(mir, db_session):
     entry = dictionary.save_code_entry(db, {"code": "G2", "meaning": "Тип интерфейса — интерфейс сотовой связи GSM"},
                                        type_id=mir["type_id"])
     dictionary.save_code_entry(db, {"code": "R", "meaning": "Тип интерфейса — интерфейс RS-485"}, type_id=mir["type_id"])
+    # справочник не отмечен проверенным: код («RS, GSM») расходится с модификацией («RS») — на согласование,
+    # отчёт остаётся на модификации (раздел 158)
+    assert _interface(db, mir["variant"]) is None
+    review = db.execute(text("SELECT interface_review, interface_suggested FROM meter_market_variants WHERE id = :v"),
+                        {"v": mir["variant"]}).one()
+    assert review.interface_suggested == "RS, GSM" and "не проверена аналитиком" in review.interface_review
+    assert dictionary.code_preview(db, mir["type_id"])["conflicts"]["verifications"] == 7
+    dictionary.update_type(db, mir["type_id"], {"codes_confirmed": True})
     assert _interface(db, mir["variant"]) == "RS, GSM"
     interfaces = {r["key"]: r["count"] for r in report.overview(db, period, report.Filters())["interfaces"]}
     assert interfaces == {"RS, GSM": 7}

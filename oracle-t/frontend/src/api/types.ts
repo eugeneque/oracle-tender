@@ -2595,6 +2595,8 @@ export interface MarketType {
   code_notes: string | null;
   /** Таблица кодов интерфейсов: «RF2400/1 = ZigBee», «G/n = ? GSM» (раздел 122). */
   interface_codes: string | null;
+  /** «Расшифровка кодов» проверена аналитиком: интерфейс по коду главнее модификации (раздел 158). */
+  codes_confirmed: boolean;
   code_entries: number;
   interface_review: number;
   attribute_review: number;
@@ -2703,6 +2705,16 @@ export interface MarketCodePreview {
     design_note: string | null;
     phase: string | null;
   }[];
+  /** Справочник отмечен проверенным: код главнее модификации. */
+  confirmed: boolean;
+  /** Проверен таблицей кодов аналитика (МИРТЕК, НАРТИС) — отметкой не снимается. */
+  confirmed_by_table: boolean;
+  /** Обозначения, где код расходится с модификацией: без отметки — «На согласовании». */
+  conflicts: {
+    variants: number;
+    verifications: number;
+    examples: { raw: string; count: number; code: string; modification: string | null }[];
+  };
 }
 
 export interface MarketDeviceRow {

@@ -1,9 +1,11 @@
-import { AlertTriangle, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, Pencil, Plus, Search, ShieldCheck, Trash2 } from "lucide-react";
+import { AnimatePresence } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 
 import { api } from "../../api/client";
 import type { MarketCodeEntry, MarketCodePreview, MarketType } from "../../api/types";
+import { ConfirmCodesDialog } from "./ConfirmCodesDialog";
 import { fmt } from "./format";
 import { BUTTON, INPUT, PRIMARY } from "./ModificationForm";
 
@@ -48,6 +50,7 @@ export function CodeEntries({
   const [preview, setPreview] = useState<MarketCodePreview | null>(null);
   const [probe, setProbe] = useState("");
   const [probed, setProbed] = useState<MarketCodePreview["samples"] | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   // `fail` пересоздаётся на каждом рендере справочника — держим в ref, чтобы не перезагружать список.
   const failRef = useRef(fail);
@@ -149,6 +152,23 @@ export function CodeEntries({
     <div className="space-y-4">
       {(type.title || type.notation) && <p className="text-sm text-zinc-400">{type.title ?? type.notation}</p>}
 
+      {preview && <ConfirmationBar preview={preview} canEdit={canEdit} onOpen={() => setConfirming(true)} />}
+      <AnimatePresence>
+        {confirming && preview && (
+          <ConfirmCodesDialog
+            type={type}
+            preview={preview}
+            onClose={() => setConfirming(false)}
+            onSaved={async (confirmed) => {
+              setConfirming(false);
+              await Promise.all([load(), onChanged()]);
+              report(confirmed ? "Расшифровка отмечена проверенной — интерфейс по коду теперь главнее модификации" : "Отметка снята — расхождения с модификацией снова на согласовании");
+            }}
+            fail={fail}
+          />
+        )}
+      </AnimatePresence>
+
       {canEdit && (
         <form onSubmit={(event) => void add(event)} className="grid items-end gap-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 md:grid-cols-[16rem_minmax(0,1fr)_auto]">
           <label className="text-xs text-zinc-500">
@@ -247,6 +267,44 @@ export function CodeEntries({
           <p className="mt-3 text-xs text-zinc-600">Загружаю…</p>
         ))}
       </section>
+    </div>
+  );
+}
+
+/**
+ * Статус справочника типа (07.12.2026, раздел 158). Справочник заполнялся массово по описаниям типа, и там,
+ * где аналитик его ещё не сверял, код молча перекрывал модификацию (у АТОМ «PL03» выходил «RS, M-Bus,
+ * Bluetooth»). Теперь без отметки расхождения уходят на согласование — плашка объясняет, что происходит.
+ */
+function ConfirmationBar({ preview, canEdit, onOpen }: { preview: MarketCodePreview; canEdit: boolean; onOpen: () => void }) {
+  const { conflicts, confirmed } = preview;
+  if (confirmed) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.05] px-4 py-3 text-sm">
+        <span className="flex items-center gap-2 text-emerald-200">
+          <ShieldCheck size={15} /> Расшифровка проверена: интерфейс по коду в обозначении главнее интерфейса модификации.
+        </span>
+        {preview.confirmed_by_table ? (
+          <span className="text-xs text-emerald-200/70">по таблице кодов интерфейса аналитика</span>
+        ) : (
+          canEdit && <button type="button" className={BUTTON} onClick={onOpen}>Снять отметку…</button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/[0.05] px-4 py-3 text-sm">
+      <div className="text-amber-100">
+        <div className="flex items-center gap-2 font-medium">
+          <AlertTriangle size={15} /> Расшифровка ещё не проверена
+        </div>
+        <p className="mt-0.5 text-xs text-amber-100/70">
+          {conflicts.variants
+            ? `У ${fmt(conflicts.variants)} обозначений (${fmt(conflicts.verifications)} поверок) код даёт другой интерфейс, чем модификация — они на согласовании, в отчёте пока интерфейс модификации.`
+            : "Расхождений кода с модификацией нет — где код найден, он уже применяется."}
+        </p>
+      </div>
+      {canEdit && <button type="button" className={PRIMARY} onClick={onOpen}>Проверить и подтвердить…</button>}
     </div>
   );
 }

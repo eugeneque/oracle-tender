@@ -212,6 +212,8 @@ class Codebook:
     # «(все модификации) — во всех модификациях присутствуют RS-485 и Bluetooth» (НАРТИС-Р1/Р3)
     baseline: tuple[str, ...] = ()
     baseline_note: str = ""
+    # Слова названия модели из обозначения типа («АТОМ», «ПУЛЬСАР», «НЕВА»): не коды (07.12.2026, раздел 158).
+    names: frozenset[str] = frozenset()
 
     def __bool__(self) -> bool:
         return bool(self.codes)
@@ -225,8 +227,22 @@ class Codebook:
         return [c for c in self.codes if not _INNER_SEPARATOR.search(c.code.strip())]
 
 
-def codebook(entries: Iterable[tuple[str, str]]) -> Codebook:
-    book = Codebook()
+_NAME_WORD = re.compile(r"[A-Za-zА-Яа-яЁё]{3,}")
+
+
+def model_names(notation: str | None) -> frozenset[str]:
+    """Буквенные слова обозначения типа — название модели, а не коды.
+
+    Проверка данных 07.12.2026: у «АТОМ 1 R7.849.2.OP.QUVLF PL03» слово «АТОМ» раскладывалось на коды
+    A + T + O + M (RS-485, Bluetooth, оптопорт, M-Bus) — интерфейс прибора с PLC выходил «RS, M-Bus,
+    Bluetooth» на 337 тыс. поверок. Берутся только слова из одних букв (от трёх): «AD13S», «CE207»,
+    «И100» — с цифрами — остаются как были, в них буквы бывают кодами исполнения."""
+
+    return frozenset(normalize(w) for w in _NAME_WORD.findall(notation or ""))
+
+
+def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) -> Codebook:
+    book = Codebook(names=model_names(notation))
     for code, meaning in entries:
         if re.match(r"^\(\s*все\s+(модификации|исполнения)", code.strip(), re.I):
             found, _ = _channels(meaning)
@@ -260,15 +276,18 @@ def codebook(entries: Iterable[tuple[str, str]]) -> Codebook:
 
 
 def load_codebooks(conn: Connection, type_ids: list[int] | None = None) -> dict[int, Codebook]:
-    sql = "SELECT type_id, code, meaning FROM meter_market_code_entries"
+    sql = ("SELECT e.type_id, e.code, e.meaning, t.notation FROM meter_market_code_entries e "
+           "JOIN meter_market_types t ON t.id = e.type_id")
     params: dict = {}
     if type_ids is not None:
-        sql += " WHERE type_id = ANY(:ids)"
+        sql += " WHERE e.type_id = ANY(:ids)"
         params["ids"] = list(type_ids)
     grouped: dict[int, list[tuple[str, str]]] = {}
-    for type_id, code, meaning in conn.execute(text(sql + " ORDER BY type_id, id"), params):
+    notations: dict[int, str | None] = {}
+    for type_id, code, meaning, notation in conn.execute(text(sql + " ORDER BY e.type_id, e.id"), params):
         grouped.setdefault(type_id, []).append((code, meaning))
-    return {type_id: codebook(entries) for type_id, entries in grouped.items()}
+        notations[type_id] = notation
+    return {type_id: codebook(entries, notations[type_id]) for type_id, entries in grouped.items()}
 
 
 # ── МИРТЕК: обозначение называет свой тип (04.12.2026) ────────────────────────────────────────
@@ -425,6 +444,9 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
                 found.pop()
                 token = "RF" + token
             previous = token
+            if token in book.names:  # «АТОМ», «НЕВА» — название модели
+                found.append(Group(token, (), match.start()))
+                continue
             exact = _whole(token, plain)
             codes = (exact,) if exact else (_segment(token, plain) or ())
             found.append(Group(token, codes, match.start()))

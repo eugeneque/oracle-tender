@@ -192,6 +192,9 @@ class MeterMarketType(Base):
     # Таблица кодов интерфейсов типа (23.11.2026, раздел 122): «RF2400/1 = ZigBee», «G/n = ? GSM» — по ней
     # интерфейс берётся из кода в написании (`meter_market_interface`), а не из модификации.
     interface_codes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # «Расшифровка кодов» типа проверена аналитиком (07.12.2026, раздел 158): только тогда интерфейс по коду
+    # главнее модификации. Без отметки расхождение кода с модификацией уходит «На согласование».
+    codes_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Собственная копия «Описания типа» для типов, догруженных справочником приборов из ФГИС.
     # У прежних записей текст остаётся в si_types и читается по si_code (27.11.2026).
     description_type_url: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -35,7 +35,7 @@ from app.services.meter_market_normalize import canonical_interface
 DUMP_SQL = """
 select json_build_object(
  'types', (select json_agg(json_build_object('id', t.id, 'mit', t.mit_number, 'notation', t.notation, 'maker', f.name,
-            'interface_codes', t.interface_codes))
+            'interface_codes', t.interface_codes, 'confirmed', t.codes_confirmed))
            from meter_market_types t left join meter_market_manufacturers f on f.id = t.manufacturer_id where t.in_report),
  'entries', (select json_agg(json_build_object('type_id', e.type_id, 'code', e.code, 'meaning', e.meaning))
              from meter_market_code_entries e join meter_market_types t on t.id = e.type_id where t.in_report),
@@ -188,7 +188,8 @@ def audit(data: dict[str, Any], *, maker: str | None = None, min_weight: int = 2
         who, mit = t.get("maker") or "без производителя", t["mit"]
         stats = report.makers.setdefault(who, defaultdict(int))
         stats["types"] += 1
-        book = codes.codebook(entries.get(type_id, []))
+        book = codes.codebook(entries.get(type_id, []), t.get("notation"))
+        confirmed = bool(t.get("confirmed")) or bool((t.get("interface_codes") or "").strip())
         table = iface.parse_table(t.get("interface_codes"))
         parsed = {c.code: c for c in book.codes}
         used: set[str] = set()
@@ -210,15 +211,18 @@ def audit(data: dict[str, Any], *, maker: str | None = None, min_weight: int = 2
                 design, _ = codes.attributes(v["raw"], book)
                 if design and design.value is None and cnt >= min_weight:
                     report.add("design_conflict", who, mit, v["raw"], design.note, cnt)
-            # интерфейс — тем же порядком, что `apply_interface_codes`, только без записи
-            if v.get("interface_src") != "manual" and (book or table):
+            # интерфейс — тем же порядком, что `apply_interface_codes` (+ правила Энергомеры), только без записи
+            if v.get("interface_src") != "manual" and (book or table or who == "Энергомера"):
                 d = iface.decode_with_codebook(v["raw"], book, table) if book else None
                 if d is None and table:
                     d = iface.decode(v["raw"], table)
+                new, review = iface.guard_against_modification(d, v.get("mod_interface"), confirmed=confirmed) if d else (None, None)
+                if who == "Энергомера":  # её однозначные коды вместо справочника (раздел 128)
+                    energomera = iface.energomera_interface(v["raw"])
+                    new, review = (energomera[0] if energomera else None), None
                 stored = v.get("interface") if v.get("interface_src") == "rule" else None
-                new = d.label if d else None
-                if d and d.review and cnt >= min_weight:
-                    report.add("interface_review", who, mit, v["raw"], d.review, cnt)
+                if review and cnt >= min_weight:
+                    report.add("interface_review", who, mit, v["raw"], review, cnt)
                 elif (stored or None) != (new or None) and not (
                     stored and new and canonical_interface(stored) == new
                 ) and cnt >= min_weight:

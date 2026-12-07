@@ -67,3 +67,42 @@ def test_audit_reads_live_database(db_session):
     data = audit.load_db(db_session.connection())
     assert set(data) == {"types", "entries", "variants"}
     audit.render(audit.audit(data))
+
+
+def test_model_name_is_not_codes():
+    """«АТОМ» в обозначении — название модели, а не A + T + O + M (проверка данных 07.12.2026, 337 тыс. поверок)."""
+
+    from app.services import meter_market_code_decoder as decoder
+    from app.services import meter_market_interface as iface
+
+    entries = [("A", "Интерфейс RS-485"), ("T", "Интерфейс Bluetooth"), ("O", "Оптический порт"),
+               ("M", "Интерфейс M-Bus"), ("P", "Интерфейс PLC"), ("G", "Интерфейс GSM")]
+    raw = "АТОМ 1 R7.849.2.OP.QUVLF PL03"
+    assert iface.decode_with_codebook(raw, decoder.codebook(entries), iface.CodeTable()).label == "RS, M-Bus, Bluetooth"
+    book = decoder.codebook(entries, "АТОМ 1")
+    assert iface.decode_with_codebook(raw, book, iface.CodeTable()).label == "PLC"
+    assert decoder.model_names("AD13S, AD13A") == frozenset()  # с цифрами — не название, буквы бывают кодами
+
+
+def test_unconfirmed_codebook_does_not_override_modification():
+    from app.services import meter_market_interface as iface
+
+    d = iface.Decision("RS, M-Bus, GSM, NB-IoT, LTE", "RS, M-Bus, GSM, NB-IoT, LTE", None, "по справочнику")
+    label, review = iface.guard_against_modification(d, "RS, GSM", confirmed=False)
+    assert label is None and "не проверена аналитиком" in review and "RS, GSM" in review
+    assert iface.guard_against_modification(d, "RS, GSM", confirmed=True) == (d.label, None)
+    # совпадение (в любом написании) и модификация без интерфейса — код применяется сразу
+    same = iface.Decision("RS, GSM", "RS, GSM", None, "")
+    assert iface.guard_against_modification(same, "GSM и RS", confirmed=False) == ("RS, GSM", None)
+    assert iface.guard_against_modification(same, None, confirmed=False) == ("RS, GSM", None)
+    assert iface.guard_against_modification(same, "н/д", confirmed=False) == ("RS, GSM", None)
+
+
+def test_audit_models_confirmation_and_energomera():
+    data = _data()
+    data["types"][0]["confirmed"] = False
+    data["variants"][0].update(interface=None, interface_src=None, mod_interface="NB-Fi")
+    found = [f for f in audit.audit(data).findings if f.kind == "interface_review"]
+    assert any("не проверена" in f.detail for f in found)
+    data["types"][0]["confirmed"] = True
+    assert not [f for f in audit.audit(data).findings if f.kind == "interface_review" and "не проверена" in f.detail]

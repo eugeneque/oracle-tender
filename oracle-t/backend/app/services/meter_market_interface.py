@@ -426,6 +426,39 @@ def codes_from_description(description: str | None) -> str:
 # ── Применение к написаниям ────────────────────────────────────────────────────────────────
 
 
+# Справочник типа проверен: отметка аналитика или его таблица кодов интерфейса (раздел 122 — МИРТЕК, НАРТИС).
+CONFIRMED_SQL = "(t.codes_confirmed OR coalesce(trim(t.interface_codes), '') <> '')"
+
+
+def guard_against_modification(d: Decision, mod: str | None, *, confirmed: bool) -> tuple[str | None, str | None]:
+    """Итог и причина согласования: расшифровка, расходящаяся с интерфейсом модификации, без подтверждения
+    аналитиком модификацию не перекрывает.
+
+    Проверка данных 07.12.2026 (раздел 158): «Расшифровку кодов» заполняли массово по описаниям типа
+    (раздел 142), а 01.12 она стала источником интерфейса у всех (раздел 144) — сверялась тогда только с
+    НАРТИС. У 25 производителей код молча перекрывал модификацию на ~12,7 млн поверок, и местами неверно:
+    «PL03» у АТОМ → «RS, M-Bus, Bluetooth», «G — GSM/…/LTE/NB-IoT» у i-prom → все три канала, «L1» (LoRa) у
+    НЕВА не расшифрован → «RS». Пока справочник типа не отмечен проверенным (`codes_confirmed`), такое
+    обозначение уходит «На согласование» с подсказкой, а в отчёте остаётся модификация — как до 01.12.
+    Совпадение с модификацией, модификация без интерфейса — код применяется сразу. Расшифровка по описанию
+    типа (таблица кодов) расходиться с модификацией не может и у проверенного справочника."""
+
+    from app.services.meter_market_normalize import canonical_interface
+
+    label, review = d.label, d.review
+    mod = canonical_interface(mod) if mod else mod
+    if label is None or label == NO_INTERFACE or not mod or mod == NO_INTERFACE or same_interface(label, mod):
+        return label, review
+    if d.from_description:
+        return None, f"расшифровка по описанию типа («{d.suggested}») расходится с модификацией («{mod}»)"
+    if not confirmed:
+        return None, (
+            f"по коду в обозначении «{d.suggested}», у модификации «{mod}» — «Расшифровка кодов» типа ещё не "
+            "проверена аналитиком, поэтому модификация не перекрывается"
+        )
+    return label, review
+
+
 def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -> dict[str, int]:
     """Выставить интерфейс написаний по справочнику расшифровки кодов (раздел 144) и таблице кодов типа.
     Ручное решение не трогается. Где справочник кода интерфейса не нашёл, решает таблица кодов; у типа без
@@ -462,6 +495,9 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
         ):
             tables[type_id] = parse_table(source)
     books = codes.load_codebooks(conn, sorted(set(decode_type.values()))) if rows else {}
+    confirmed = dict(conn.execute(
+        text(f"SELECT id, {CONFIRMED_SQL} FROM meter_market_types t WHERE id = ANY(:ids)"), {"ids": sorted(set(decode_type.values()))}
+    ).all()) if rows else {}
     now = datetime.now(timezone.utc)
     stats = {"set": 0, "review": 0, "cleared": 0}
     for r in rows:
@@ -479,13 +515,7 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
                 )
                 stats["cleared"] += 1
             continue
-        label, review = d.label, d.review
-        mod = r["mod_interface"]
-        if (
-            label is not None and label != NO_INTERFACE and d.from_description
-            and mod and mod != NO_INTERFACE and not same_interface(label, mod)
-        ):
-            label, review = None, f"расшифровка по описанию типа («{d.suggested}») расходится с модификацией («{mod}»)"
+        label, review = guard_against_modification(d, r["mod_interface"], confirmed=confirmed.get(decode_type[r["id"]], False))
         new = (label, "rule", d.note[:1000], review, d.suggested)
         old = (r["interface"], r["interface_source"], r["interface_note"], r["interface_review"], r["interface_suggested"])
         if new == old:

@@ -510,7 +510,7 @@ def types(
     rows = db.execute(
         text(
             "SELECT t.id, t.mit_number, t.title, t.notation, t.manufacturer_id, mf.name AS manufacturer, "
-            "t.cert_valid_to, t.mpi_years, t.in_report, t.review_status, t.code_notes, t.interface_codes, t.created_at, "
+            "t.cert_valid_to, t.mpi_years, t.in_report, t.review_status, t.code_notes, t.interface_codes, t.codes_confirmed, t.created_at, "
             "(SELECT count(*) FROM meter_market_code_entries ce WHERE ce.type_id = t.id) AS code_entries, "
             "t.description_type_url, t.description_type_mirror_url, t.description_type_version, t.description_type_fetched_at, "
             "(t.description_type_text IS NOT NULL OR EXISTS (SELECT 1 FROM si_types s WHERE s.si_code = t.mit_number "
@@ -544,12 +544,21 @@ def update_type(db: Session, type_id: int, values: dict[str, Any]) -> MeterMarke
     for key in ("manufacturer_id", "cert_valid_to", "mpi_years", "notation"):
         if key in values:
             setattr(si_type, key, values[key])
+    # Слова обозначения — названия модели, не коды (раздел 158); отметка проверки решает, главнее ли код
+    # модификации. И то и другое меняет интерфейс обозначений — пересчёт сразу.
+    reapply = "notation" in values
+    if values.get("codes_confirmed") is not None and values["codes_confirmed"] != si_type.codes_confirmed:
+        si_type.codes_confirmed = bool(values["codes_confirmed"])
+        reapply = True
     if "code_notes" in values:
         si_type.code_notes = (values["code_notes"] or "").strip() or None
     if "interface_codes" in values:
         si_type.interface_codes = (values["interface_codes"] or "").strip() or None
         db.flush()
         interface_rules.apply_interface_codes(db.connection(), [si_type.id])
+    if reapply:
+        db.flush()
+        _reapply_codebook(db, si_type.id)
     db.flush()
     return si_type
 
@@ -918,7 +927,7 @@ def code_preview(db: Session, type_id: int, raw: str | None = None, *, limit: in
     entries = db.execute(
         text("SELECT id, code, meaning FROM meter_market_code_entries WHERE type_id = :t ORDER BY code, id"), {"t": type_id}
     ).all()
-    book = code_decoder.codebook([(e.code, e.meaning) for e in entries])
+    book = code_decoder.codebook([(e.code, e.meaning) for e in entries], si_type.notation)
     table = interface_rules.parse_table(si_type.interface_codes)
     parsed = {c.code: c for c in book.codes}
     understood = []
@@ -977,4 +986,40 @@ def code_preview(db: Session, type_id: int, raw: str | None = None, *, limit: in
             {"t": type_id, "n": limit},
         ).all()
         samples = [decode(r.raw, int(r.count)) for r in rows]
-    return {"type_id": type_id, "entries": understood, "samples": samples}
+    return {
+        "type_id": type_id,
+        "entries": understood,
+        "samples": samples,
+        "confirmed": bool(si_type.codes_confirmed or (si_type.interface_codes or "").strip()),
+        "confirmed_by_table": bool((si_type.interface_codes or "").strip()),
+        "conflicts": _code_conflicts(db, type_id, book, table),
+    }
+
+
+def _code_conflicts(db: Session, type_id: int, book: Any, table: Any, *, limit: int = 12) -> dict[str, Any]:
+    """Обозначения, где интерфейс по коду расходится с модификацией (раздел 158): что изменится в отчёте,
+    если отметить справочник проверенным, — до отметки они «На согласовании», в отчёте модификация."""
+
+    rows = db.execute(
+        text(
+            "SELECT v.raw, m.interface AS mod_interface, coalesce(sum(mv.count), 0) AS count FROM meter_market_variants v "
+            "JOIN meter_market_modifications m ON m.id = v.modification_id "
+            "LEFT JOIN meter_verification_monthly mv ON mv.variant_id = v.id "
+            "WHERE v.type_id = :t AND v.excluded_reason IS NULL AND v.interface_source IS DISTINCT FROM 'manual' "
+            "GROUP BY v.id, v.raw, m.interface ORDER BY 3 DESC"
+        ),
+        {"t": type_id},
+    ).all()
+    found = []
+    for r in rows:
+        d = interface_rules.decode_with_codebook(r.raw, book, table) if book else None
+        if d is None:
+            continue
+        _, review = interface_rules.guard_against_modification(d, r.mod_interface, confirmed=False)
+        if review and d.label is not None and not d.from_description:
+            found.append({"raw": r.raw, "count": int(r.count), "code": d.label, "modification": r.mod_interface})
+    return {
+        "variants": len(found),
+        "verifications": sum(f["count"] for f in found),
+        "examples": found[:limit],
+    }

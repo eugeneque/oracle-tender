@@ -40,6 +40,7 @@ class TypeIn(BaseModel):
     notation: str | None = None
     code_notes: str | None = None
     interface_codes: str | None = None
+    codes_confirmed: bool | None = None  # «Расшифровка кодов» проверена — код главнее модификации (раздел 158)
 
 
 class TypeCreateIn(BaseModel):

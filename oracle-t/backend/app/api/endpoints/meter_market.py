@@ -545,7 +545,8 @@ def patch_type(
         user_id=user.id,
     )
     db.commit()
-    return {"id": si_type.id, "in_report": si_type.in_report, "review_status": si_type.review_status}
+    return {"id": si_type.id, "in_report": si_type.in_report, "review_status": si_type.review_status,
+            "codes_confirmed": si_type.codes_confirmed}
 
 
 @router.post("/types/{type_id}/smart")
