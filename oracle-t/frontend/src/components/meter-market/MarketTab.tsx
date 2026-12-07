@@ -6,6 +6,8 @@ import type { MarketStatus } from "../../api/types";
 import { formatDateTime } from "../../utils/format";
 import { MarketDictionary } from "./MarketDictionary";
 import { MarketReport } from "./MarketReport";
+import { ProposalPreviewHost } from "./ProposalPreview";
+import { subscribeProposals } from "./previewStore";
 
 /**
  * Вкладки «Рынок ПУ» и «Справочник рынка ПУ» раздела «Аналитика» (раздел 79 ARCHITECTURE.md).
@@ -22,6 +24,8 @@ export function MarketTab({ view }: { view: "report" | "dictionary" }) {
       .catch((err) => setError(err instanceof ApiError ? err.message : "Не удалось загрузить состояние"));
   }, []);
   useEffect(load, [load]);
+  // Решение по предложениям автозаполнения меняет счётчики «Задач» (раздел 161).
+  useEffect(() => subscribeProposals(load), [load]);
 
   if (error) return <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-400">{error}</div>;
   if (!status) return <div className="py-24 text-center text-sm text-zinc-600">Загружаю…</div>;
@@ -57,6 +61,7 @@ export function MarketTab({ view }: { view: "report" | "dictionary" }) {
       ) : (
         <MarketDictionary status={status} onChanged={load} />
       )}
+      <ProposalPreviewHost canEdit={status.can_edit} />
     </div>
   );
 }

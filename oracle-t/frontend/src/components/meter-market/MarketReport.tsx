@@ -12,7 +12,10 @@ import type {
   MarketSample,
   MarketStatus,
 } from "../../api/types";
+import { Segmented } from "../board/Segmented";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { StatCard } from "../board/Surface";
+import { Tabs } from "../board/Tabs";
 import { Tooltip } from "../ui/Tooltip";
 import { BarList, Donut, ExplainNumber, ExportButton, MatrixTable, Panel } from "./common";
 import { ExplainPanel, type ExplainScope } from "./ExplainPanel";
@@ -194,10 +197,13 @@ export function MarketReport({ status }: { status: MarketStatus }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SegmentedControl<Screen> value={screen} onChange={setScreen} segments={SCREENS} ariaLabel="Экран отчёта" />
-        {screen === "overview" && <PeriodPicker edge={status.edge!} loadedMonth={status.loaded_month} value={period} onChange={setPeriod} />}
-      </div>
+      <Tabs<Screen>
+        label="Экран отчёта"
+        value={screen}
+        onChange={setScreen}
+        items={SCREENS.map((s) => ({ id: s.value, label: s.label }))}
+        trailing={screen === "overview" ? <PeriodPicker edge={status.edge!} loadedMonth={status.loaded_month} value={period} onChange={setPeriod} /> : undefined}
+      />
       {error && (
         <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-400">{error}</div>
       )}
@@ -260,27 +266,43 @@ function OverviewScreen({
     onExplain({ kind: "overview", title, params: { period, ...filters, ...patch } });
   return (
     <div className="space-y-5">
-      <div>
-        <ExplainNumber
+      {/* 07.12.2026 (раздел 162): главные числа — карточками BoardUI (Stat Cards), каждая открывает детализацию. */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatCard
+          label={`Поверено счётчиков · ${data.period.label}${active.length > 0 ? " · с фильтром" : ""}`}
           value={fmt(data.total)}
+          hint={data.unmapped > 0 ? <span className="text-amber-300/90">из них не размечено {fmt(data.unmapped)}</span> : "все написания размечены"}
           onClick={() => explain("Поверенные счётчики электроэнергии")}
-          className="text-5xl font-semibold tracking-tight text-white tabular-nums"
         />
-        <p className="mt-2 text-sm text-zinc-400">
-          поверенных счётчиков электроэнергии · {data.period.label}
-          {active.length > 0 && " · с фильтром"}
-        </p>
-        {data.unmapped > 0 && (
-          <p className="mt-2 flex items-center gap-1.5 text-xs text-amber-400">
-            <AlertTriangle size={13} />
-            из них {fmt(data.unmapped)} — неразмеченные написания модификаций: исполнение и интерфейс для них не
-            известны
-          </p>
+        {data.smart_counts && (
+          <>
+            <StatCard
+              label="Соответствуют ПП 890"
+              tone="good"
+              value={fmt(data.smart_counts.yes)}
+              hint={data.total ? fmtShare((data.smart_counts.yes / data.total) * 100) : undefined}
+              onClick={() => explain("Соответствуют ПП 890", { smart: "yes" })}
+            />
+            <StatCard
+              label="Не соответствуют ПП 890"
+              tone="bad"
+              value={fmt(data.smart_counts.no)}
+              hint={data.total ? fmtShare((data.smart_counts.no / data.total) * 100) : undefined}
+              onClick={() => explain("Не соответствуют ПП 890", { smart: "no" })}
+            />
+            <StatCard
+              label="ПП 890: нет данных"
+              tone="muted"
+              value={fmt(data.smart_counts.nodata)}
+              hint="причины — в детализации"
+              onClick={() => explain("ПП 890: нет данных — причины", { smart: "nodata" })}
+            />
+          </>
         )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-        <span>Постановление 890 (интеллектуальные ПУ):</span>
+        <span>Показать поверки по ПП 890</span>
         <Tooltip
           content={
             <div className="max-w-xs space-y-1.5 text-left text-xs leading-relaxed">
@@ -305,43 +327,17 @@ function OverviewScreen({
             <Info size={14} />
           </span>
         </Tooltip>
-        <select
-          className={INPUT}
-          value={filters.smart ?? ""}
-          onChange={(e) => set({ smart: (e.target.value || null) as Filters["smart"] })}
-        >
-          <option value="" className="bg-zinc-900">все поверки</option>
-          <option value="yes" className="bg-zinc-900">{SMART_LABELS.yes}</option>
-          <option value="no" className="bg-zinc-900">{SMART_LABELS.no}</option>
-        </select>
-        {data.smart_counts && (
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              соответствует{" "}
-              <ExplainNumber
-                value={fmt(data.smart_counts.yes)}
-                onClick={() => explain("Соответствуют ПП 890", { smart: "yes" })}
-                className="tabular-nums text-zinc-300"
-              />
-            </span>
-            <span>
-              не соответствует{" "}
-              <ExplainNumber
-                value={fmt(data.smart_counts.no)}
-                onClick={() => explain("Не соответствуют ПП 890", { smart: "no" })}
-                className="tabular-nums text-zinc-300"
-              />
-            </span>
-            <span>
-              нет данных{" "}
-              <ExplainNumber
-                value={fmt(data.smart_counts.nodata)}
-                onClick={() => explain("ПП 890: нет данных — причины", { smart: "nodata" })}
-                className="tabular-nums text-zinc-300"
-              />
-            </span>
-          </span>
-        )}
+        <Segmented
+          size="sm"
+          label="Поверки по ПП 890"
+          value={filters.smart ?? "all"}
+          onChange={(v) => set({ smart: v === "all" ? null : (v as Filters["smart"]) })}
+          items={[
+            { id: "all", label: "все" },
+            { id: "yes", label: "соответствуют" },
+            { id: "no", label: "не соответствуют" },
+          ]}
+        />
       </div>
 
       {active.length > 0 && (

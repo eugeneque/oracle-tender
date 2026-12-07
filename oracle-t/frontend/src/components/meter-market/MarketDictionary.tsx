@@ -1,15 +1,21 @@
-import { Plus, Upload, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { BookOpenCheck, GitCompareArrows, History, Inbox, Plus, SlidersHorizontal, Upload, Users2, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { ApiError, api, uploadFile } from "../../api/client";
 import type {
   MarketGroup,
   MarketManufacturer,
+  MarketProposalRun,
   MarketStatus,
   MarketUnmappedItem,
 } from "../../api/types";
-import { SegmentedControl } from "../ui/SegmentedControl";
 import { useAuth } from "../../context/useAuth";
+import { Button } from "../board/Button";
+import { Segmented } from "../board/Segmented";
+import { Banner, EmptyState } from "../board/Surface";
+import { Tabs } from "../board/Tabs";
+import { cx } from "../board/cx";
 import { CodeDictionary } from "./CodeDictionary";
 import { EditJournal } from "./EditJournal";
 import { DeviceCatalog } from "./DeviceCatalog";
@@ -19,65 +25,69 @@ import { BUTTON, INPUT, NO_RIGHT, PRIMARY } from "./ModificationForm";
 import { InterfaceReviewQueue } from "./InterfaceReview";
 import { VariantMapper } from "./VariantMapper";
 import { fmt } from "./format";
+import { getProposalsVersion, openPreview, subscribeProposals } from "./previewStore";
 
 /**
- * «Справочник рынка ПУ» (раздел 79 ARCHITECTURE.md, раздел 6 ТЗ): то, что аналитик раньше
- * вела в Excel. Очередь «Разметить» — написания модификаций, которые Сова не свела сама;
- * очередь новых типов — описания типа счётчиков ЭЭ, впервые встреченные в поверках. Без права
- * правки всё видно, но кнопки неактивны с подсказкой.
+ * «Справочник рынка ПУ» (раздел 79 ARCHITECTURE.md, раздел 6 ТЗ): то, что аналитик раньше вела в Excel.
+ *
+ * Упрощение 07.12.2026 (раздел 162): девять вкладок в два ряда сведены в четыре по смыслу работы —
+ * «Задачи» (всё, что ждёт решения: предложения ИИ, неразмеченные написания, согласование интерфейсов, новые
+ * типы), «Приборы» (таблица модификаций), «Расшифровка кодов» и «Настройки» (группы, пороги, импорт, журнал).
+ * Без права правки всё видно, но кнопки неактивны с подсказкой.
  */
 
-type Tab = "unmapped" | "review" | "new" | "types" | "codes" | "groups" | "thresholds" | "import" | "journal";
-
+type Tab = "tasks" | "devices" | "codes" | "settings";
+type Task = "proposals" | "unmapped" | "review" | "new";
+type Setting = "groups" | "thresholds" | "import" | "journal";
 
 export function MarketDictionary({ status, onChanged }: { status: MarketStatus; onChanged: () => void }) {
-  const [tab, setTab] = useState<Tab>("unmapped");
-  // Журнал правок с причинами (раздел 160) — администратору.
+  const waiting = (status.proposals_pending ?? 0) + status.unmapped_variants + status.interface_review + status.new_types;
+  const [tab, setTab] = useState<Tab>(() => (waiting > 0 ? "tasks" : "devices"));
   const isAdmin = useAuth().user?.role === "admin";
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const report = (message: string) => {
+  const report = useCallback((message: string) => {
     setError(null);
     setNotice(message);
     onChanged();
-  };
-  const fail = (err: unknown, fallback: string) => {
+  }, [onChanged]);
+  const fail = useCallback((err: unknown, fallback: string) => {
     setNotice(null);
     setError(err instanceof ApiError ? err.message : fallback);
-  };
+  }, []);
   const props = { canEdit: status.can_edit, report, fail };
+  const proposals = status.proposals_pending ?? 0;
   return (
     <div className="space-y-5">
-      <SegmentedControl<Tab>
+      <Tabs<Tab>
+        label="Раздел справочника"
         value={tab}
         onChange={setTab}
-        ariaLabel="Раздел справочника"
-        segments={[
-          { value: "unmapped", label: `Разметить${status.unmapped_variants ? ` · ${fmt(status.unmapped_variants)}` : ""}` },
-          { value: "review", label: `На согласование${status.interface_review ? ` · ${fmt(status.interface_review)}` : ""}` },
-          { value: "new", label: `Новые типы${status.new_types ? ` · ${status.new_types}` : ""}` },
-          { value: "types", label: `Производители и приборы${status.attribute_review ? ` · ${fmt(status.attribute_review)}` : ""}` },
-          { value: "codes", label: "Расшифровка кодов" },
-          { value: "groups", label: "Группы компаний" },
-          { value: "thresholds", label: "Пороги баллов" },
-          { value: "import", label: "Импорт" },
-          ...(isAdmin ? [{ value: "journal" as Tab, label: "Журнал правок" }] : []),
+        items={[
+          { id: "tasks", label: "Задачи", count: waiting, attention: waiting > 0 },
+          { id: "devices", label: "Приборы", count: status.attribute_review || null },
+          { id: "codes", label: "Расшифровка кодов" },
+          { id: "settings", label: "Настройки" },
         ]}
+        trailing={
+          <Button
+            size="sm"
+            variant={proposals > 0 ? "primary" : "secondary"}
+            icon={GitCompareArrows}
+            onClick={() => openPreview(null)}
+            title="Что автозаполнение предлагает изменить — принять или отметить ошибки"
+          >
+            Предложения ИИ{proposals > 0 ? ` · ${fmt(proposals)}` : ""}
+          </Button>
+        }
       />
       {!status.can_edit && <p className="text-xs text-zinc-500">{NO_RIGHT} — у вас просмотр.</p>}
-      {error && <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-400">{error}</div>}
-      {notice && (
-        <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-400">{notice}</div>
-      )}
-      {tab === "unmapped" && <UnmappedQueue {...props} />}
-      {tab === "review" && <InterfaceReviewQueue {...props} />}
-      {tab === "new" && <NewTypesTable {...props} />}
-      {tab === "types" && <DeviceCatalog {...props} />}
+      {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
+      {notice && <Banner tone="success" onDismiss={() => setNotice(null)}>{notice}</Banner>}
+      {tab === "tasks" && <Tasks status={status} {...props} />}
+      {tab === "devices" && <DeviceCatalog {...props} />}
       {tab === "codes" && <CodeDictionary {...props} />}
-      {tab === "groups" && <Groups {...props} />}
-      {tab === "thresholds" && <Thresholds {...props} status={status} />}
-      {tab === "import" && <Import {...props} />}
-      {tab === "journal" && isAdmin && <EditJournal fail={fail} />}
+      {tab === "settings" && <SettingsPane status={status} isAdmin={isAdmin} {...props} />}
     </div>
   );
 }
@@ -88,6 +98,129 @@ interface EditProps {
   fail: (err: unknown, fallback: string) => void;
 }
 
+// ── Задачи ─────────────────────────────────────────────────────────────────────────────────
+
+function Tasks({ status, ...props }: EditProps & { status: MarketStatus }) {
+  const counts: Record<Task, number> = {
+    proposals: status.proposals_pending ?? 0,
+    unmapped: status.unmapped_variants,
+    review: status.interface_review,
+    new: status.new_types,
+  };
+  const [task, setTask] = useState<Task>(() => (["proposals", "unmapped", "review", "new"] as Task[]).find((t) => counts[t] > 0) ?? "unmapped");
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented<Task>
+          label="Что разобрать"
+          value={task}
+          onChange={setTask}
+          items={[
+            { id: "proposals", label: "Предложения ИИ", count: counts.proposals },
+            { id: "unmapped", label: "Разметить", count: counts.unmapped },
+            { id: "review", label: "На согласование", count: counts.review },
+            { id: "new", label: "Новые типы", count: counts.new },
+          ]}
+        />
+        <p className="text-xs text-zinc-500">{TASK_HINTS[task]}</p>
+      </div>
+      {task === "proposals" && <ProposalRuns />}
+      {task === "unmapped" && <UnmappedQueue {...props} />}
+      {task === "review" && <InterfaceReviewQueue {...props} />}
+      {task === "new" && <NewTypesTable {...props} />}
+    </div>
+  );
+}
+
+const TASK_HINTS: Record<Task, string> = {
+  proposals: "Автозаполнение не меняет справочник само — примите его предложения или отметьте ошибки.",
+  unmapped: "Написания, которые Сова не свела с модификацией.",
+  review: "Код в обозначении говорит одно, модификация — другое.",
+  new: "Типы СИ, впервые встреченные в поверках.",
+};
+
+function ProposalRuns() {
+  const version = useSyncExternalStore(subscribeProposals, getProposalsVersion);
+  const [runs, setRuns] = useState<MarketProposalRun[] | null>(null);
+  useEffect(() => {
+    api.get<{ runs: MarketProposalRun[] }>("/meter-market/proposals/summary").then((r) => setRuns(r.runs)).catch(() => setRuns([]));
+  }, [version]);
+  if (!runs) return <p className="py-12 text-center text-sm text-zinc-600">Загружаю…</p>;
+  if (runs.length === 0)
+    return (
+      <div className="rounded-2xl border border-white/[0.08]">
+        <EmptyState
+          icon={Inbox}
+          title="Предложений нет"
+          description="Когда вы запустите ИИ-разметку, «Расшифровать заново» или «Пересчитать разметку», изменения придут сюда на проверку — справочник сам не поменяется."
+        />
+      </div>
+    );
+  return (
+    <div className="overflow-hidden rounded-2xl border border-white/[0.08]">
+      <ul className="divide-y divide-white/[0.06]">
+        {runs.map((run) => (
+          <li key={run.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm text-zinc-100">{run.label}</p>
+              <p className="text-xs text-zinc-500">
+                {new Date(run.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })} · ждут решения{" "}
+                {fmt(run.pending)} · затрагивают {fmt(run.weight)} поверок
+                {run.state === "running" && " · разметка ещё идёт"}
+              </p>
+            </div>
+            <Button size="sm" icon={GitCompareArrows} onClick={() => openPreview(run.id)}>
+              Посмотреть
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// ── Настройки ──────────────────────────────────────────────────────────────────────────────
+
+function SettingsPane({ status, isAdmin, ...props }: EditProps & { status: MarketStatus; isAdmin: boolean }) {
+  const [section, setSection] = useState<Setting>("groups");
+  const sections: { id: Setting; label: string; icon: LucideIcon; hint: string }[] = [
+    { id: "groups", label: "Группы компаний", icon: Users2, hint: "Кто в какой группе по годам" },
+    { id: "thresholds", label: "Пороги баллов", icon: SlidersHorizontal, hint: "ПП 719 по годам" },
+    { id: "import", label: "Импорт из Excel", icon: Upload, hint: "Справочник аналитика" },
+    ...(isAdmin ? [{ id: "journal" as Setting, label: "Журнал правок", icon: History, hint: "Причины правок для обучения ИИ" }] : []),
+  ];
+  return (
+    <div className="grid gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <nav aria-label="Настройки справочника" className="flex gap-1 overflow-x-auto lg:flex-col">
+        {sections.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            onClick={() => setSection(s.id)}
+            aria-current={section === s.id ? "page" : undefined}
+            className={cx(
+              "flex shrink-0 items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors",
+              section === s.id ? "bg-white/[0.07] text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200",
+            )}
+          >
+            <s.icon size={15} className="mt-0.5 shrink-0" aria-hidden />
+            <span>
+              <span className="block text-sm">{s.label}</span>
+              <span className="hidden text-xs text-zinc-500 lg:block">{s.hint}</span>
+            </span>
+          </button>
+        ))}
+      </nav>
+      <div className="min-w-0">
+        {section === "groups" && <Groups {...props} />}
+        {section === "thresholds" && <Thresholds {...props} status={status} />}
+        {section === "import" && <Import {...props} />}
+        {section === "journal" && isAdmin && <EditJournal fail={props.fail} />}
+      </div>
+    </div>
+  );
+}
+
 // ── Разметить ──────────────────────────────────────────────────────────────────────────────
 
 function UnmappedQueue({ canEdit, report, fail }: EditProps) {
@@ -96,13 +229,21 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
     api.get<typeof data>("/meter-market/unmapped").then(setData).catch((err) => fail(err, "Не удалось загрузить очередь"));
   }, [fail]);
   useEffect(load, [load]);
+  const version = useSyncExternalStore(subscribeProposals, getProposalsVersion);
+  useEffect(() => {
+    if (version) load();
+  }, [version, load]);
   const [remapping, setRemapping] = useState(false);
   const remap = async () => {
     setRemapping(true);
     try {
-      const result = await api.post<{ remapped: number }>("/meter-market/remap", {});
-      report(`Пересчёт разметки: привязано автоматически ${result.remapped}`);
-      load();
+      const result = await api.post<{ remapped: number; run_id: number; proposals: number }>("/meter-market/remap", {});
+      if (result.proposals > 0) {
+        report(`Шаблоны справочника предлагают привязать ${fmt(result.proposals)} написаний — проверьте в предпросмотре`);
+        openPreview(result.run_id);
+      } else {
+        report("Пересчёт разметки: новых привязок шаблоны не нашли");
+      }
     } catch (err) {
       fail(err, "Не удалось пересчитать разметку");
     } finally {
@@ -111,31 +252,37 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
   };
   if (!data) return <div className="py-16 text-center text-sm text-zinc-600">Загружаю очередь…</div>;
   return (
-    <Panel
-      title={`Неразмеченных написаний: ${fmt(data.variants)} · поверок: ${fmt(data.verifications)}`}
-      subtitle="Поверитель записал модификацию так, что Сова не свела её с известной. Привяжите к модификации или заведите новую — то же написание с точностью до регистра, пробелов и латиницы сведётся само."
-    >
-      <div className="mb-2 flex justify-end">
-        <button
-          type="button"
-          className={BUTTON}
-          disabled={!canEdit || remapping}
-          title={canEdit ? "Сова ещё раз попробует привязать неразмеченные написания сама" : NO_RIGHT}
+    <div className="overflow-hidden rounded-2xl border border-white/[0.08]">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3">
+        <div>
+          <h3 className="text-sm font-semibold text-zinc-100">
+            {fmt(data.variants)} неразмеченных написаний · {fmt(data.verifications)} поверок
+          </h3>
+          <p className="mt-0.5 text-xs text-zinc-500">
+            Привяжите к модификации или заведите новую — такое же написание (регистр, пробелы, латиница) сведётся само.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          icon={BookOpenCheck}
+          busy={remapping}
+          disabled={!canEdit}
+          title={canEdit ? "Сова попробует привязать написания по шаблонам — результат придёт в предпросмотр" : NO_RIGHT}
           onClick={() => void remap()}
         >
-          {remapping ? "Пересчитываю…" : "Пересчитать разметку"}
-        </button>
-      </div>
+          Пересчитать разметку
+        </Button>
+      </header>
       {data.items.length === 0 ? (
-        <p className="py-8 text-center text-sm text-zinc-500">Всё размечено</p>
+        <EmptyState icon={BookOpenCheck} title="Всё размечено" description="Новые написания появятся после ночной загрузки поверок." />
       ) : (
-        <div className="divide-y divide-white/[0.05]">
+        <div className="divide-y divide-white/[0.05] px-5">
           {data.items.map((item) => (
             <UnmappedRow key={item.id} item={item} canEdit={canEdit} fail={fail} onDone={(m) => { report(m); load(); }} />
           ))}
         </div>
       )}
-    </Panel>
+    </div>
   );
 }
 

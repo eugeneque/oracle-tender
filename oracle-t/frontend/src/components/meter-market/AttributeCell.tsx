@@ -2,7 +2,6 @@ import { Check, Pencil, X } from "lucide-react";
 
 import { ApiError, api } from "../../api/client";
 import type { MarketAttributeMetadata } from "../../api/types";
-import { BUTTON } from "./ModificationForm";
 import { withReason } from "./reasonPrompt";
 
 const SOURCE = { script: "скрипт", ai: "ИИ", manual: "вручную", import: "Excel" } as const;
@@ -40,38 +39,48 @@ export function AttributeCell({
       onError(err instanceof ApiError ? err : new Error("Не удалось сохранить решение"), "Не удалось сохранить решение");
     }
   };
+  // 07.12.2026 (раздел 162): ячейка в одну строку — значение, источник мелко, действия по наведению. Основание ИИ —
+  // во всплывающей подсказке; подтвердить/отклонить — две иконки рядом со значением.
+  const basis = metadata
+    ? [metadata.reason, ...metadata.evidence.map((e) => [e.code, e.page && `лист ${e.page}`, e.quote].filter(Boolean).join(" · "))]
+        .filter(Boolean)
+        .join("\n")
+    : "";
   return (
-    <div className={`min-w-[7rem] rounded-md px-1.5 py-1 ${pending ? "bg-amber-400/10 text-amber-200" : unresolved ? "bg-white/[0.03] text-zinc-500" : ""}`}>
-      <div className="flex items-center gap-1.5">
-        <span>{value}</span>
-        {pending && <span className="text-[10px] text-amber-300">ИИ · проверить</span>}
-        {unresolved && <span className="text-[10px]">не определено</span>}
-        {!pending && !unresolved && metadata && <span className="text-[10px] text-zinc-600">{SOURCE[metadata.source]}</span>}
-        {metadata && canEdit && (
-          <button type="button" className="text-zinc-600 hover:text-zinc-300" title={editTitle} aria-label={editTitle} onClick={onEdit}>
-            <Pencil size={11} />
-          </button>
-        )}
-      </div>
-      {metadata && (pending || unresolved) && (
-        <details className="mt-1 text-[11px] font-normal text-zinc-500">
-          <summary className="cursor-pointer">Основание</summary>
-          {metadata.reason && <p className="mt-1 max-w-md whitespace-pre-wrap">{metadata.reason}</p>}
-          {metadata.evidence.map((item, index) => (
-            <blockquote key={index} className="mt-1 max-w-md border-l border-white/10 pl-2">
-              {item.code && <span className="font-mono text-zinc-400">{item.code} · </span>}
-              {item.page && <span>лист {item.page} · </span>}
-              {item.quote}
-            </blockquote>
-          ))}
-        </details>
-      )}
+    <div
+      className={`group inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 ${pending ? "bg-amber-400/10 text-amber-200" : unresolved ? "text-zinc-500" : ""}`}
+      title={basis || undefined}
+    >
+      <CellValue value={value} />
+      {pending && <span className="text-[10px] text-amber-300">ИИ</span>}
+      {unresolved && <span className="text-[10px]">не определено</span>}
+      {!pending && !unresolved && metadata && <span className="text-[10px] text-zinc-600">{SOURCE[metadata.source]}</span>}
       {pending && canEdit && (
-        <div className="mt-1 flex gap-1">
-          <button type="button" className={BUTTON} onClick={() => void act("confirm")}><Check size={11} /> Подтвердить</button>
-          <button type="button" className={BUTTON} onClick={() => void act("reject")}><X size={11} /> Отклонить</button>
-        </div>
+        <>
+          <button type="button" className="rounded p-0.5 text-amber-300/80 hover:bg-emerald-500/15 hover:text-emerald-300" title="Подтвердить предложение ИИ" aria-label="Подтвердить предложение ИИ" onClick={() => void act("confirm")}>
+            <Check size={12} />
+          </button>
+          <button type="button" className="rounded p-0.5 text-amber-300/80 hover:bg-red-500/15 hover:text-red-300" title="Отклонить предложение ИИ" aria-label="Отклонить предложение ИИ" onClick={() => void act("reject")}>
+            <X size={12} />
+          </button>
+        </>
+      )}
+      {metadata && canEdit && (
+        <button type="button" className="text-zinc-600 opacity-0 transition-opacity hover:text-zinc-300 focus-visible:opacity-100 group-hover:opacity-100" title={editTitle} aria-label={editTitle} onClick={onEdit}>
+          <Pencil size={11} />
+        </button>
       )}
     </div>
   );
+}
+
+/** Пустое значение в таблице — тире с подсказкой: «нет данных» в каждой ячейке раздувало строки вдвое (раздел 162). */
+export function CellValue({ value }: { value: string }) {
+  if (value === "нет данных" || value === "н/д")
+    return (
+      <span className="text-zinc-600" title={value === "н/д" ? "н/д — кода интерфейса в обозначении нет" : "нет данных"}>
+        —
+      </span>
+    );
+  return <span className="whitespace-normal">{value}</span>;
 }

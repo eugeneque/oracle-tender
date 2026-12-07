@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../api/client";
 import type { MarketCatalogJob } from "../../api/types";
+import { notifyProposalsChanged, openPreview } from "./previewStore";
 
 export function useCatalogJobs(onCompleted: () => void, onError: (err: unknown, fallback: string) => void) {
   const [jobs, setJobs] = useState<MarketCatalogJob[]>([]);
@@ -20,7 +21,15 @@ export function useCatalogJobs(onCompleted: () => void, onError: (err: unknown, 
       api.get<MarketCatalogJob[]>("/meter-market/catalog-jobs").then((next) => {
         const finished = next.filter((job) => job.state !== "running" && running.current.has(job.key));
         setJobs(next);
-        if (finished.length) onCompleted();
+        if (finished.length) {
+          onCompleted();
+          // Разметка закончилась предложениями — сразу показать предпросмотр (раздел 161).
+          const withProposals = finished.find((job) => typeof job.result?.run_id === "number" && Number(job.result?.proposals) > 0);
+          if (withProposals) {
+            notifyProposalsChanged();
+            openPreview(Number(withProposals.result?.run_id));
+          }
+        }
       }).catch(() => undefined);
     }, 2500);
     return () => window.clearInterval(timer);

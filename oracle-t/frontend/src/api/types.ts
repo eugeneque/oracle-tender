@@ -2455,6 +2455,8 @@ export interface MarketStatus {
   loaded_month: string | null;
   new_types: number;
   unmapped_variants: number;
+  /** Предложения автозаполнения, ждущие решения (раздел 161). */
+  proposals_pending: number;
   /** Написаний с интерфейсом на согласовании (раздел 122). */
   interface_review: number;
   /** Характеристик модификаций, предложенных ИИ и ожидающих проверки. */
@@ -2851,4 +2853,69 @@ export interface SystemUpdatePulse {
   /** Только администратору: на GitHub есть новая версия. У остальных — null. */
   update_available: boolean | null;
   remote: SystemCommit | null;
+}
+
+
+// ── Предпросмотр исправлений автозаполнения (раздел 161) ─────────────────────────────────────
+
+export interface MarketProposalItem {
+  id: number;
+  kind: "mod_new" | "mod_field" | "mapping" | "variant_field";
+  field: string | null;
+  label: string;
+  field_label: string;
+  old: string | null;
+  new: string | null;
+  change: "fill" | "change";
+  old_source: string | null;
+  why: string | null;
+  evidence: { code?: string | null; page?: string | null; quote?: string | null }[];
+  confidence: string | null;
+  weight: number;
+  status: string;
+  fields?: { field: string; label: string; value: string | null; why: string | null }[];
+}
+
+export interface MarketProposalGroup {
+  key: string;
+  label: string;
+  is_new: boolean;
+  weight: number;
+  items: MarketProposalItem[];
+}
+
+export interface MarketProposalType {
+  type_id: number;
+  mit_number: string;
+  notation: string | null;
+  manufacturer: string | null;
+  count: number;
+  weight: number;
+  groups: MarketProposalGroup[];
+}
+
+export interface MarketProposalListing {
+  types: MarketProposalType[];
+  total: number;
+  fills: number;
+  changes: number;
+}
+
+export interface MarketProposalRun {
+  id: number;
+  label: string;
+  kind: string;
+  created_at: string;
+  finished_at: string | null;
+  state: string;
+  pending: number;
+  weight: number;
+}
+
+export interface MarketProposalDecision {
+  accepted: number;
+  agreed: number;
+  superseded: number;
+  rejected: number;
+  skipped: number;
 }

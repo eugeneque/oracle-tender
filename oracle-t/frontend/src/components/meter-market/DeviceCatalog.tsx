@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, MoreHorizontal, Pencil, RefreshCw, Search, Sparkles, Wand2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Info, MoreHorizontal, Pencil, RefreshCw, Sparkles, Wand2 } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "../../api/client";
@@ -6,10 +6,14 @@ import type { MarketDeviceRow, MarketManufacturer, MarketType } from "../../api/
 import { DropdownMenu } from "../DropdownMenu";
 import { AnimatePresence } from "motion/react";
 
-import { AttributeCell } from "./AttributeCell";
+import { Button } from "../board/Button";
+import { Chip } from "../board/Chip";
+import { SearchField } from "../board/SearchField";
+import { Segmented } from "../board/Segmented";
+import { cx } from "../board/cx";
+import { AttributeCell, CellValue } from "./AttributeCell";
 import { CatalogJobs } from "./CatalogJobs";
-import { BUTTON, DESIGNS, INPUT, ModificationForm, NO_RIGHT } from "./ModificationForm";
-import { Panel } from "./common";
+import { DESIGNS, INPUT, ModificationForm, NO_RIGHT } from "./ModificationForm";
 import { fmt } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
 import { ValueEditDialog } from "./ValueEditDialog";
@@ -18,12 +22,14 @@ import { withReason } from "./reasonPrompt";
 
 const DESIGN_LABEL = Object.fromEntries(DESIGNS.map((d) => [d.value, d.label]));
 const REVIEW_LABEL: Record<MarketType["review_status"], string> = { new: "на решении", included: "в отчёте", excluded: "не в отчёте" };
+const REVIEW_COLOR = { new: "amber", included: "green", excluded: "neutral" } as const;
 const PAGE_SIZES = [50, 100, 200] as const;
 const EDIT_TITLE = "Изменить — в окне выбор: только это обозначение или вся модификация";
 // Колонку «РПП» убрали 04.12.2026 по просьбе аналитика: вкладка — справочник приборов (фазность, исполнение,
 // интерфейс, ПП 890), а «в РПП» без даты поверки путало — баллы зависят от того, была ли поверка после записи в
 // реестре. РПП по-прежнему правится в карточке модификации и считается в «Локализации».
-const COLUMNS = 10;
+// 07.12.2026 (раздел 162): ГРСИ, тип и производитель — строкой-заголовком группы, а не в каждой строке.
+const COLUMNS = 8;
 
 interface DevicePage {
   items: MarketDeviceRow[];
@@ -150,13 +156,13 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
 
   const markupAll = () => {
     const scope = selectedManufacturer ? `у производителя «${selectedManufacturer.name}»` : "по всему справочнику";
-    if (window.confirm(`Запустить полный опрос ${scope}? Ручные значения сохранятся, но расход токенов будет выше.`)) {
+    if (window.confirm(`Запустить полную ИИ-разметку ${scope}? Справочник не изменится: результат придёт в «Предпросмотр исправлений». Расход токенов выше.`)) {
       void startJob("/meter-market/types/markup", { type_ids: null, manufacturer_id: manufacturerId, only_missing: false, cell_mode: false });
     }
   };
   const markupMissing = () => {
     const scope = selectedManufacturer ? `только у производителя «${selectedManufacturer.name}»` : "по всему справочнику";
-    if (window.confirm(`Опросить недостающие ячейки ${scope}? Сначала сработает скрипт, затем ИИ. Ручные значения сохранятся.`)) {
+    if (window.confirm(`Заполнить пустые ячейки ${scope}? Сначала скрипт, затем ИИ; результат придёт в «Предпросмотр исправлений».`)) {
       void startJob("/meter-market/types/markup", { type_ids: null, manufacturer_id: manufacturerId, only_missing: true, cell_mode: true });
     }
   };
@@ -169,27 +175,22 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
   const to = Math.min(total, (page + 1) * pageSize);
 
   return (
-    <Panel
-      title="Производители и приборы"
-      subtitle="Каждая строка — обозначение прибора, как в Аршине; характеристики — по коду в обозначении, иначе по модификации. «Опрос недостающих данных» вызывает ИИ только по пустым ячейкам; «Полный опрос» использует полную схему строки. Ручные значения сохраняются."
-    >
-      <div className="grid items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        <aside className="flex flex-col rounded-xl border border-white/[0.06] p-2 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]">
-          <label className="relative mb-2 block">
-            <Search size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
-            <input className={`${INPUT} w-full pl-7`} placeholder="Производитель" value={manufacturerSearch} onChange={(e) => setManufacturerSearch(e.target.value)} />
-          </label>
-          <button type="button" className={`mb-1 w-full rounded-lg px-2 py-1.5 text-left text-sm ${manufacturerId === null ? "bg-indigo-500/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5"}`} onClick={() => setManufacturerId(null)}>
+    <div>
+      <div className="grid items-start gap-5 lg:grid-cols-[15rem_minmax(0,1fr)]">
+        <aside className="flex flex-col lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)]" aria-label="Производители">
+          <SearchField className="mb-2" label="Найти производителя" placeholder="Производитель" value={manufacturerSearch} onChange={setManufacturerSearch} />
+          <button type="button" className={cx("mb-0.5 w-full rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors", manufacturerId === null ? "bg-white/[0.07] text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200")} onClick={() => setManufacturerId(null)}>
             Все производители
           </button>
-          <div className="max-h-[32rem] min-h-0 flex-1 space-y-0.5 overflow-y-auto lg:max-h-none">
+          <div className="max-h-48 min-h-0 flex-1 space-y-px overflow-y-auto lg:max-h-none">
             {visibleManufacturers.map((item) => (
-              <button key={item.id} type="button" className={`w-full rounded-lg px-2 py-1.5 text-left text-sm ${manufacturerId === item.id ? "bg-indigo-500/15 text-indigo-200" : "text-zinc-400 hover:bg-white/5"}`} onClick={() => setManufacturerId(item.id)}>
-                <span className="block truncate">{item.name}</span>
-                <span className="block text-xs text-zinc-600">
-                  типов {item.types} · модификаций {item.modifications}
-                  {item.attribute_review > 0 && <span className="text-amber-400"> · проверить {item.attribute_review}</span>}
-                </span>
+              <button key={item.id} type="button" className={cx("flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors", manufacturerId === item.id ? "bg-white/[0.07] text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200")} onClick={() => setManufacturerId(item.id)} title={`типов ${item.types} · модификаций ${item.modifications}`}>
+                <span className="truncate">{item.name}</span>
+                {item.attribute_review > 0 ? (
+                  <span className="shrink-0 rounded bg-amber-500/15 px-1.5 text-[11px] tabular-nums text-amber-300" title="Значения ИИ ждут проверки">{item.attribute_review}</span>
+                ) : (
+                  <span className="shrink-0 text-[11px] tabular-nums text-zinc-600">{item.modifications}</span>
+                )}
               </button>
             ))}
             {visibleManufacturers.length === 0 && <p className="px-2 py-3 text-xs text-zinc-600">Не найдено</p>}
@@ -197,44 +198,46 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
         </aside>
 
         <div ref={tableRef} className="min-w-0 space-y-3">
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.06] p-2.5">
-            <label className="relative min-w-[14rem] flex-1">
-              <Search size={13} className="absolute left-2.5 top-2.5 text-zinc-500" />
-              <input
-                className={`${INPUT} w-full pl-7`}
-                placeholder={selectedManufacturer ? `Поиск: ${selectedManufacturer.name} — ГРСИ, тип, модификация, обозначение` : "ГРСИ, тип, модификация, обозначение, производитель"}
-                value={draftSearch}
-                onChange={(e) => setDraftSearch(e.target.value)}
-                aria-label="Поиск по таблице приборов"
-              />
-            </label>
-            <select className={INPUT} value={review} onChange={(e) => setReview(e.target.value)} aria-label="Статус характеристик">
-              <option value="" className="bg-zinc-900">Все статусы</option>
-              <option value="pending" className="bg-zinc-900">Требует проверки</option>
-              <option value="unresolved" className="bg-zinc-900">Не определено</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchField
+              className="min-w-[14rem] flex-1"
+              label="Поиск по таблице приборов"
+              placeholder={selectedManufacturer ? `${selectedManufacturer.name}: ГРСИ, тип, модификация, обозначение` : "ГРСИ, тип, модификация, обозначение, производитель"}
+              value={draftSearch}
+              onChange={setDraftSearch}
+            />
+            <Segmented
+              label="Статус характеристик"
+              value={review || "all"}
+              onChange={(v) => setReview(v === "all" ? "" : v)}
+              items={[
+                { id: "all", label: "Все" },
+                { id: "pending", label: "Проверить" },
+                { id: "unresolved", label: "Не определено" },
+              ]}
+            />
             <label
-              className="flex items-center gap-1.5 text-xs text-zinc-400"
+              className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[10px] px-2 text-xs text-zinc-400 hover:text-zinc-200"
               title="Модификации справочника, к которым не привязано ни одно обозначение из поверок Аршина. В отчёт не входят: отчёт считает только поверки."
             >
               <input type="checkbox" className="accent-indigo-500" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
-              модификации без поверок
+              без поверок
             </label>
             {selected.size > 0 && (
-              <button type="button" className={BUTTON} disabled={busy} title="Разметить только типы, отмеченные в таблице" onClick={markupSelected}>
-                <Sparkles size={12} /> Разметить выбранные ({selected.size})
-              </button>
+              <Button size="sm" variant="primary" icon={Sparkles} disabled={busy} title="ИИ-разметка отмеченных типов — результат придёт в предпросмотр" onClick={markupSelected}>
+                Разметить выбранные · {selected.size}
+              </Button>
             )}
             <DropdownMenu
               title="Действия со справочником"
               trigger={<MoreHorizontal size={15} />}
-              buttonClassName="flex h-[34px] w-[34px] items-center justify-center rounded-lg border border-white/10 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+              buttonClassName="flex h-9 w-9 items-center justify-center rounded-[10px] border border-white/10 bg-white/[0.04] text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-200"
               items={[
                 ...(selectedManufacturer
                   ? [{ key: "sync", label: "Синхронизировать с ФГИС", icon: <RefreshCw size={13} />, disabled: busy, onSelect: () => void startJob(`/meter-market/manufacturers/${selectedManufacturer.id}/sync`) }]
                   : []),
-                { key: "missing", label: "Опрос недостающих данных", icon: <Wand2 size={13} />, hint: "ИИ опрашивается только по пустым ячейкам", disabled: busy, onSelect: markupMissing },
-                { key: "full", label: "Полный опрос", icon: <Sparkles size={13} />, hint: "Полная схема строки; расход токенов выше", disabled: busy, onSelect: markupAll },
+                { key: "missing", label: "Заполнить пустые ячейки (ИИ)", icon: <Wand2 size={13} />, hint: "Только пустое; результат — в предпросмотр", disabled: busy, onSelect: markupMissing },
+                { key: "full", label: "Полная ИИ-разметка", icon: <Sparkles size={13} />, hint: "Все строки; результат — в предпросмотр", disabled: busy, onSelect: markupAll },
               ]}
             />
           </div>
@@ -266,32 +269,36 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
             // обрезанными; теперь обе полосы под рукой, а шапка закреплена при прокрутке вниз.
             <div
               ref={scrollRef}
-              className={`max-h-[calc(100vh-6rem)] overflow-auto rounded-xl border border-white/[0.06] transition-opacity ${loading ? "opacity-60" : ""}`}
+              className={`max-h-[calc(100vh-6rem)] overflow-auto rounded-2xl border border-white/[0.08] transition-opacity ${loading ? "opacity-60" : ""}`}
             >
-              <table className="w-full min-w-[1500px] text-sm">
-                <thead className="sticky top-0 z-10 whitespace-nowrap bg-zinc-950 text-zinc-500 shadow-[0_1px_0_rgba(255,255,255,0.06)]">
+              <table className="w-full min-w-[980px] text-[13px]">
+                <thead className="sticky top-0 z-10 whitespace-nowrap bg-zinc-900 text-xs text-zinc-500 shadow-[0_1px_0_rgba(255,255,255,0.08)]">
                   <tr>
-                    <th className="w-8 px-2 py-2"><input type="checkbox" className="accent-indigo-500" checked={allVisibleSelected} onChange={toggleAll} aria-label="Выбрать все типы на странице" /></th>
-                    <th className="px-4 py-3 text-left font-medium">ГРСИ / тип</th>
-                    <th className="min-w-[320px] px-4 py-3 text-left font-medium">Обозначение в Аршине</th>
-                    <th className="px-4 py-3 text-left font-medium">Тип ПУ</th>
-                    <th className="px-4 py-3 text-left font-medium">Исполнение</th>
-                    <th className="px-4 py-3 text-left font-medium">Интерфейс</th>
-                    <th className="px-4 py-3 text-left font-medium">МПИ</th>
-                    <th className="px-4 py-3 text-left font-medium">ПП 890</th>
-                    <th className="px-4 py-3 text-right font-medium">Поверок</th>
-                    <th className="px-4 py-3 text-left font-medium">Статус</th>
+                    <th className="px-4 py-2.5 text-left font-medium">
+                      <span className="inline-flex items-center gap-2">
+                        <input type="checkbox" className="accent-indigo-500" checked={allVisibleSelected} onChange={toggleAll} aria-label="Выбрать все типы на странице" />
+                        Обозначение в Аршине
+                        <span title="Каждая строка — обозначение прибора, как его записал поверитель. Значение «по коду» взято из обозначения, остальные — из модификации. Ручные значения ИИ не меняет."><Info size={12} className="text-zinc-600" /></span>
+                      </span>
+                    </th>
+                    <th className="px-3 py-2.5 text-left font-medium">Тип ПУ</th>
+                    <th className="px-3 py-2.5 text-left font-medium">Исполнение</th>
+                    <th className="px-3 py-2.5 text-left font-medium">Интерфейс</th>
+                    <th className="px-3 py-2.5 text-left font-medium">МПИ</th>
+                    <th className="px-3 py-2.5 text-left font-medium">ПП 890</th>
+                    <th className="px-3 py-2.5 text-right font-medium">Поверок</th>
+                    <th className="w-10 px-2 py-2.5" aria-label="Действия" />
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row) => (
+                  {rows.map((row, index) => (
                     <Fragment key={row.key}>
+                      {(index === 0 || rows[index - 1].type_id !== row.type_id) && (
+                        <TypeHeader row={row} checked={selected.has(row.type_id)} showManufacturer={manufacturerId === null} onToggle={toggleType} />
+                      )}
                       <DeviceRow
                         row={row}
-                        checked={selected.has(row.type_id)}
-                        showManufacturer={manufacturerId === null}
                         canEdit={canEdit}
-                        onToggle={toggleType}
                         onEdit={openEditing}
                         onToggleEdit={toggleEditing}
                         onDone={cellDone}
@@ -339,15 +346,11 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
                     ))}
                   </select>
                 </label>
-                <button type="button" className={BUTTON} disabled={page === 0} onClick={() => goTo(page - 1)} aria-label="Предыдущая страница">
-                  <ChevronLeft size={13} />
-                </button>
+                <Button size="sm" iconOnly icon={ChevronLeft} disabled={page === 0} onClick={() => goTo(page - 1)} aria-label="Предыдущая страница" />
                 <span className="tabular-nums text-zinc-400">
                   {page + 1} / {pages}
                 </span>
-                <button type="button" className={BUTTON} disabled={page >= pages - 1} onClick={() => goTo(page + 1)} aria-label="Следующая страница">
-                  <ChevronRight size={13} />
-                </button>
+                <Button size="sm" iconOnly icon={ChevronRight} disabled={page >= pages - 1} onClick={() => goTo(page + 1)} aria-label="Следующая страница" />
               </div>
             </div>
           )}
@@ -365,7 +368,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
           />
         )}
       </AnimatePresence>
-    </Panel>
+    </div>
   );
 }
 
@@ -386,10 +389,11 @@ function ModificationScopeNote({ name }: { name: string }) {
 /** Значение, заданное у самого обозначения (по коду в нём или решением аналитика), — не правится из строки модификации. */
 function VariantValue({ value, label, note, edit }: { value: string; label: string; note?: string | null; edit?: () => void }) {
   return (
-    <div className="group min-w-[7rem] px-1.5 py-1" title={note ?? undefined}>
-      <span>{value}</span> <span className="text-[10px] text-zinc-600">{label}</span>
+    <div className="group inline-flex max-w-full items-center gap-1.5 whitespace-nowrap px-1.5 py-0.5" title={note ?? undefined}>
+      <CellValue value={value} />
+      {label && <span className="text-[10px] text-zinc-600">{label}</span>}
       {edit && (
-        <button type="button" className="ml-1 text-zinc-600 opacity-60 hover:text-zinc-300 group-hover:opacity-100" onClick={edit} aria-label={EDIT_TITLE} title={EDIT_TITLE}>
+        <button type="button" className="text-zinc-600 opacity-0 transition-opacity hover:text-zinc-300 focus-visible:opacity-100 group-hover:opacity-100" onClick={edit} aria-label={EDIT_TITLE} title={EDIT_TITLE}>
           <Pencil size={11} />
         </button>
       )}
@@ -397,12 +401,36 @@ function VariantValue({ value, label, note, edit }: { value: string; label: stri
   );
 }
 
-const DeviceRow = memo(function DeviceRow({
+/** Заголовок группы строк одного типа СИ: ГРСИ, тип, производитель, решение по типу и выбор для ИИ-разметки. */
+const TypeHeader = memo(function TypeHeader({
   row,
   checked,
   showManufacturer,
-  canEdit,
   onToggle,
+}: {
+  row: MarketDeviceRow;
+  checked: boolean;
+  showManufacturer: boolean;
+  onToggle: (typeId: number) => void;
+}) {
+  return (
+    <tr className="border-t border-white/[0.08] bg-white/[0.025]">
+      <td colSpan={COLUMNS} className="px-4 py-1.5">
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <input type="checkbox" className="accent-indigo-500" checked={checked} onChange={() => onToggle(row.type_id)} aria-label={`Выбрать тип ${row.mit_number}`} />
+          <span className="font-mono text-zinc-200">{row.mit_number}</span>
+          <span className="truncate text-zinc-300">{row.notation}</span>
+          {showManufacturer && <span className="truncate text-zinc-500">· {row.manufacturer ?? "производитель не указан"}</span>}
+          <Chip size="sm" color={REVIEW_COLOR[row.review_status]}>{REVIEW_LABEL[row.review_status]}</Chip>
+        </label>
+      </td>
+    </tr>
+  );
+});
+
+const DeviceRow = memo(function DeviceRow({
+  row,
+  canEdit,
   onEdit,
   onToggleEdit,
   onDone,
@@ -410,10 +438,7 @@ const DeviceRow = memo(function DeviceRow({
   onEditValue,
 }: {
   row: MarketDeviceRow;
-  checked: boolean;
-  showManufacturer: boolean;
   canEdit: boolean;
-  onToggle: (typeId: number) => void;
   onEdit: (key: string) => void;
   onToggleEdit: (key: string) => void;
   onDone: (message: string) => void;
@@ -432,7 +457,7 @@ const DeviceRow = memo(function DeviceRow({
     mod ? (
       <AttributeCell modificationId={mod.id} field={field} value={value} metadata={mod.attributes[field]} canEdit={canEdit} onEdit={() => onEdit(row.key)} onDone={onDone} onError={onError} />
     ) : (
-      <div className="min-w-[7rem] px-1.5 py-1 text-zinc-500">{value}</div>
+      <div className="px-1.5 py-0.5 text-zinc-500"><CellValue value={value} /></div>
     );
   // Значение от модификации: карандаш открывает то же окно правки, что у значений обозначения.
   const inherited = (field: EditField, value: string) => {
@@ -440,41 +465,31 @@ const DeviceRow = memo(function DeviceRow({
     return mod && mod.attributes[field] ? (
       <AttributeCell modificationId={mod.id} field={field} value={value} metadata={mod.attributes[field]} canEdit={canEdit} onEdit={edit ?? (() => onEdit(row.key))} onDone={onDone} onError={onError} editTitle={EDIT_TITLE} />
     ) : (
-      <VariantValue value={value} label={mod ? "модификация" : ""} edit={edit} />
+      <VariantValue value={value} label={mod ? "мод." : ""} edit={edit} />
     );
   };
   const yesNo = (value: boolean | null) => (value === null ? "нет данных" : value ? "да" : "нет");
   const design = row.design === null ? "нет данных" : DESIGN_LABEL[row.design] ?? row.design;
   return (
-    <tr className={`border-t border-white/[0.05] ${row.excluded_reason ? "text-zinc-500" : "text-zinc-300"}`}>
-      <td className="px-2 py-3">
-        <input type="checkbox" className="accent-indigo-500" checked={checked} onChange={() => onToggle(row.type_id)} aria-label={`Выбрать ${row.mit_number}`} />
-      </td>
-      <td className="px-4 py-3">
-        <div className="whitespace-nowrap font-mono text-zinc-200">{row.mit_number}</div>
-        <div className="text-zinc-500">{row.notation}</div>
-        {showManufacturer && <div className="text-xs text-zinc-600">{row.manufacturer ?? "производитель не указан"}</div>}
-        <div className="text-xs text-zinc-600">{REVIEW_LABEL[row.review_status]}</div>
-      </td>
-      <td className="min-w-[320px] max-w-[440px] px-4 py-3">
+    <tr className={`border-t border-white/[0.04] align-top hover:bg-white/[0.015] ${row.excluded_reason ? "text-zinc-500" : "text-zinc-300"}`}>
+      <td className="min-w-[240px] max-w-[380px] py-2 pl-10 pr-4">
         {row.raw ? (
-          <div className="break-all font-mono text-zinc-100">{row.raw}</div>
+          <div className="break-words text-zinc-100">{row.raw}</div>
         ) : (
-          <div className="text-zinc-500" title="Модификация заведена в справочнике, но ни одна поверка из Аршина к ней не относится. Отчёт считает только поверки, поэтому эта строка на него не влияет. Если поверки с таким прибором должны быть — привяжите их обозначения к этой модификации во вкладке «Разметить».">
-            Поверок этой модификации нет
-            <div className="text-xs text-zinc-600">есть только в справочнике, в Аршине не встречается — на отчёт не влияет</div>
+          <div className="text-zinc-500" title="Модификация заведена в справочнике, но ни одна поверка из Аршина к ней не относится. Отчёт считает только поверки, поэтому эта строка на него не влияет. Если поверки с таким прибором должны быть — привяжите их обозначения к этой модификации в «Задачи → Разметить».">
+            без поверок <span className="text-xs text-zinc-600">— на отчёт не влияет</span>
           </div>
         )}
-        <div className="text-xs text-zinc-500">{mod ? `модификация: ${mod.name}` : "не привязано к модификации"}</div>
+        <div className="text-xs text-zinc-500">{mod ? mod.name : <span className="text-amber-300/80">не привязано к модификации</span>}</div>
         {row.excluded_reason && <div className="text-xs text-amber-300/80">не в отчёте: {row.excluded_reason}</div>}
       </td>
-      <td className="px-4 py-3">
+      <td className="px-3 py-2">
         {row.phase_by_variant ? <VariantValue value={row.phase ?? "нет данных"} label="по коду" note={row.phase_note} /> : cell("phase", row.phase ?? "нет данных")}
       </td>
-      <td className="px-4 py-3">
+      <td className="px-3 py-2">
         {row.design_by_variant ? <VariantValue value={design} label="по коду" note={row.design_note} /> : cell("design", design)}
       </td>
-      <td className="px-4 py-3">
+      <td className="px-3 py-2">
         {row.interface_by_variant ? (
           <VariantValue value={row.interface ?? "нет данных"} label={row.interface_source === "manual" ? "вручную" : "по коду"} note={row.interface_note} edit={editVariant("interface")} />
         ) : (
@@ -486,20 +501,18 @@ const DeviceRow = memo(function DeviceRow({
           </div>
         )}
       </td>
-      <td className="px-4 py-3">{cell("mpi_years", mod?.mpi_years == null ? "нет данных" : `${mod.mpi_years} лет`)}</td>
-      <td className="px-4 py-3">
+      <td className="px-3 py-2">{cell("mpi_years", mod?.mpi_years == null ? "нет данных" : `${mod.mpi_years} лет`)}</td>
+      <td className="px-3 py-2">
         {row.smart_by_variant ? (
           <VariantValue value={yesNo(row.smart_890)} label={row.variant_smart_source === "manual" ? "вручную" : "по коду"} note={row.variant_smart_note} edit={editVariant("smart_890")} />
         ) : (
           inherited("smart_890", yesNo(row.smart_890))
         )}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums">{fmt(row.count)}</td>
-      <td className="px-4 py-3">
+      <td className="px-3 py-2.5 text-right tabular-nums text-zinc-400">{fmt(row.count)}</td>
+      <td className="px-2 py-1.5">
         {mod && (
-          <button type="button" className={`${BUTTON} whitespace-nowrap`} disabled={!canEdit} title={canEdit ? `Изменить модификацию «${mod.name}»` : NO_RIGHT} onClick={() => onToggleEdit(row.key)}>
-            <Pencil size={12} /> Изменить
-          </button>
+          <Button size="sm" variant="ghost" iconOnly icon={Pencil} disabled={!canEdit} title={canEdit ? `Изменить модификацию «${mod.name}»` : NO_RIGHT} aria-label={`Изменить модификацию «${mod.name}»`} onClick={() => onToggleEdit(row.key)} />
         )}
       </td>
     </tr>

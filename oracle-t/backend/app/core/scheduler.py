@@ -447,8 +447,18 @@ def _run_meter_market_job() -> None:
         from app.db.session import SessionLocal
         from app.services import meter_market_markup
 
+        from app.services import meter_market_proposals as proposals
+
+        # Песочница (раздел 161): пустое заполняется сразу, перезапись заполненного ждёт аналитика в предпросмотре.
         with SessionLocal() as session:
-            stats = meter_market_markup.run(session, since=datetime.now(timezone.utc) - timedelta(days=3), cell_mode=True)
+            run = proposals.start_run(session, kind="nightly", label="Ночная разметка новых написаний", user_id=None)
+            session.commit()
+            stats = meter_market_markup.run(
+                session, since=datetime.now(timezone.utc) - timedelta(days=3), cell_mode=True,
+                preview_run_id=run.id, auto_fill=True,
+            )
+            proposals.finish_run(session, run.id, stats=stats)
+            session.commit()
         if stats.get("mapped") or stats.get("created"):
             logger.info(f"Рынок ПУ, разметка ИИ: {stats}")
     except Exception as exc:  # noqa: BLE001

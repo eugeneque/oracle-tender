@@ -401,6 +401,23 @@ def test_devices_one_row_per_arshin_spelling_with_its_own_attributes(db_session)
     assert [item["variant_id"] for item in found["items"]] == [gsm.id]
 
 
+
+def _wait_job(client, token, key, timeout=10.0):
+    """Дождаться конца фоновой задачи справочника — по времени, а не числом опросов.
+
+    С предпросмотром (раздел 161) каждый тип размечается в песочнице со слепками до/после; под нагрузкой
+    полного прогона 50 опросов подряд кончались раньше задачи, и тест падал через раз.
+    """
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {token}"}).json()
+        job = next(item for item in jobs if item["key"] == key)
+        if job["state"] != "running" or time.monotonic() > deadline:
+            return job
+        time.sleep(0.05)
+
 def test_selected_types_markup_route_processes_only_requested_ids(client, admin_token, monkeypatch):
     from app.db.session import SessionLocal
     from app.services import meter_market_markup
@@ -425,11 +442,7 @@ def test_selected_types_markup_route_processes_only_requested_ids(client, admin_
         )
         assert response.status_code == 200, response.text
         key = response.json()["job"]
-        for _ in range(50):
-            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
-            job = next(item for item in jobs if item["key"] == key)
-            if job["state"] != "running":
-                break
+        job = _wait_job(client, admin_token, key)
         assert job["state"] == "done", job
         assert job["result"]["script"] == 2 and job["result"]["corrected"] == 2
         assert called == [mit_number]
@@ -486,11 +499,7 @@ def test_batch_markup_error_contains_partial_result_and_progress(client, admin_t
         )
         assert response.status_code == 200, response.text
         key = response.json()["job"]
-        for _ in range(50):
-            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
-            job = next(item for item in jobs if item["key"] == key)
-            if job["state"] != "running":
-                break
+        job = _wait_job(client, admin_token, key)
         assert job["state"] == "error", job
         assert job["result"]["types"] == 1 and job["result"]["script"] == 3
         assert job["progress"]["current"] == 1 and job["progress"]["total"] == 2
@@ -530,11 +539,7 @@ def test_full_markup_only_selects_types_with_missing_attributes(client, admin_to
         )
         assert response.status_code == 200, response.text
         key = response.json()["job"]
-        for _ in range(50):
-            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
-            job = next(item for item in jobs if item["key"] == key)
-            if job["state"] != "running":
-                break
+        job = _wait_job(client, admin_token, key)
         assert job["state"] == "done", job
         assert called == [missing_mit]
     finally:
@@ -579,11 +584,7 @@ def test_batch_markup_is_scoped_to_selected_manufacturer(client, admin_token, mo
         assert response.status_code == 200, response.text
         assert response.json()["types"] == 2
         key = response.json()["job"]
-        for _ in range(50):
-            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
-            job = next(item for item in jobs if item["key"] == key)
-            if job["state"] != "running":
-                break
+        job = _wait_job(client, admin_token, key)
         assert job["state"] == "done", job
         assert set(called) == expected
     finally:
@@ -618,11 +619,7 @@ def test_missing_description_is_data_gap_not_ai_error(client, admin_token, monke
             headers={"Authorization": f"Bearer {admin_token}"},
         )
         key = response.json()["job"]
-        for _ in range(50):
-            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
-            job = next(item for item in jobs if item["key"] == key)
-            if job["state"] != "running":
-                break
+        job = _wait_job(client, admin_token, key)
         assert job["state"] == "done", job
         assert job["result"]["without_description"] == 1
         assert job["result"]["failed"] == 0 and job["result"]["errors"] == []
@@ -659,11 +656,7 @@ def test_cancel_batch_markup_stops_with_partial_result(client, admin_token, monk
         key = response.json()["job"]
         cancelled = client.post(f"/meter-market/catalog-jobs/{key}/cancel", headers={"Authorization": f"Bearer {admin_token}"})
         assert cancelled.status_code == 200, cancelled.text
-        for _ in range(50):
-            jobs = client.get("/meter-market/catalog-jobs", headers={"Authorization": f"Bearer {admin_token}"}).json()
-            job = next(item for item in jobs if item["key"] == key)
-            if job["state"] != "running":
-                break
+        job = _wait_job(client, admin_token, key)
         assert job["state"] == "error" and job["error"] == "Остановлено пользователем"
         assert job["result"]["types"] <= 1
         assert len(called) <= 1

@@ -17,6 +17,13 @@ class EditReason(BaseModel):
 REASON_FIELDS = {"reason", "reason_kind"}
 
 
+class ProposalDecisionIn(EditReason):
+    """Решение по предложениям автозаполнения (раздел 161): отклонение — с причиной."""
+
+    accept: list[int] = Field(default_factory=list, max_length=20000)
+    reject: list[int] = Field(default_factory=list, max_length=20000)
+
+
 class VariantMapIn(EditReason):
     modification_id: int | None = None
     # Свести туда же неразмеченные написания того же типа с тем же ключом нормализации.

@@ -132,7 +132,7 @@ def log_ai_event(
 
 def _write(db, parts, error_text, action, result, level, user_id, job_id) -> None:
     parts = list(parts)
-    with Session(bind=db.get_bind(), join_transaction_mode="create_savepoint") as session:
+    with Session(bind=db.info.get("outside_bind") or db.get_bind(), join_transaction_mode="create_savepoint") as session:
         if session.get_bind().dialect.name == "postgresql":
             session.execute(text("SET LOCAL lock_timeout = '2s'"))
         job = session.get(BackgroundJob, job_id) if job_id else None

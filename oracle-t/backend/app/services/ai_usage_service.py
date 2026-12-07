@@ -220,7 +220,7 @@ def record_call(
     if cost is None and provider == "yandex" and not estimated:
         cost = yandex_cost(prompt_tokens + completion_tokens, datetime.now(MOSCOW_TZ).date())
     try:
-        with Session(bind=db.get_bind(), join_transaction_mode="create_savepoint") as session:
+        with Session(bind=db.info.get("outside_bind") or db.get_bind(), join_transaction_mode="create_savepoint") as session:
             job_id = current_job_id()
             job = session.get(BackgroundJob, job_id) if job_id else None
             session.add(

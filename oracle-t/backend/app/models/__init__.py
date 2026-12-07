@@ -52,6 +52,8 @@ from app.models.log import Log
 from app.models.meter_market import (
     MeterMarketCodeEntry,
     MeterMarketEdit,
+    MeterMarketMarkupRun,
+    MeterMarketProposal,
     MeterMarketGroup,
     MeterMarketGroupMember,
     MeterMarketLoad,
@@ -123,6 +125,8 @@ __all__ = [
     "MeterMarketLoad",
     "MeterMarketManufacturer",
     "MeterMarketEdit",
+    "MeterMarketMarkupRun",
+    "MeterMarketProposal",
     "MeterMarketModification",
     "MeterMarketOrg",
     "MeterMarketScoreThreshold",

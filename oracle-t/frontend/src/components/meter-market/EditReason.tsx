@@ -22,11 +22,14 @@ export function ReasonFields({
   onChange,
   required,
   hint,
+  compact = false,
 }: {
   value: EditReasonValue;
   onChange: (value: EditReasonValue) => void;
   required: boolean;
   hint?: string;
+  /** Внутри плотного окна (предпросмотр): поле в две строки. */
+  compact?: boolean;
 }) {
   return (
     <section className="space-y-2">
@@ -51,7 +54,7 @@ export function ReasonFields({
       </div>
       <textarea
         className="block w-full resize-y rounded-md border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-indigo-500/60 focus:outline-none"
-        rows={3}
+        rows={compact ? 2 : 3}
         placeholder="Например: «по РЭ код G4 — это NB-IoT, а не GSM» или «поверитель не дописал D, прибор в РПП»"
         value={value.reason}
         onChange={(e) => onChange({ ...value, reason: e.target.value })}

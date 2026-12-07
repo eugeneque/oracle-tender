@@ -30,6 +30,7 @@ from app.schemas.meter_market import (
     TypeCreateIn,
     TypeIn,
     EditReason,
+    ProposalDecisionIn,
     REASON_FIELDS,
     TypeSmartIn,
     TypesMarkupIn,
@@ -40,6 +41,7 @@ from app.schemas.meter_market import (
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_dictionary as dictionary
 from app.services import meter_market_edits as edits
+from app.services import meter_market_proposals as proposals
 from app.services import meter_market_explain as explain
 from app.services import meter_market_report as report
 from app.services.audit import log_action
@@ -323,17 +325,21 @@ def post_remap(db: Session = Depends(get_db), user: User = Depends(require_analy
     """Пересвести неразмеченные написания по всем типам (20.11.2026): после выкладки новых правил
     разметки или правки справочника, без загрузки Excel. Ручная разметка не трогается."""
 
-    changed = dictionary.remap_auto(db)
+    # Предпросмотр (раздел 161): шаблоны работают в песочнице, привязки — предложениями.
+    run = proposals.start_run(db, kind="remap", label="Пересчёт разметки по шаблонам", user_id=user.id)
+    type_ids = list(db.execute(text("SELECT id FROM meter_market_types")).scalars())
+    stats = proposals.preview(db, run.id, type_ids, lambda session: {"remapped": dictionary.remap_auto(session)})
+    proposals.finish_run(db, run.id, stats=stats)
     log_action(
         db,
         component="meter_market",
         action="remap_variants",
         result="success",
-        details=f"пересведено {changed}",
+        details=f"предложено {stats['proposals']}",
         user_id=user.id,
     )
     db.commit()
-    return {"remapped": changed}
+    return {"remapped": stats["remapped"], "run_id": run.id, "proposals": stats["proposals"]}
 
 
 @router.put("/variants/{variant_id}")
@@ -653,6 +659,26 @@ def _job_finish(key: str, *, result: Any = None, error: str | None = None) -> No
     }
 
 
+def _finishing_run(work: Any, run_id: int, key: str) -> Any:
+    """Обёртка фоновой разметки: после неё запуск предпросмотра закрывается с итогом задания (раздел 161)."""
+
+    def wrapped() -> None:
+        try:
+            work()
+        finally:
+            from app.db.session import SessionLocal
+
+            job = _catalog_jobs.get(key) or {}
+            try:
+                with SessionLocal() as session:
+                    proposals.finish_run(session, run_id, stats=job.get("result") or {}, failed=job.get("state") == "error")
+                    session.commit()
+            except Exception as exc:  # noqa: BLE001 - итог запуска не должен ронять поток
+                logger.warning(f"Рынок ПУ: не удалось закрыть запуск предпросмотра {run_id}: {exc}")
+
+    return wrapped
+
+
 @router.get("/catalog-jobs")
 def get_catalog_jobs(_: User = Depends(get_current_user)) -> list[dict[str, Any]]:
     return sorted(_catalog_jobs.values(), key=lambda item: item["key"])
@@ -717,12 +743,14 @@ def post_types_markup(
         raise HTTPException(status_code=409, detail="Пакетная разметка уже идёт — дождитесь её завершения")
     key = f"batch-markup:{uuid.uuid4().hex[:12]}"
     log_action(db, component="meter_market", action="types_markup", result="success", details=scope, user_id=user.id)
+    run_id = proposals.start_run(db, kind="markup", label=f"ИИ-разметка: {scope}", user_id=user.id).id
     db.commit()
 
     def work() -> None:
         from app.services.ai_provider_service import AiNotConfiguredError, AiQuotaExceededError
 
-        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "without_description": 0, "failed": 0, "errors": []}
+        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "without_description": 0,
+                                 "failed": 0, "errors": [], "proposals": 0, "run_id": run_id}
         try:
             with SessionLocal() as session:
                 for index, type_id in enumerate(type_ids, start=1):
@@ -735,10 +763,16 @@ def post_types_markup(
                         if not characteristics.description_text(session, meter_type):
                             characteristics.refresh_description(session, meter_type)
                             session.commit()
-                        stats = meter_market_markup.markup_type(
-                            session, meter_type, recheck=True, include_modifications=True, cell_mode=payload.cell_mode
+                        stats = proposals.preview(
+                            session, run_id, [type_id],
+                            lambda sandbox, tid=type_id: meter_market_markup.markup_type(
+                                sandbox, sandbox.get(MeterMarketType, tid), recheck=True, include_modifications=True,
+                                cell_mode=payload.cell_mode,
+                            ),
                         )
+                        session.commit()
                         total["types"] += 1
+                        total["proposals"] += stats.get("proposals", 0)
                         for field in ("script", "mapped", "created", "corrected", "failed"):
                             total[field] += stats.get(field, 0)
                         logger.info(f"Рынок ПУ, пакетная разметка {meter_type.mit_number}: {stats}")
@@ -768,7 +802,7 @@ def post_types_markup(
             _job_finish(key, error=str(exc))
 
     _job_start(key, f"ИИ-разметка: {scope}", total=len(type_ids))
-    threading.Thread(target=work, name=key, daemon=True).start()
+    threading.Thread(target=_finishing_run(work, run_id, key), name=key, daemon=True).start()
     return {"started": True, "job": key, "types": len(type_ids)}
 
 
@@ -794,6 +828,9 @@ def post_type_markup(
     if type_id in _markup_running:
         raise HTTPException(status_code=409, detail="Расшифровка этого типа уже идёт — дождитесь окончания")
     log_action(db, component="meter_market", action=f"type_markup:{si_type.mit_number}", result="success", user_id=user.id)
+    run_id = proposals.start_run(
+        db, kind="markup", label=f"Разбор {si_type.mit_number} {si_type.notation or ''}".strip(), user_id=user.id
+    ).id
     db.commit()
     key = f"type-markup:{type_id}"
 
@@ -804,9 +841,15 @@ def post_type_markup(
                 if refresh or not characteristics.description_text(session, meter_type):
                     characteristics.refresh_description(session, meter_type)
                     session.commit()
-                stats = meter_market_markup.markup_type(
-                    session, meter_type, recheck=True, include_modifications=True, cell_mode=True
+                stats = proposals.preview(
+                    session, run_id, [type_id],
+                    lambda sandbox: meter_market_markup.markup_type(
+                        sandbox, sandbox.get(MeterMarketType, type_id), recheck=True, include_modifications=True,
+                        cell_mode=True,
+                    ),
                 )
+                session.commit()
+                stats = {**stats, "run_id": run_id}
             logger.info(f"Рынок ПУ, расшифровка {si_type.mit_number}: {stats}")
             _job_finish(key, result=stats)
         except Exception as exc:  # noqa: BLE001 - фоновый поток: ошибка видна и в справочнике
@@ -817,7 +860,7 @@ def post_type_markup(
 
     _markup_running.add(type_id)
     _job_start(key, f"Разбор {si_type.mit_number} {si_type.notation or ''}")
-    threading.Thread(target=work, name=f"meter-markup-{type_id}", daemon=True).start()
+    threading.Thread(target=_finishing_run(work, run_id, key), name=f"meter-markup-{type_id}", daemon=True).start()
     return {"started": True, "job": key}
 
 
@@ -873,10 +916,12 @@ def post_manufacturer_markup(
         {"m": manufacturer_id},
     ).all()]
     log_action(db, component="meter_market", action=f"manufacturer_markup:{manufacturer_id}", result="success", user_id=user.id)
+    run_id = proposals.start_run(db, kind="markup", label=f"Разбор приборов {manufacturer.name}", user_id=user.id).id
     db.commit()
 
     def work() -> None:
-        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "without_description": 0, "failed": 0, "errors": []}
+        total: dict[str, Any] = {"types": 0, "script": 0, "mapped": 0, "created": 0, "corrected": 0, "without_description": 0,
+                                 "failed": 0, "errors": [], "proposals": 0, "run_id": run_id}
         try:
             with SessionLocal() as session:
                 for type_id in type_ids:
@@ -885,10 +930,16 @@ def post_manufacturer_markup(
                         if not characteristics.description_text(session, meter_type):
                             characteristics.refresh_description(session, meter_type)
                             session.commit()
-                        stats = meter_market_markup.markup_type(
-                            session, meter_type, recheck=True, include_modifications=True, cell_mode=True
+                        stats = proposals.preview(
+                            session, run_id, [type_id],
+                            lambda sandbox, tid=type_id: meter_market_markup.markup_type(
+                                sandbox, sandbox.get(MeterMarketType, tid), recheck=True, include_modifications=True,
+                                cell_mode=True,
+                            ),
                         )
+                        session.commit()
                         total["types"] += 1
+                        total["proposals"] += stats.get("proposals", 0)
                         for field in ("script", "mapped", "created", "corrected", "failed"):
                             total[field] += stats.get(field, 0)
                     except characteristics.DescriptionUnavailableError as exc:
@@ -904,7 +955,7 @@ def post_manufacturer_markup(
             _job_finish(key, error=str(exc))
 
     _job_start(key, f"Разбор приборов {manufacturer.name}")
-    threading.Thread(target=work, name=f"meter-manufacturer-markup-{manufacturer_id}", daemon=True).start()
+    threading.Thread(target=_finishing_run(work, run_id, key), name=f"meter-manufacturer-markup-{manufacturer_id}", daemon=True).start()
     return {"started": True, "job": key}
 
 
@@ -1050,6 +1101,42 @@ def reject_modification_attribute(
     user: User = Depends(require_analytics),
 ) -> dict[str, Any]:
     return _attribute_action(modification_id, field_name, "reject", db, user, payload)
+
+
+@router.get("/proposals/summary")
+def get_proposals_summary(db: Session = Depends(get_db), _: User = Depends(get_current_user)) -> dict[str, Any]:
+    """Сколько предложений автозаполнения ждут решения и из каких запусков (раздел 161)."""
+
+    return proposals.summary(db)
+
+
+@router.get("/proposals")
+def get_proposals(
+    run_id: int | None = None,
+    type_id: int | None = None,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    """«Предпросмотр исправлений»: что было → что станет, по типам и модификациям."""
+
+    return proposals.listing(db, run_id=run_id, type_id=type_id)
+
+
+@router.post("/proposals/decide")
+def post_proposals_decide(
+    payload: ProposalDecisionIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+) -> dict[str, Any]:
+    """Принять/отклонить предложения. Ручное значение аналитика главнее: совпало — «ИИ прав», иначе её значение
+    остаётся, а предложение забывается."""
+
+    result = proposals.decide(
+        db, accept=payload.accept, reject=payload.reject, user_id=user.id, reason=payload.reason,
+        reason_kind=payload.reason_kind,
+    )
+    log_action(db, component="meter_market", action="proposals_decide", result="success",
+               details=", ".join(f"{k} {v}" for k, v in result.items() if v), user_id=user.id)
+    db.commit()
+    return result
 
 
 @router.get("/edit-reasons")

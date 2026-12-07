@@ -172,11 +172,19 @@ export function BarList({
       {rows.map((row) => {
         const dim = selected !== null && selected !== row.key;
         return (
-          <button
-            type="button"
+          // Строка — не <button>: внутри неё кнопка детализации числа, а кнопка в кнопке недопустима в HTML.
+          <div
+            role="button"
+            tabIndex={0}
+            aria-pressed={selected === row.key}
             key={row.key}
             onClick={() => onSelect(selected === row.key ? null : row.key)}
-            className={`grid w-full grid-cols-[minmax(0,11rem)_1fr_4.5rem] items-center gap-3 rounded-md px-2 py-1 text-left text-xs transition-colors ${
+            onKeyDown={(e) => {
+              if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+              e.preventDefault();
+              onSelect(selected === row.key ? null : row.key);
+            }}
+            className={`grid w-full cursor-pointer grid-cols-[minmax(0,11rem)_1fr_4.5rem] items-center gap-3 rounded-md px-2 py-1 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-indigo-400/60 ${
               selected === row.key ? "bg-indigo-500/10" : "hover:bg-white/[0.04]"
             }`}
           >
@@ -196,7 +204,7 @@ export function BarList({
               onClick={onExplain && (() => onExplain(row.key))}
               className="text-right tabular-nums text-zinc-400"
             />
-          </button>
+          </div>
         );
       })}
     </div>

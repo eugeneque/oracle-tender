@@ -822,9 +822,14 @@ def run(
     since: datetime | None = None,
     recheck: bool = False,
     cell_mode: bool = False,
+    preview_run_id: int | None = None,
+    auto_fill: bool = False,
 ) -> dict[str, int]:
     """Размечает неразмеченные написания типов отчёта (или только `mit_numbers`; `since` — только
-    новые написания, так зовёт ночное задание; `recheck` — расшифровать заново и привязанные)."""
+    новые написания, так зовёт ночное задание; `recheck` — расшифровать заново и привязанные).
+
+    `preview_run_id` — каждый тип в песочнице, итог — предложения запуска (раздел 161); `auto_fill` — пустое
+    заполнить сразу, перезапись оставить на предпросмотр (ночное задание)."""
 
     query = select(MeterMarketType).where(MeterMarketType.in_report.is_(True))
     if mit_numbers:
@@ -845,14 +850,30 @@ def run(
             continue
         total["types"] += 1
         try:
-            done = markup_type(db, meter_type, min_count=min_count, since=since, recheck=recheck, cell_mode=cell_mode)
+            if preview_run_id is not None:
+                from app.services import meter_market_proposals as proposals
+
+                type_id = meter_type.id
+                done = proposals.preview(
+                    db,
+                    preview_run_id,
+                    [type_id],
+                    lambda session: markup_type(
+                        session, session.get(MeterMarketType, type_id), min_count=min_count, since=since,
+                        recheck=recheck, cell_mode=cell_mode,
+                    ),
+                    auto_fill=auto_fill,
+                )
+                db.commit()
+            else:
+                done = markup_type(db, meter_type, min_count=min_count, since=since, recheck=recheck, cell_mode=cell_mode)
         except (AiNotConfiguredError, AiQuotaExceededError) as exc:
             logger.warning(f"Разметка ИИ остановлена: {exc}")
             total["failed"] += 1
             total["stopped"] = 1
             break
         for key, value in done.items():
-            total[key] += value
+            total[key] = total.get(key, 0) + value
         if done.get("stopped"):
             total["stopped"] = 1
             break

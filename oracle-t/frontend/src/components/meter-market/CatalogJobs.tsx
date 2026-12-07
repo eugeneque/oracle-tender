@@ -17,7 +17,7 @@ function summary(job: MarketCatalogJob): string {
   if (job.state === "error") return job.error ?? "Ошибка";
   const parts = [
     ["типов", result.types],
-    ["заполнено ИИ", result.corrected],
+    ["предложений на проверку", result.proposals],
     ["без описания", result.without_description],
     ["ошибок", result.failed],
   ].filter(([, value]) => typeof value === "number").map(([label, value]) => `${label} ${String(value)}`);

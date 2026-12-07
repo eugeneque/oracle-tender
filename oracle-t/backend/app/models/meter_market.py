@@ -475,3 +475,63 @@ class MeterMarketEdit(Base):
     # Обозначение, модификация, тип, производитель, поверок — чтобы пример читался без базы.
     context: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
 
+
+
+class MeterMarketMarkupRun(Base):
+    """Запуск автозаполнения в режиме предпросмотра (07.12.2026, раздел 161): итог — предложения, а не правки."""
+
+    __tablename__ = "meter_market_markup_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    user_id: Mapped[object | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # markup — ИИ-разметка; remap — «Пересчитать разметку» шаблонами; nightly — ночная разметка новых написаний.
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    state: Mapped[str] = mapped_column(String(12), nullable=False, default="running")  # running | ready | failed
+    stats: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class MeterMarketProposal(Base):
+    """Одно предложенное автозаполнением изменение справочника (раздел 161).
+
+    `kind`: `mod_field` — поле модификации (`target_id`, `field`); `mod_new` — новая модификация (`new_key`,
+    значения — в `new_value`); `mapping` — привязка написания `target_id` к модификации (`meta.target_id` или
+    новой `meta.target_key`); `variant_field` — поле написания. Статус: pending → accepted | rejected | agreed
+    (аналитик уже поставила то же) | superseded (аналитик поставила другое — её значение остаётся, предложение
+    забывается) | replaced (новый запуск предложил своё)."""
+
+    __tablename__ = "meter_market_proposals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("meter_market_markup_runs.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    type_id: Mapped[int] = mapped_column(ForeignKey("meter_market_types.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    target_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    new_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    field: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Обозначение или имя модификации — чтобы строка читалась без базы.
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    old_value: Mapped[object | None] = mapped_column(JSONB, nullable=True)
+    new_value: Mapped[object | None] = mapped_column(JSONB, nullable=True)
+    old_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    meta: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    # Поверок за написанием или модификацией — порядок в окне и вес в отчёте.
+    weight: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(12), nullable=False, default="pending")
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_by: Mapped[object | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reason_kind: Mapped[str | None] = mapped_column(String(20), nullable=True)

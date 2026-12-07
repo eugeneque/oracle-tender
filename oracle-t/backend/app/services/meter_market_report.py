@@ -264,6 +264,10 @@ def status(db: Session) -> dict[str, Any]:
                 "WHERE t.in_report AND v.modification_id IS NULL"
             )
         ).scalar(),
+        # Предложения автозаполнения, ждущие решения аналитика (раздел 161).
+        "proposals_pending": db.execute(
+            text("SELECT count(*) FROM meter_market_proposals WHERE status = 'pending'")
+        ).scalar(),
         "thresholds": [{"year": y, "min_score": s} for y, s in thresholds(db)],
     }
 
