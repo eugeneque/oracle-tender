@@ -205,7 +205,8 @@ def match_profile(
 
     Принимает и профиль (`RelevanceProfile`), и прежнюю группу (`SearchKeywordGroup`) — поля у
     них одинаковые. Порядок: исключения — слова — код ОКПД2. Слова и код сочетаются по
-    `okpd2_mode`: `narrow` — нужно и то и другое из заданного, `either` — достаточно одного
+    `okpd2_mode`: `narrow` — нужно и то и другое из заданного (кода у закупки нет — решают слова),
+    `either` — достаточно одного
     (так работали группы системного профиля: код товара ловит безликое «Поставка
     оборудования»).
 
@@ -232,10 +233,14 @@ def match_profile(
 
     codes = profile.okpd2_codes or []
     code_hit: bool | None = None
-    if codes:
-        code_hit = bool(okpd2_code) and any(
-            okpd2_service.covers(code, okpd2_code) for code in codes
-        )
+    if codes and okpd2_code:
+        code_hit = any(okpd2_service.covers(code, okpd2_code) for code in codes)
+    elif codes and keyword_hit is None:
+        code_hit = False  # в профиле одни коды, а у закупки кода нет — решать нечем
+    # Код у закупки не известен, а слова в профиле есть — решают слова (08.12.2026, раздел 167): код ОКПД2
+    # приходит почти только из ЕИС и канала Госплан, у ЭТП ГПБ, Сбербанк-АСТ и других площадок его нет.
+    # Раньше «сужение» отбрасывало такие закупки целиком — профиль «трансформаторы + 27.11» с периода
+    # с 01.01 находил закупки лишь с конца сентября. Известный код по-прежнему обязан совпасть.
 
     if keyword_hit is None and code_hit is None:
         return GroupMatch(profile.id, name, False, "в профиле нет ни слов, ни кодов ОКПД2")

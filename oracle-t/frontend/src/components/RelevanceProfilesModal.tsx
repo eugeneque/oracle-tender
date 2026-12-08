@@ -326,7 +326,8 @@ function ProfileEditor({
               <Segmented
                 value={draft.okpd2_mode}
                 options={[
-                  { value: "narrow", label: "нужно и то и другое" },
+                  // 08.12.2026 (раздел 167): у закупки без кода ОКПД2 решают слова — код есть почти только у ЕИС и Госплана.
+                  { value: "narrow", label: "нужно и то и другое (нет кода — по словам)" },
                   { value: "either", label: "достаточно одного" },
                 ]}
                 onChange={(value) => set({ okpd2_mode: value })}

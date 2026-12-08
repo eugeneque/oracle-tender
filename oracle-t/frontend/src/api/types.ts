@@ -2004,7 +2004,7 @@ export interface UserRelevanceProfile {
   exclusion_keywords: string[];
   okpd2_codes: string[];
   match_mode: "any" | "all";
-  /** Как сочетать слова и коды ОКПД2: `narrow` — нужно и то и другое, `either` — достаточно одного. */
+  /** Как сочетать слова и коды ОКПД2: `narrow` — нужно и то и другое (кода нет — по словам), `either` — достаточно одного. */
   okpd2_mode: "narrow" | "either";
   /** Площадки, на которые действует профиль (ключи источников); пусто — на все. */
   source_keys: string[];

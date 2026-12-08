@@ -38,8 +38,9 @@ from app.core.timezones import now_msk
 from app.services.audit import log_action
 from app.services.tender_service import TenderFilters, apply_tender_filters
 
-# Порядок колонок — ровно Приложение D ТЗ, 19 полей. Менять порядок нельзя: заказчик
-# сверяет выгрузку с приложением по позициям, а не по названиям.
+# Порядок колонок — Приложение D ТЗ, 19 полей, плюс «Название конкурса» перед «Тип конкурса»
+# (08.12.2026, решение пользователя: «отсутствует столбец „Название конкурса“, а он нужен, есть только
+# тип»). Номера колонок в коде не пишем — берём по названию (`_col`), чтобы вставка ничего не сдвинула.
 # (заголовок, ширина колонки)
 COLUMNS: list[tuple[str, int]] = [
     ("Статус", 16),
@@ -49,6 +50,7 @@ COLUMNS: list[tuple[str, int]] = [
     ("Месяц", 10),
     ("Сумма", 18),
     ("Валюта", 9),
+    ("Название конкурса", 60),
     ("Тип конкурса", 22),
     ("Способ закупки", 24),
     ("Организатор", 40),
@@ -84,6 +86,15 @@ EXTRA_COLUMNS: list[tuple[str, int]] = [
     ("ИНН победителя", 14),
     ("Цена победителя", 18),
 ]
+
+def _col(title: str) -> int:
+    """Номер колонки (с 1) по заголовку."""
+
+    return [t for t, _ in COLUMNS + EXTRA_COLUMNS].index(title) + 1
+
+
+# Длинный текст — с переносом строк.
+_WRAPPED = frozenset(_col(t) for t in ("Название конкурса", "Организатор", "Комментарий"))
 
 # Номер колонки итоговой AI-оценки — по ней идёт условное форматирование (раздел 5.7 ТЗ).
 AI_SCORE_COLUMN = len(COLUMNS) + 1
@@ -225,6 +236,7 @@ def _tender_row(
         _month_label(tender.publish_date),
         float(tender.price) if tender.price is not None else None,
         tender.currency,
+        tender.title,
         TENDER_TYPE_LABELS.get(tender.tender_type or "", tender.tender_type),
         tender.procurement_method,
         tender.organizer_name or tender.customer_name,
@@ -370,13 +382,13 @@ def build_tenders_workbook(
         for index, value in enumerate(values, start=1):
             cell = sheet.cell(row=row_number, column=index, value=value)
             cell.border = _BORDER
-            cell.alignment = Alignment(vertical="top", wrap_text=index in (10, 19))
+            cell.alignment = Alignment(vertical="top", wrap_text=index in _WRAPPED)
 
         # Даты и деньги — форматами ячеек, а не строками: иначе в Excel по ним нельзя ни
         # отсортировать, ни посчитать итог.
-        sheet.cell(row=row_number, column=2).number_format = "DD.MM.YYYY HH:MM"
-        sheet.cell(row=row_number, column=3).number_format = "DD.MM.YYYY HH:MM"
-        sheet.cell(row=row_number, column=6).number_format = "# ##0.00"
+        sheet.cell(row=row_number, column=_col("Начало приёма заявок")).number_format = "DD.MM.YYYY HH:MM"
+        sheet.cell(row=row_number, column=_col("Окончание приёма заявок")).number_format = "DD.MM.YYYY HH:MM"
+        sheet.cell(row=row_number, column=_col("Сумма")).number_format = "# ##0.00"
         sheet.cell(row=row_number, column=AI_SCORE_COLUMN).number_format = "0.0"
         sheet.cell(row=row_number, column=WIN_PERCENTAGE_COLUMN).number_format = "0.0"
         for column in (*PRICE_VAT_COLUMNS, WINNER_PRICE_COLUMN):
@@ -384,7 +396,7 @@ def build_tenders_workbook(
 
         # Гиперссылка на закупку (REQ-5.7-08) — на самой ячейке со ссылкой.
         if tender.source_url:
-            link_cell = sheet.cell(row=row_number, column=17)
+            link_cell = sheet.cell(row=row_number, column=_col("Ссылка"))
             link_cell.hyperlink = tender.source_url
             link_cell.value = "Открыть закупку"
             link_cell.font = Font(color="FF0563C1", underline="single")
@@ -420,7 +432,8 @@ def _apply_conditional_formatting(sheet, *, last_row: int) -> None:
 
     # Осталось дней: меньше 5 — красный, 5-14 — жёлтый. Отрицательные значения (срок вышел)
     # попадают в первое правило и тоже краснеют, что верно по смыслу.
-    days_range = f"D{FIRST_DATA_ROW}:D{last_row}"
+    days_column = get_column_letter(_col("Осталось дней"))
+    days_range = f"{days_column}{FIRST_DATA_ROW}:{days_column}{last_row}"
     sheet.conditional_formatting.add(
         days_range,
         CellIsRule(operator="lessThan", formula=["5"], fill=_FILL_RED, font=_FONT_RED),

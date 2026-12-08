@@ -22,7 +22,8 @@ from app.services.export_service import (
 from app.services.tender_service import TenderFilters
 
 # Заголовки Приложения D в точном порядке — тест сверяет их дословно, потому что заказчик
-# принимает выгрузку по позициям приложения, а не по смыслу названий.
+# принимает выгрузку по позициям приложения, а не по смыслу названий. «Название конкурса» вставлено
+# 08.12.2026 по решению пользователя.
 APPENDIX_D_HEADERS = [
     "Статус",
     "Начало приёма заявок",
@@ -31,6 +32,7 @@ APPENDIX_D_HEADERS = [
     "Месяц",
     "Сумма",
     "Валюта",
+    "Название конкурса",  # 08.12.2026 — по просьбе пользователя, перед типом
     "Тип конкурса",
     "Способ закупки",
     "Организатор",
@@ -162,9 +164,9 @@ def test_export_applies_conditional_formatting(db_session):
     sheet = _sheet(content)
 
     ranges = {str(rng.sqref).split(":")[0][0] for rng in sheet.conditional_formatting}
-    # D — «Осталось дней», T — колонка процента победителя, добавленная после 19 полей.
+    # D — «Осталось дней», U — AI-оценка, первая колонка после 20 полей.
     assert "D" in ranges
-    assert "T" in ranges
+    assert "U" in ranges
 
 
 def test_export_row_values_follow_appendix_d(db_session):
@@ -190,16 +192,17 @@ def test_export_row_values_follow_appendix_d(db_session):
     row = FIRST_DATA_ROW
 
     assert sheet.cell(row, 1).value == "Сбор заявок"
+    assert sheet.cell(row, 8).value == "Поставка приборов учёта"  # название конкурса
     assert sheet.cell(row, 4).value == 3  # осталось дней
     assert sheet.cell(row, 5).value == "апрель"
     assert sheet.cell(row, 6).value == 1234.56
     assert sheet.cell(row, 7).value == "RUB"
-    assert sheet.cell(row, 8).value == "Поставка ИПУ"
-    assert sheet.cell(row, 9).value == "Электронный аукцион"
-    assert sheet.cell(row, 10).value == "ГКУ «Заказчик»"
-    assert sheet.cell(row, 16).value == source.name
-    assert sheet.cell(row, 18).value == "EXPORT-42"
-    assert sheet.cell(row, 19).value == "Закупка счётчиков, подходит по классу точности"
+    assert sheet.cell(row, 9).value == "Поставка ИПУ"
+    assert sheet.cell(row, 10).value == "Электронный аукцион"
+    assert sheet.cell(row, 11).value == "ГКУ «Заказчик»"
+    assert sheet.cell(row, 17).value == source.name
+    assert sheet.cell(row, 19).value == "EXPORT-42"
+    assert sheet.cell(row, 20).value == "Закупка счётчиков, подходит по классу точности"
 
 
 def test_export_link_cell_is_a_hyperlink(db_session):
@@ -209,7 +212,7 @@ def test_export_link_cell_is_a_hyperlink(db_session):
     _make_tender(db_session, source, source_url="https://example.test/purchase/7")
 
     content, _ = build_tenders_workbook(db_session, TenderFilters(source_keys=[source.key]))
-    cell = _sheet(content).cell(FIRST_DATA_ROW, 17)
+    cell = _sheet(content).cell(FIRST_DATA_ROW, 18)
 
     assert cell.hyperlink is not None
     assert cell.hyperlink.target == "https://example.test/purchase/7"
@@ -228,8 +231,8 @@ def test_delivery_region_falls_back_to_organizer_region(db_session):
     content, _ = build_tenders_workbook(db_session, TenderFilters(source_keys=[source.key]))
     sheet = _sheet(content)
 
-    assert sheet.cell(FIRST_DATA_ROW, 12).value == "Краснодарский край"
     assert sheet.cell(FIRST_DATA_ROW, 13).value == "Краснодарский край"
+    assert sheet.cell(FIRST_DATA_ROW, 14).value == "Краснодарский край"
 
 
 def test_responsible_columns_filled_from_dictionary(db_session):
@@ -247,8 +250,8 @@ def test_responsible_columns_filled_from_dictionary(db_session):
     content, _ = build_tenders_workbook(db_session, TenderFilters(source_keys=[source.key]))
     sheet = _sheet(content)
 
-    assert sheet.cell(FIRST_DATA_ROW, 14).value == "Иванов И.И."
-    assert sheet.cell(FIRST_DATA_ROW, 15).value == "Петров П.П."
+    assert sheet.cell(FIRST_DATA_ROW, 15).value == "Иванов И.И."
+    assert sheet.cell(FIRST_DATA_ROW, 16).value == "Петров П.П."
 
 
 def test_export_respects_filters(db_session):

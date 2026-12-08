@@ -73,7 +73,15 @@ def test_keywords_and_okpd2_narrow_each_other():
     # Слова есть, код чужой — не подходит; код свой, слов нет — тоже.
     assert not profile_matches(profile, _T("Счетчики", okpd2_code="27.12.10"))
     assert not profile_matches(profile, _T("Поставка кабеля", okpd2_code="26.51.63.130"))
-    assert not profile_matches(profile, _T("Счетчики", okpd2_code=None))
+    # Кода у закупки нет (у ЭТП ГПБ, Сбербанк-АСТ и др. его почти не бывает) — решают слова (08.12.2026).
+    assert profile_matches(profile, _T("Счетчики", okpd2_code=None))
+    assert not profile_matches(profile, _T("Поставка кабеля", okpd2_code=None))
+
+
+def test_only_codes_without_okpd2_on_tender_do_not_match():
+    """В профиле одни коды, у закупки кода нет — решать нечем, не подходит."""
+
+    assert not profile_matches(_profile(okpd2_codes=["26.51"]), _T("Счетчики", okpd2_code=None))
 
 
 def test_only_okpd2_codes_work_without_keywords():
