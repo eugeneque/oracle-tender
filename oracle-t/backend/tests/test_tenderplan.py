@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 
 from app.adapters.tenderplan import TenderplanAdapter, tenderplan_id
 from app.models.source import FEED_PATTERN, SEPARATE_FEED_SOURCE_TYPES, Source
+from app.models.tender import Tender
 from app.services.tender_service import feed_condition_for, poll_source
 from tests.test_sources import _StubRegistryAdapter, _unique_registry_number
 
@@ -198,3 +199,154 @@ def test_without_keys_adapter_searches_itself():
 
     assert [t.external_id for t in outcome.tenders] == ["tp-518651_1"]
     assert "/api/tenders/v2/getlist" not in adapter.paths
+
+
+class _HistoryTenderplan(_FakeTenderplan):
+    """Выдача по ключам за окно: отдаёт по закупке на окно и запоминает параметры запросов."""
+
+    def __init__(self, keys):
+        super().__init__(keys)
+        self.calls: list[tuple[str, dict, dict | None]] = []
+
+    def _request(self, client, method, path, **kwargs):
+        params = dict(kwargs.get("params") or {})
+        self.calls.append((path, params, kwargs.get("json")))
+        if path == "/api/keys/getall":
+            return self.keys
+        if params.get("page", 0) > 0:
+            return {"tenders": []}
+        if path == "/api/tenders/v2/getlist":
+            start = params["fromPublicationDateTime"]
+            return {"tenders": [{**ITEM_COMMERCIAL, "_id": f"w{start}", "publicationDateTime": start}]}
+        # Архив без ключей: две закупки — свежая и старше начала периода.
+        if params.get("set") == "closed":
+            return {
+                "count": 2,
+                "tenders": [
+                    {**ITEM_COMMERCIAL, "_id": "fresh", "publicationDateTime": self.fresh_ms},
+                    {**ITEM_COMMERCIAL, "_id": "old", "publicationDateTime": self.old_ms},
+                ],
+            }
+        return {"count": 1, "tenders": [ITEM_COMMERCIAL]}
+
+
+def test_history_walks_keys_month_by_month():
+    """Догрузка истории (08.12.2026): окна по месяцу с обеими границами даты публикации — один
+    запрос за год упёрся бы в предел страниц."""
+
+    from datetime import date, timedelta
+
+    adapter = _HistoryTenderplan(keys=[{"_id": "k1"}])
+    windows = []
+    date_from = date.today() - timedelta(days=100)
+    outcome = adapter.list_history(date_from, on_window=lambda a, b, n: windows.append((a, b, n)))
+
+    getlist = [params for path, params, _ in adapter.calls if path == "/api/tenders/v2/getlist" and params["page"] == 0]
+    assert len(getlist) == 4  # 100 дней — четыре окна по 31 дню
+    assert all("toPublicationDateTime" in params for params in getlist)
+    # Окна стыкуются: конец одного — начало следующего.
+    for prev, nxt in zip(getlist, getlist[1:]):
+        assert prev["toPublicationDateTime"] == nxt["fromPublicationDateTime"]
+    first = datetime.fromtimestamp(getlist[0]["fromPublicationDateTime"] / 1000, tz=timezone.utc)
+    assert first.date() == date_from
+    assert windows[0][0] == date_from and windows[-1][1] == date.today()
+    assert len(outcome.tenders) == 4
+    assert "/api/search/v2/list" not in [path for path, _, _ in adapter.calls]
+
+
+def test_history_without_keys_reads_archive_until_period_start():
+    """Без ключей — свой поиск по актуальным и по архиву; архив обрывается на закупках старше
+    начала периода, а сами они не сохраняются."""
+
+    from datetime import date, timedelta
+
+    adapter = _HistoryTenderplan(keys=[])
+    now = datetime.now(timezone.utc)
+    adapter.fresh_ms = int((now - timedelta(days=10)).timestamp() * 1000)
+    adapter.old_ms = int((now - timedelta(days=400)).timestamp() * 1000)
+    outcome = adapter.list_history(date.today() - timedelta(days=60))
+
+    ids = {t.external_id for t in outcome.tenders}
+    assert "tp-fresh" in ids and "tp-old" not in ids
+    closed = [params for path, params, _ in adapter.calls if params.get("set") == "closed"]
+    assert closed and all(params["submissionStartDateTime"] == -1 for params in closed)
+    # Страница архива оказалась не целиком старой — но выдача кончилась на ней (count = 2).
+    assert len(closed) == 1
+
+
+def test_poll_backfills_history_once_then_goes_incremental(monkeypatch):
+    """Раздел 171: сбор сам покрывает период с `history_target()` — без кнопок. Первый опрос
+    проходит историю по месяцам и запоминает `history_from`; следующий — обычный, от прошлого."""
+
+    from app.db.session import SessionLocal
+    from app.services import tender_service
+
+    db = SessionLocal()
+    source = Source(
+        key=f"tp_hist_{uuid.uuid4().hex[:6]}",
+        name="Тендерплан (история)",
+        url="https://tenderplan.ru",
+        type="tenderplan",
+        adapter_key="tenderplan",
+    )
+    db.add(source)
+    db.commit()
+    try:
+        adapter = _HistoryTenderplan(keys=[{"_id": "k1"}])
+        monkeypatch.setattr(tender_service, "get_adapter", lambda *a, **k: adapter)
+        monkeypatch.setattr(
+            "app.services.credentials_service.get_credentials_for_source", lambda *a, **k: []
+        )
+        windows = []
+        first = poll_source(db, source, on_window=lambda a, b, n: windows.append(a))
+        db.refresh(source)
+        target = tender_service.history_target()
+        assert source.history_from == target
+        assert windows[0] == target and len(windows) >= 12
+        assert first.created >= 12
+
+        adapter.calls.clear()
+        poll_source(db, source)
+        getlist = [params for path, params, _ in adapter.calls if path == "/api/tenders/v2/getlist"]
+        assert getlist and all("toPublicationDateTime" not in params for params in getlist)
+    finally:
+        db.rollback()
+        db.execute(Tender.__table__.delete().where(Tender.source_id == source.id))
+        db.delete(source)
+        db.commit()
+        db.close()
+
+
+def test_failed_history_is_retried(monkeypatch):
+    """Без токена история не засчитывается — следующий опрос попробует снова."""
+
+    from app.db.session import SessionLocal
+    from app.services import tender_service
+
+    db = SessionLocal()
+    source = Source(
+        key=f"tp_hist_{uuid.uuid4().hex[:6]}",
+        name="Тендерплан (без токена)",
+        url="https://tenderplan.ru",
+        type="tenderplan",
+        adapter_key="tenderplan",
+    )
+    db.add(source)
+    db.commit()
+    try:
+        adapter = TenderplanAdapter(api_key=None)
+        adapter._ensure_token = lambda: (_ for _ in ()).throw(
+            __import__("app.adapters.tenderplan", fromlist=["x"]).TenderplanNoTokenError("нет токена")
+        )
+        monkeypatch.setattr(tender_service, "get_adapter", lambda *a, **k: adapter)
+        monkeypatch.setattr(
+            "app.services.credentials_service.get_credentials_for_source", lambda *a, **k: []
+        )
+        result = poll_source(db, source)
+        db.refresh(source)
+        assert result.errors == 1 and result.first_error == "нет токена"
+        assert source.history_from is None
+    finally:
+        db.delete(source)
+        db.commit()
+        db.close()

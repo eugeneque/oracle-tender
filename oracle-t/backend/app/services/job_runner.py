@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from loguru import logger
 from sqlalchemy import func, select
@@ -507,15 +507,30 @@ def _run_sources_poll(db: Session, job: BackgroundJob, actor: User | None) -> st
         prefix = f"Опрос {index} из {len(sources)}: {source.name}"
         job.message = f"{prefix}…"
         db.commit()
+        window_note = {"text": ""}
+
+        def window(start: date, end: date, count: int, prefix: str = prefix) -> None:
+            # Первый опрос канала с историей идёт по месяцам (раздел 171) — где он сейчас,
+            # видно в полосе прогресса.
+            window_note["text"] = f", история: дошли до {end:%d.%m.%Y}"
+            job.message = f"{prefix}{window_note['text']}…"
+            db.commit()
 
         def report(processed: int, created: int, updated: int, prefix: str = prefix) -> None:
             # После каждой порции: сколько уже сохранено — интерфейс показывает это в
             # полосе прогресса и тут же перечитывает список.
-            job.message = f"{prefix} — сохранено {processed} (новых {created}, обновлено {updated})"
+            job.message = (
+                f"{prefix}{window_note['text']} — сохранено {processed} "
+                f"(новых {created}, обновлено {updated})"
+            )
             db.commit()
 
         result = poll_source(
-            db, source, actor_id=actor.id if actor else None, on_progress=report
+            db,
+            source,
+            actor_id=actor.id if actor else None,
+            on_progress=report,
+            on_window=window,
         )
         results.append(
             {
@@ -525,6 +540,7 @@ def _run_sources_poll(db: Session, job: BackgroundJob, actor: User | None) -> st
                 "created": result.created,
                 "updated": result.updated,
                 "errors": result.errors,
+                "first_error": result.first_error,
             }
         )
         # JSONB не замечает правку словаря на месте — присваивается новый объект.
@@ -543,6 +559,9 @@ def _run_sources_poll(db: Session, job: BackgroundJob, actor: User | None) -> st
     )
     if errors:
         summary += f", ошибок {errors}"
+        first = next((r["first_error"] for r in results if r.get("first_error")), None)
+        if first:
+            summary += f": {first}"
     return summary
 
 

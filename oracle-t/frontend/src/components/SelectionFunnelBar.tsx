@@ -94,6 +94,7 @@ export function SelectionCounter({
   onClearProfiles,
   onDisableAi,
   onResetFilters,
+  onShowClosed,
   onOpenGuide,
   onEditProfiles,
 }: {
@@ -109,6 +110,8 @@ export function SelectionCounter({
   onClearProfiles?: () => void;
   onDisableAi?: () => void;
   onResetFilters?: () => void;
+  /** Снять галочку «Скрывать закрытые». */
+  onShowClosed?: () => void;
   onOpenGuide: () => void;
   onEditProfiles: () => void;
 }) {
@@ -237,12 +240,23 @@ export function SelectionCounter({
             total={funnel.collected}
             last
             label="Фильтры — в списке"
-            hint="Срок подачи, площадки, цена, регионы, метки"
+            hint={
+              funnel.closed_hidden > 0
+                ? `Из них закрытых (срок подачи истёк, завершены, отменены): ${fmt(funnel.closed_hidden)}`
+                : "Срок подачи, площадки, цена, регионы, метки"
+            }
             value={funnel.shown}
             delta={filtersCut}
             action={
-              filtersCut > 0 && onResetFilters ? (
-                <LinkButton onClick={act(onResetFilters)}>Сбросить фильтры</LinkButton>
+              filtersCut > 0 && (onResetFilters || onShowClosed) ? (
+                <span className="flex flex-wrap gap-1.5">
+                  {funnel.closed_hidden > 0 && onShowClosed && (
+                    <LinkButton onClick={act(onShowClosed)}>Показать закрытые</LinkButton>
+                  )}
+                  {onResetFilters && (
+                    <LinkButton onClick={act(onResetFilters)}>Сбросить фильтры</LinkButton>
+                  )}
+                </span>
               ) : undefined
             }
           />

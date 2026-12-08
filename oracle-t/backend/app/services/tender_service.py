@@ -68,6 +68,8 @@ class SourcePollResult:
     created: int
     updated: int
     errors: int
+    # Текст первой ошибки — в итог задачи (08.12.2026): «ошибок 1» без причины ничего не говорит.
+    first_error: str | None = None
 
 
 def get_source_by_key(db: Session, key: str) -> Source | None:
@@ -303,12 +305,22 @@ def check_pending_ai_relevance(db: Session, *, limit: int = AI_CHECK_AFTER_POLL_
         )
 
 
+def history_target(today: date | None = None) -> date:
+    """С какой даты размещения сбор должен покрывать закупки каналов с историей (08.12.2026):
+    с 1 января прошлого года — отбор «с начала года» и сравнение с прошлым годом работают
+    без пробелов, а год-два истории проходятся за минуты."""
+
+    today = today or date.today()
+    return date(today.year - 1, 1, 1)
+
+
 def poll_source(
     db: Session,
     source: Source,
     *,
     actor_id: uuid.UUID | None = None,
     on_progress: Callable[[int, int, int], None] | None = None,
+    on_window: Callable[[date, date, int], None] | None = None,
 ) -> SourcePollResult:
     """Опрашивает один источник. Ошибка этого источника не должна прерывать опрос
     остальных (раздел 5.1, 5.9 ТЗ) — вызывающий код (планировщик/CLI) может смело звать
@@ -318,6 +330,12 @@ def poll_source(
     вычитывает (правка 17.09.2026): каждая порция коммитится сразу, и новые закупки видны в
     списке ещё до конца опроса, а не после всех 11 000 строк ЭТП ГПБ. `on_progress`
     получает (обработано, создано, обновлено) после каждой порции — для строки прогресса.
+
+    История (08.12.2026, раздел 171): у адаптеров с `list_history` (Тендерплан) опрос сам
+    проходит выдачу с `history_target()`, пока период не покрыт (`source.history_from`), —
+    иначе закупки, размещённые до подключения канала, в базу не попадали, и фильтр по дате их
+    не находил. Без ручных кнопок: покрытие — забота сбора, а не пользователя. `on_window`
+    получает (начало, конец, записей) после каждого месяца истории — для хода задачи.
     """
 
     # Ключевые слова берутся из профиля релевантности (раздел 5.1.1 ТЗ), а не из констант
@@ -379,15 +397,26 @@ def poll_source(
         if on_progress is not None:
             on_progress(processed, created, updated)
 
+    list_history = getattr(adapter, "list_history", None)
+    target = history_target()
+    history_from = (
+        target
+        if list_history is not None and (source.history_from is None or source.history_from > target)
+        else None
+    )
+    action = f"poll_source:{source.key}" if history_from is None else f"history_source:{source.key}"
     adapter.on_batch = save_batch
     try:
-        outcome = adapter.list_new_tenders(since=source.last_polled_at)
+        if history_from is None:
+            outcome = adapter.list_new_tenders(since=source.last_polled_at)
+        else:
+            outcome = list_history(history_from, on_window=on_window)
     except Exception as exc:  # noqa: BLE001 - изоляция сбоя одного источника (раздел 5.1, 5.9 ТЗ)
         logger.exception(f"Опрос источника {source.key} завершился ошибкой")
         log_action(
             db,
             component="scheduler",
-            action=f"poll_source:{source.key}",
+            action=action,
             result="error",
             level=LogLevel.ERROR,
             details=str(exc),
@@ -402,7 +431,9 @@ def poll_source(
             subject=f"Опрос источника «{source.name}» завершился ошибкой",
             details=str(exc),
         )
-        return SourcePollResult(source.key, processed, created, updated, len(errors) + 1)
+        return SourcePollResult(
+            source.key, processed, created, updated, len(errors) + 1, first_error=str(exc)
+        )
     finally:
         adapter.on_batch = None
 
@@ -418,6 +449,10 @@ def poll_source(
     )
 
     source.last_polled_at = datetime.now(timezone.utc)
+    # Период покрыт, только если история прошла без ошибок: без токена или при сбое выдачи
+    # следующий опрос попробует снова, а не решит, что всё уже собрано.
+    if history_from is not None and not errors:
+        source.history_from = history_from
     db.add(source)
     db.flush()
 
@@ -435,21 +470,25 @@ def poll_source(
         except Exception as exc:  # noqa: BLE001 - сбой модели не отменяет успешный сбор
             logger.warning(f"ИИ-отбор после опроса {source.key} не выполнен: {exc}")
 
-    details = f"Найдено {processed}, создано {created}, обновлено {updated}, ошибок {len(errors)}"
+    details = "" if history_from is None else f"История с {history_from:%d.%m.%Y}: "
+    details += f"Найдено {processed}, создано {created}, обновлено {updated}, ошибок {len(errors)}"
     if errors:
         details += "; " + "; ".join(f"{e.external_id or '?'}: {e.message}" for e in errors[:10])
 
     log_action(
         db,
         component="scheduler",
-        action=f"poll_source:{source.key}",
+        action=action,
         result="success" if not errors else "partial_error",
         level=LogLevel.INFO if not errors else LogLevel.WARNING,
         details=details,
         user_id=actor_id,
     )
     db.commit()
-    return SourcePollResult(source.key, processed, created, updated, len(errors))
+    return SourcePollResult(
+        source.key, processed, created, updated, len(errors),
+        first_error=errors[0].message if errors else None,
+    )
 
 
 def list_pollable_sources(db: Session) -> list[Source]:
@@ -1421,6 +1460,14 @@ def selection_funnel(db: Session, filters: TenderFilters) -> dict:
     ai_layer = replace(profiles_layer, hide_ai_rejected=filters.hide_ai_rejected)
     after_ai = count_tenders(db, filters=ai_layer) if filters.hide_ai_rejected else after_profiles
     shown = count_tenders(db, filters=filters)
+    # Сколько из прошедших все слои убрала галочка «Скрывать закрытые» (08.12.2026): закупка
+    # 32616666160 с профилем «с 01.01.2026» «не нашлась», хотя была в базе и в Excel — срок
+    # подачи истёк 04.12, и список её прятал. Без числа это выглядело как сломанный фильтр.
+    closed_hidden = (
+        count_tenders(db, filters=replace(filters, hide_expired=False)) - shown
+        if filters.hide_expired
+        else 0
+    )
     return {
         "collected": collected,
         "after_profiles": after_profiles,
@@ -1432,4 +1479,5 @@ def selection_funnel(db: Session, filters: TenderFilters) -> dict:
         "ai_enabled": filters.hide_ai_rejected,
         "after_ai": after_ai,
         "shown": shown,
+        "closed_hidden": closed_hidden,
     }

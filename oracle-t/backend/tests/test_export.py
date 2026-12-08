@@ -1,11 +1,13 @@
 """Выгрузка тендеров в Excel (раздел 5.7 ТЗ, Приложение D)."""
 
 import io
+import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import openpyxl
+import pytest
 from sqlalchemy import select
 
 from app.models.log import Log
@@ -16,6 +18,7 @@ from app.services.export_service import (
     COLUMNS,
     FIRST_DATA_ROW,
     HEADER_ROW,
+    _col,
     build_tenders_workbook,
     export_tenders,
 )
@@ -201,8 +204,14 @@ def test_export_row_values_follow_appendix_d(db_session):
     assert sheet.cell(row, 10).value == "Электронный аукцион"
     assert sheet.cell(row, 11).value == "ГКУ «Заказчик»"
     assert sheet.cell(row, 17).value == source.name
-    assert sheet.cell(row, 19).value == "EXPORT-42"
+    # «ID сделки» — сделка Bitrix24 (08.12.2026); пока закупку не выгружали — пусто, а номер
+    # закупки — своей колонкой.
+    assert sheet.cell(row, 19).value is None
     assert sheet.cell(row, 20).value == "Закупка счётчиков, подходит по классу точности"
+    assert sheet.cell(row, _col("Номер закупки")).value == "EXPORT-42"
+    assert sheet.cell(row, _col("Дата размещения")).value.date() == date(2026, 4, 10)
+    assert sheet.cell(row, _col("Отбор ИИ")).value == "Не проверено"
+    assert sheet.cell(row, _col("Где нашлась")).value == source.name
 
 
 def test_export_link_cell_is_a_hyperlink(db_session):
@@ -367,3 +376,119 @@ def test_region_responsible_rejects_unknown_region(client, admin_token):
         json={"responsible_name": "Иванов И.И."},
     )
     assert response.status_code == 404
+
+
+@pytest.fixture()
+def shared_client(db_session):
+    """HTTP-клиент на той же откатываемой сессии, что и `db_session`: закупки теста видны API,
+    а после теста исчезают вместе с транзакцией."""
+
+    from fastapi.testclient import TestClient
+
+    from app.db.session import get_db
+    from app.main import app
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    try:
+        with TestClient(app) as test_client:
+            response = test_client.post(
+                "/auth/login",
+                json={
+                    "username": os.environ["BOOTSTRAP_ADMIN_USERNAME"],
+                    "password": os.environ["BOOTSTRAP_ADMIN_PASSWORD"],
+                },
+            )
+            assert response.status_code == 200, response.text
+            test_client.headers.update(_auth_headers(response.json()["access_token"]))
+            yield test_client
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+def test_export_rows_equal_list_for_every_filter(shared_client, db_session):
+    """Excel = список (08.12.2026): выгрузка берёт ту же зависимость фильтров, что и список.
+    Раньше «Только разобранные», «Подобрано ИИ», теги, этапы, AI-оценка и раздел «Завершённые»
+    в файл не доходили — строк было больше, чем на экране, а `marked=finished` давал 422."""
+
+    from app.models.tender_tag import TenderTag, TenderTagLink
+
+    source = _make_source(db_session)
+    now = datetime.now(timezone.utc)
+    rows = [
+        dict(stage="ai_selected", ai_relevant=True, status="collecting_bids", application_end=now + timedelta(days=5), publish_date=date(2026, 1, 15)),
+        dict(stage="under_review", ai_relevant=False, status="evaluation", application_end=now - timedelta(days=4), publish_date=date(2026, 5, 3)),
+        dict(stage="won", ai_relevant=None, status="completed", application_end=now - timedelta(days=40), publish_date=date(2026, 8, 20)),
+        dict(stage="rejected", ai_relevant=True, status="cancelled", application_end=None, publish_date=date(2025, 12, 1)),
+        dict(stage="ai_selected", ai_relevant=None, status=None, application_end=now + timedelta(days=1), publish_date=None, title="Трансформаторы тока"),
+    ]
+    tenders = [_make_tender(db_session, source, **row) for row in rows]
+    tag = TenderTag(name=f"тег-{uuid.uuid4().hex[:4]}")
+    db_session.add(tag)
+    db_session.commit()
+    db_session.add(TenderTagLink(tender_id=tenders[0].id, tag_id=tag.id))
+    db_session.commit()
+
+    base = f"feed=standard&source={source.key}"
+    queries = [
+        "",
+        "hide_expired=true",
+        "hide_expired=true&publish_date_from=2026-01-01",
+        "publish_date_from=2026-01-01&publish_date_to=2026-06-30",
+        "only_ai_selected=true",
+        "hide_ai_rejected=true",
+        "analyzed=true",
+        f"tag={tag.id}",
+        "stage=won&stage=rejected",
+        "tender_status=completed",
+        "marked=finished",
+        "marked=relevant",
+        "search=трансформатор",
+        "ai_score_min=10",
+        "same_day=true",
+    ]
+    client = shared_client
+    totals: dict[str, int] = {}
+    for query in queries:
+        full = f"{base}&{query}" if query else base
+        listed = client.get(f"/tenders?{full}&limit=1")
+        exported = client.get(f"/export/tenders.xlsx?{full}")
+        assert listed.status_code == 200, (query, listed.text)
+        assert exported.status_code == 200, (query, exported.text)
+        assert int(exported.headers["X-Exported-Rows"]) == listed.json()["total"], query
+        totals[query] = listed.json()["total"]
+    # Фильтры действительно сужают (иначе равенство нулей ничего не доказывает).
+    assert totals[""] == 5
+    assert totals["hide_expired=true"] == 2
+    assert totals["marked=finished"] >= 1
+    assert totals[f"tag={tag.id}"] == 1
+    assert totals["search=трансформатор"] == 1
+
+
+def test_export_follows_list_sort(shared_client, db_session):
+    source = _make_source(db_session)
+    now = datetime.now(timezone.utc)
+    _make_tender(db_session, source, external_id="SORT-A", application_end=now + timedelta(days=9))
+    _make_tender(db_session, source, external_id="SORT-B", application_end=now + timedelta(days=2))
+    response = shared_client.get(
+        f"/export/tenders.xlsx?feed=standard&source={source.key}&sort_by=application_end&sort_dir=asc"
+    )
+    sheet = _sheet(response.content)
+    numbers = [sheet.cell(FIRST_DATA_ROW + i, _col("Номер закупки")).value for i in range(2)]
+    assert numbers == ["SORT-B", "SORT-A"]
+
+
+def test_funnel_counts_closed_hidden(shared_client, db_session):
+    """Воронка говорит, сколько спрятала галочка «Скрывать закрытые» (случай 32616666160)."""
+
+    source = _make_source(db_session)
+    now = datetime.now(timezone.utc)
+    _make_tender(db_session, source, application_end=now + timedelta(days=3))
+    _make_tender(db_session, source, application_end=now - timedelta(days=4), status="evaluation")
+    _make_tender(db_session, source, status="completed")
+    response = shared_client.get(
+        f"/tenders/funnel?feed=standard&source={source.key}&hide_expired=true"
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["shown"] == 1
+    assert body["closed_hidden"] == 2

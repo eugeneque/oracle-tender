@@ -2074,6 +2074,8 @@ export interface SelectionFunnel {
   ai_enabled: boolean;
   after_ai: number;
   shown: number;
+  /** Сколько из прошедших все слои спрятала галочка «Скрывать закрытые» (0 — галочка снята). */
+  closed_hidden: number;
 }
 
 export interface RelevanceRecalcResult {

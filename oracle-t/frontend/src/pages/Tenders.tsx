@@ -678,8 +678,15 @@ function buildBoardQuery(
  * отдавать ВСЕ отобранные строки, а не текущую страницу из пятидесяти, — и случайно
  * унаследованный `offset` превратил бы отчёт в обрезок выдачи.
  */
-function buildExportQuery(filters: TendersFilters): string {
-  return buildFilterParams(filters).toString();
+function buildExportQuery(
+  filters: TendersFilters,
+  sort: { key: SortKey; direction: SortDirection },
+): string {
+  // Порядок строк — как в списке (08.12.2026): файл открывают рядом с экраном и сверяют.
+  const params = buildFilterParams(filters);
+  params.set("sort_by", sort.key);
+  params.set("sort_dir", sort.direction);
+  return params.toString();
 }
 
 /** Группа переключателей «выбрано / не выбрано» — компактнее мультиселекта и не прячет
@@ -736,6 +743,7 @@ function FiltersPanel({
   sources,
   regions,
   tags,
+  closedHidden,
   onChange,
   onReset,
 }: {
@@ -743,6 +751,8 @@ function FiltersPanel({
   sources: Source[];
   regions: Region[];
   tags: TenderTag[];
+  /** Сколько закупок спрятала галочка «Скрывать закрытые» (из воронки), `null` — ещё считаем. */
+  closedHidden: number | null;
   onChange: (patch: Partial<TendersFilters>) => void;
   onReset: () => void;
 }) {
@@ -1120,6 +1130,13 @@ function FiltersPanel({
               className="h-4 w-4 rounded border-white/20 bg-white/5 accent-indigo-500"
             />
             Скрывать закрытые: истёкший срок подачи, завершённые и отменённые
+            {/* Число спрятанного (08.12.2026): закупка с истёкшим сроком «не находилась», хотя
+                была в базе и в Excel, — без числа это выглядело как сломанный фильтр. */}
+            {filters.hideExpired && closedHidden !== null && closedHidden > 0 && (
+              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-xs tabular-nums text-zinc-400">
+                скрыто {closedHidden.toLocaleString("ru-RU")}
+              </span>
+            )}
           </label>
           <label
             className="flex items-center gap-2 text-sm text-zinc-300"
@@ -1751,10 +1768,19 @@ export function TendersPage() {
               : loadTenders(filters, sort, offset));
           }
           if (job.status === "success") {
-            setNotice(job.message ?? "Синхронизация завершена");
+            // Итог с ошибками (нет токена, площадка не ответила) — красной плашкой с причиной:
+            // зелёное «ошибок 1» читалось как успех (08.12.2026).
+            // Ошибку ставим после перечитывания списка: удачная загрузка списка сбрасывает
+            // плашку ошибки, и причина пропадала, не успев показаться.
+            const message = job.message ?? "Синхронизация завершена";
+            const failed = /ошибок \d/.test(message);
+            if (!failed) setNotice(message);
             void (activeView === "kanban"
               ? loadBoard(filters, sort)
-              : loadTenders(filters, sort, offset));
+              : loadTenders(filters, sort, offset)
+            ).finally(() => {
+              if (failed) setError(message);
+            });
             void loadFunnel(filters);
           } else if (job.status === "error") {
             setError(`Синхронизация прервана: ${job.message ?? "неизвестная ошибка"}`);
@@ -1773,10 +1799,10 @@ export function TendersPage() {
     setError(null);
     setNotice(null);
     try {
-      const query = buildExportQuery(filters);
+      const query = buildExportQuery(filters, sort);
       const { fileName, rows } = await downloadFile(
         `/export/tenders.xlsx${query ? `?${query}` : ""}`,
-        "sast-tenders.xlsx",
+        "sova-tenders.xlsx",
       );
       setNotice(
         rows === null
@@ -1866,6 +1892,7 @@ export function TendersPage() {
             onExitFavourites={() => updateFilters({ favouritesOnly: false })}
             onClearProfiles={() => updateFilters({ relevanceProfileIds: [] })}
             onDisableAi={() => updateFilters({ hideAiRejected: false })}
+            onShowClosed={() => updateFilters({ hideExpired: false })}
             onResetFilters={() =>
               updateFilters({
                 ...DEFAULT_FILTERS,
@@ -2109,6 +2136,7 @@ export function TendersPage() {
           sources={feed === "standard" ? standardSources : feed === "all" ? sources : []}
           regions={regions}
           tags={tags}
+          closedHidden={funnel?.closed_hidden ?? null}
           onChange={updateFilters}
           onReset={() => updateFilters({ ...DEFAULT_FILTERS, feed })}
         />

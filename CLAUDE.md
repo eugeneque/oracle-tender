@@ -33,7 +33,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - `services/*.py` — вся бизнес-логика (эндпоинты тонкие). Ключевые:
   - `tender_service.py` — `TenderFilters`, `_build_conditions`, список/доска/воронка (`count_tenders`,
     funnel). Список, Kanban, аналитика и Excel-выгрузка обязаны фильтровать одинаково — через
-    общие `TenderFilters`/`apply_tender_filters`.
+    общие `TenderFilters`/`apply_tender_filters`; эндпоинты — одной зависимостью `tender_filters`
+    (`api/endpoints/tenders.py`), Excel — тоже через неё и `list_tenders` (раздел 171).
   - `relevance_service.py` — движок отбора `match_profile` (исключения → слова → ОКПД2),
     `tokenize`/`tender_text` (title + customer_name + procurement_method), отметка
     `tenders.passed_relevance_filter` общими профилями, `backfill`.
@@ -44,7 +45,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
     соответствия, AI-оценка; провайдеры YandexGPT, DeepSeek и Qwen (оба через RouterAI) — `ai_provider_service`; Claude и GigaChat убраны 20.10.2026 (раздел 66 ARCHITECTURE.md).
   - `product_catalog_service`, `fgis_*`, `catalog_*`, `manufacturer_*` — справочник продукции.
 - `adapters/` — площадки (`eis*`, `roseltorg`, `sberbank_ast`, `fabrikant`, `tektorg`, `etpgpb`,
-  `etprf`, `zakazrf`, `lot_online`, внешние каналы `gosplan`, `seldon`, `tenderplan`) и каталоги
+  `etprf`, `zakazrf`, `lot_online`, внешние каналы `gosplan`, `seldon`, `tenderplan` — у него
+  `list_history`: опрос сам покрывает период с 1 января прошлого года, `sources.history_from`, раздел 171) и каталоги
   (`fgis`, `mirtek_catalog`, `manufacturer_site`, `rusprofile`). Интерфейс — `adapters/base.py`,
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).

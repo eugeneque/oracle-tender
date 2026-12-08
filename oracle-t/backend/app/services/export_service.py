@@ -28,15 +28,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.ai_profile import AiProfileScore
+from app.models.bitrix_deal import BitrixDealLink
 from app.models.analysis import WinPercentage
 from app.models.log import LogLevel
 from app.models.manufacturer import Manufacturer
 from app.models.region import FederalDistrict, Region, RegionResponsible
 from app.models.tender import Tender
+from app.models.tender_tag import TenderTag, TenderTagLink
 from app.models.user import User
 from app.core.timezones import now_msk
 from app.services.audit import log_action
-from app.services.tender_service import TenderFilters, apply_tender_filters
+from app.services.tender_service import TenderFilters, feed_sources_by_tender, list_tenders
 
 # Порядок колонок — Приложение D ТЗ, 19 полей, плюс «Название конкурса» перед «Тип конкурса»
 # (08.12.2026, решение пользователя: «отсутствует столбец „Название конкурса“, а он нужен, есть только
@@ -85,6 +87,16 @@ EXTRA_COLUMNS: list[tuple[str, int]] = [
     ("Победитель", 36),
     ("ИНН победителя", 14),
     ("Цена победителя", 18),
+    # Что видно в карточке и в списке Совы, но в файл не попадало (08.12.2026): номер закупки
+    # («ID сделки» с этого дня — сделка Bitrix24, как и задумано Приложением D), дата размещения
+    # (по ней фильтруют период, а в файле был только «Месяц»), код ОКПД2, решение модели, теги
+    # и все ресурсы, где закупка нашлась (канал «Все» схлопывает дубли каналов в одну строку).
+    ("Номер закупки", 22),
+    ("Дата размещения", 14),
+    ("ОКПД2", 14),
+    ("Отбор ИИ", 14),
+    ("Теги", 24),
+    ("Где нашлась", 28),
 ]
 
 def _col(title: str) -> int:
@@ -102,6 +114,8 @@ _EXTRA_TITLES = [title for title, _ in EXTRA_COLUMNS]
 WIN_PERCENTAGE_COLUMN = len(COLUMNS) + _EXTRA_TITLES.index("% соответствия МИРТЕК") + 1
 PRICE_VAT_COLUMNS = tuple(len(COLUMNS) + _EXTRA_TITLES.index(t) + 1 for t in ("НМЦК с НДС", "НМЦК без НДС"))
 WINNER_PRICE_COLUMN = len(COLUMNS) + _EXTRA_TITLES.index("Цена победителя") + 1
+
+AI_RELEVANT_LABELS = {True: "Подобрано", False: "Отклонено", None: "Не проверено"}
 
 # Строка, с которой начинаются данные: 1-3 — шапка файла (название, дата, период),
 # 4 — пустая, 5 — заголовки таблицы, 6 — первая запись.
@@ -218,6 +232,7 @@ def _tender_row(
     regions: dict,
     districts_by_region: dict,
     responsibles: dict,
+    deal_id: int | None = None,
 ) -> list:
     """Одна строка выгрузки в порядке Приложения D."""
 
@@ -247,7 +262,7 @@ def _tender_row(
         manager,
         tender.source.name if tender.source else None,
         tender.source_url,
-        tender.external_id,
+        deal_id,
         tender.ai_comment,
     ]
 
@@ -273,6 +288,34 @@ def _assignee_names(db: Session, tenders: list[Tender]) -> dict:
     return dict(db.execute(select(User.id, User.full_name).where(User.id.in_(ids))).all())
 
 
+def _deal_ids(db: Session, tender_ids: list) -> dict:
+    """Сделки Bitrix24 по записям закупки — «ID сделки» Приложения D (08.12.2026). Раньше в
+    колонку шёл номер закупки, а настоящей сделки в файле не было."""
+
+    if not tender_ids:
+        return {}
+    rows = db.execute(
+        select(BitrixDealLink.tender_id, BitrixDealLink.deal_id).where(
+            BitrixDealLink.tender_id.in_(tender_ids), BitrixDealLink.deal_id.is_not(None)
+        )
+    ).all()
+    return dict(rows)
+
+
+def _tag_names(db: Session, tender_ids: list) -> dict:
+    if not tender_ids:
+        return {}
+    names: dict = {}
+    for tender_id, name in db.execute(
+        select(TenderTagLink.tender_id, TenderTag.name)
+        .join(TenderTag, TenderTag.id == TenderTagLink.tag_id)
+        .where(TenderTagLink.tender_id.in_(tender_ids))
+        .order_by(TenderTag.name)
+    ).all():
+        names.setdefault(tender_id, []).append(name)
+    return {tender_id: ", ".join(items) for tender_id, items in names.items()}
+
+
 def _win_percentages(db: Session, tender_ids: list) -> dict:
     """Процент победителя МИРТЕК по тендерам — одним запросом на всю выгрузку.
 
@@ -296,16 +339,25 @@ def _win_percentages(db: Session, tender_ids: list) -> dict:
 
 
 def build_tenders_workbook(
-    db: Session, filters: TenderFilters, *, limit: int | None = None
+    db: Session,
+    filters: TenderFilters,
+    *,
+    limit: int | None = None,
+    sort_by: str = "publish_date",
+    descending: bool = True,
 ) -> tuple[bytes, int]:
-    """Собирает XLSX и возвращает (содержимое файла, число выгруженных строк)."""
+    """Собирает XLSX и возвращает (содержимое файла, число выгруженных строк).
 
-    query = apply_tender_filters(select(Tender), filters).order_by(
-        Tender.publish_date.desc().nullslast(), Tender.created_at.desc()
+    Строки и их порядок — `list_tenders`, как у списка на экране (08.12.2026): файл повторяет
+    выдачу, а не собственный запрос, который однажды разойдётся с ней."""
+
+    tenders = list_tenders(
+        db,
+        limit=limit if limit is not None else 1_000_000,
+        sort_by=sort_by,
+        descending=descending,
+        filters=filters,
     )
-    if limit is not None:
-        query = query.limit(limit)
-    tenders = list(db.scalars(query))
 
     regions, districts_by_region, responsibles = _load_reference_data(db)
     tender_ids = [tender.id for tender in tenders]
@@ -330,13 +382,16 @@ def build_tenders_workbook(
     from app.services.tender_winner_service import winners_by_subject
 
     by_subject_winners = winners_by_subject(db, list(set(analysed.values())))
+    deal_ids = _deal_ids(db, tender_ids)
+    tags = _tag_names(db, tender_ids)
+    found_in = feed_sources_by_tender(db, tenders)
 
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = "Тендеры"
 
     # --- Шапка файла: название, дата формирования, период отбора (REQ-5.7-09, 5.7-10).
-    sheet.cell(row=1, column=1, value="САСТ-Тендеры — сводная выгрузка").font = _TITLE_FONT
+    sheet.cell(row=1, column=1, value="Sova — сводная выгрузка закупок").font = _TITLE_FONT
     sheet.cell(row=2, column=1, value="Дата формирования:")
     # МСК явно, а не по часам сервера: в Docker он обычно живёт в UTC, и дата
     # формирования отчёта разошлась бы с журналом на три часа (раздел 8 ТЗ).
@@ -363,6 +418,7 @@ def build_tenders_workbook(
             regions=regions,
             districts_by_region=districts_by_region,
             responsibles=responsibles,
+            deal_id=deal_ids.get(tender.id),
         )
         overall, verdict = scores.get(tender.id, (None, None))
         values.append(float(overall) if overall is not None else None)
@@ -378,6 +434,13 @@ def build_tenders_workbook(
         values.append(winner.get("name"))
         values.append(winner.get("inn"))
         values.append(float(winner["price"]) if winner.get("price") is not None else None)
+        values.append(tender.registry_number or tender.external_id)
+        values.append(tender.publish_date)
+        values.append(tender.okpd2_code)
+        values.append(AI_RELEVANT_LABELS.get(tender.ai_relevant))
+        values.append(tags.get(tender.id))
+        sources = found_in.get(tender.id) or ([tender.source] if tender.source else [])
+        values.append(", ".join(dict.fromkeys(source.name for source in sources)) or None)
 
         for index, value in enumerate(values, start=1):
             cell = sheet.cell(row=row_number, column=index, value=value)
@@ -389,6 +452,7 @@ def build_tenders_workbook(
         sheet.cell(row=row_number, column=_col("Начало приёма заявок")).number_format = "DD.MM.YYYY HH:MM"
         sheet.cell(row=row_number, column=_col("Окончание приёма заявок")).number_format = "DD.MM.YYYY HH:MM"
         sheet.cell(row=row_number, column=_col("Сумма")).number_format = "# ##0.00"
+        sheet.cell(row=row_number, column=_col("Дата размещения")).number_format = "DD.MM.YYYY"
         sheet.cell(row=row_number, column=AI_SCORE_COLUMN).number_format = "0.0"
         sheet.cell(row=row_number, column=WIN_PERCENTAGE_COLUMN).number_format = "0.0"
         for column in (*PRICE_VAT_COLUMNS, WINNER_PRICE_COLUMN):
@@ -469,15 +533,23 @@ def _apply_conditional_formatting(sheet, *, last_row: int) -> None:
 
 
 def export_tenders(
-    db: Session, filters: TenderFilters, actor: User, *, limit: int | None = None
+    db: Session,
+    filters: TenderFilters,
+    actor: User,
+    *,
+    limit: int | None = None,
+    sort_by: str = "publish_date",
+    descending: bool = True,
 ) -> tuple[bytes, str, int]:
     """Выгрузка с журналированием (REQ-5.9-07). Возвращает (файл, имя файла, число строк)."""
 
     started = datetime.now(timezone.utc)
-    content, rows = build_tenders_workbook(db, filters, limit=limit)
+    content, rows = build_tenders_workbook(
+        db, filters, limit=limit, sort_by=sort_by, descending=descending
+    )
     elapsed = (datetime.now(timezone.utc) - started).total_seconds()
 
-    file_name = f"sast-tenders-{now_msk().strftime('%Y%m%d-%H%M')}.xlsx"
+    file_name = f"sova-tenders-{now_msk().strftime('%Y%m%d-%H%M')}.xlsx"
     log_action(
         db,
         component="export",

@@ -1,8 +1,8 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import DateTime, String, Text, func
+from sqlalchemy import Date, DateTime, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -162,6 +162,9 @@ class Source(Base):
     last_polled_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # С какой даты размещения собраны закупки источника (08.12.2026, раздел 171): опрос с
+    # `list_history` сам догружает период, пока он не покрыт (`tender_service.history_target`).
+    history_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     availability_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
     availability_checked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

@@ -182,7 +182,7 @@ function TenderAnalytics() {
   const exportXlsx = useCallback(() => {
     setIsExporting(true);
     setNotice(null);
-    downloadFile("/export/tenders.xlsx", "sast-tenders.xlsx")
+    downloadFile("/export/tenders.xlsx", "sova-tenders.xlsx")
       .then(({ fileName, rows }) => {
         setNotice(
           rows === null
