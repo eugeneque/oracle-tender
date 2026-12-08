@@ -2914,7 +2914,12 @@ export interface MarketProposalItem {
   new: string | null;
   change: "fill" | "change";
   old_source: string | null;
+  /** Почему автоматика так решила (08.12.2026): объяснение модели, правила по коду или шаблона. */
   why: string | null;
+  /** Кто решил: `ai` — модель, `script`/`rule` — правило по коду, `auto` — шаблон названия,
+   *  `consequence` — следствие новой привязки написания. */
+  why_by: string | null;
+  why_confidence: string | null;
   evidence: { code?: string | null; page?: string | null; quote?: string | null }[];
   confidence: string | null;
   weight: number;

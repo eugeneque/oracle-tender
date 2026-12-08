@@ -522,6 +522,36 @@ def _fobos_module_slot(raw: str) -> bool:
     return False
 
 
+def _code_interface(db: Session, meter_type: MeterMarketType) -> Any:
+    """Интерфейс по коду — так же, как в отчёте: «Расшифровка кодов» типа и его таблица кодов, затем
+    `guard_against_modification` (разделы 144, 158–159). None — у типа нет ни того, ни другого.
+
+    08.12.2026: полный опрос брал интерфейс по таблице, собранной из описания типа, где «MOD/n» не канал. У
+    МИРТЕК-12-РУ «…-RS485-MOD-P2-B-D» выходило «RS» вместо «RS, mod» модификации D17-2 — скрипт «расщеплял» её:
+    заводил модификацию с именем всего написания, переводил на неё 66 865 поверок и переписывал интерфейс
+    написания «RS, mod → RS». Расшифровка по описанию не должна расходиться с модификацией (раздел 158), а
+    проверенный справочник аналитика главнее описания — его и спрашиваем."""
+
+    book = interface_rules.codes.load_codebooks(db.connection(), [meter_type.id]).get(meter_type.id)
+    table = interface_rules.parse_table(meter_type.interface_codes)
+    if not book and not table:
+        return None
+    confirmed = bool(meter_type.codes_confirmed) or bool((meter_type.interface_codes or "").strip())
+
+    def decide(raw: str, mod_interface: str | None) -> AttributeProposal | None:
+        decision = interface_rules.decode_with_codebook(raw, book, table) if book else None
+        if decision is None and table:
+            decision = interface_rules.decode(raw, table)
+        if decision is None:
+            return None
+        label, review = interface_rules.guard_against_modification(decision, mod_interface, confirmed=confirmed)
+        if review or not label or label == interface_rules.NO_INTERFACE:
+            return None  # не решено (или «нет кода») — модификацию не расщепляем и не переписываем
+        return AttributeProposal(label, decision.note)
+
+    return decide
+
+
 def _matches_attributes(modification: MeterMarketModification, attributes: dict[str, AttributeProposal]) -> bool:
     for field_name, proposal in attributes.items():
         current = getattr(modification, field_name)
@@ -558,8 +588,18 @@ def apply_script_to_type(
     modifications = db.scalars(
         select(MeterMarketModification).where(MeterMarketModification.type_id == meter_type.id)
     ).all()
+    by_code = _code_interface(db, meter_type)
+
+    def attributes_of(raw: str, mod_interface: str | None) -> dict[str, AttributeProposal]:
+        result = script_attributes(raw, description)
+        if by_code is not None:
+            result.pop("interface", None)
+            if proposal := by_code(raw, mod_interface):
+                result["interface"] = proposal
+        return result
+
     for modification in modifications:
-        for field_name, proposal in script_attributes(modification.name, description).items():
+        for field_name, proposal in attributes_of(modification.name, modification.interface).items():
             changed += apply_attribute(
                 db,
                 modification,
@@ -580,10 +620,14 @@ def apply_script_to_type(
         for variant in variants:
             if variant.mapped_by == MappedBy.MANUAL.value or variant.modification_id not in current_mods:
                 continue
-            attributes = script_attributes(variant.raw, description)
-            if not attributes:
-                continue
             current = current_mods[variant.modification_id]
+            attributes = attributes_of(variant.raw, current.interface)
+            # Интерфейс по коду — свойство написания (`variants.interface`, по нему считает отчёт, раздел 122):
+            # модификацию из-за него не расщепляем, иначе каждое сочетание каналов («RS485-G/5», «RF433/1-G/1»)
+            # становится «модификацией» с именем всего написания.
+            spelling_interface = attributes.pop("interface", None) if by_code is not None else None
+            if not attributes and spelling_interface is None:
+                continue
             target = current if _matches_attributes(current, attributes) else next(
                 (
                     mod
@@ -613,7 +657,7 @@ def apply_script_to_type(
                 variant.modification_id = target.id
                 variant.mapped_by = MappedBy.AUTO.value
                 changed += 1
-            if (proposal := attributes.get("interface")) and variant.interface_source != "manual":
+            if (proposal := spelling_interface or attributes.get("interface")) and variant.interface_source != "manual":
                 variant.interface = proposal.value
                 variant.interface_source = "rule"
                 variant.interface_note = proposal.reason[:1000]

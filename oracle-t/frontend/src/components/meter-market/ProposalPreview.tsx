@@ -5,6 +5,7 @@ import { ApiError, api } from "../../api/client";
 import type { MarketProposalDecision, MarketProposalGroup, MarketProposalItem, MarketProposalListing } from "../../api/types";
 import { Button } from "../board/Button";
 import { Chip } from "../board/Chip";
+import { Hint } from "../board/Field";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "../board/Modal";
 import { Segmented } from "../board/Segmented";
 import { Banner, EmptyState } from "../board/Surface";
@@ -528,6 +529,51 @@ function GroupCard({
   );
 }
 
+const WHY_TITLE: Record<string, string> = {
+  ai: "Почему так решил ИИ",
+  script: "Правило по описанию типа",
+  rule: "Правило по коду обозначения",
+  auto: "Автопривязка по шаблону",
+  consequence: "Следствие новой привязки",
+  import: "Из загруженного Excel",
+};
+const CONFIDENCE: Record<string, string> = { high: "высокая", medium: "средняя", low: "низкая" };
+
+/** «Почему» у предложения (08.12.2026): короткое объяснение модели или правила — подсказкой, чтобы не
+ *  раздувать дифф. Аналитик спросил про «МИРТЕК-12-РУ D17-2 → …-MOD-P2-B-D»: «Зачем она додумывает?» —
+ *  теперь видно, на какие коды сослалась модель. */
+function WhyTip({ item, className }: { item: MarketProposalItem; className?: string }) {
+  if (!item.why) return null;
+  const evidence = item.evidence.filter((e) => e.code || e.quote).slice(0, 3);
+  const confidence = item.why_confidence ?? item.confidence;
+  return (
+    <span className={cx("inline-flex", className)}>
+      <Hint
+        content={
+          <span className="block space-y-1.5 whitespace-normal">
+            <span className="block font-medium text-zinc-100">{WHY_TITLE[item.why_by ?? "ai"] ?? WHY_TITLE.ai}</span>
+            <span className="block">{item.why}</span>
+            {confidence && CONFIDENCE[confidence] && (
+              <span className="block text-zinc-400">Уверенность: {CONFIDENCE[confidence]}</span>
+            )}
+            {evidence.map((e, i) => (
+              <span key={i} className="block text-zinc-400">
+                {[e.code && `код ${e.code}`, e.page && `лист ${e.page}`].filter(Boolean).join(", ")}
+                {e.quote && e.quote !== item.why ? `${e.code || e.page ? ": " : ""}«${e.quote}»` : ""}
+              </span>
+            ))}
+          </span>
+        }
+      >
+        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200">
+          <Sparkles size={12} aria-hidden />
+          Почему?
+        </span>
+      </Hint>
+    </span>
+  );
+}
+
 function DiffRow({ item, rejected, canEdit, onToggle }: { item: MarketProposalItem; rejected: boolean; canEdit: boolean; onToggle: () => void }) {
   const subject =
     item.kind === "mapping" || item.kind === "variant_field" ? (
@@ -588,14 +634,10 @@ function DiffRow({ item, rejected, canEdit, onToggle }: { item: MarketProposalIt
               <span className={cx("mr-1 select-none font-mono", fill ? "text-sky-300/80" : "text-emerald-300/80")} aria-hidden>+</span>
               {item.new}
             </ins>
+            <WhyTip item={item} />
           </div>
         )}
-        {item.why && (
-          <p className="mt-1 line-clamp-2 text-xs text-zinc-500" title={item.why}>
-            <Sparkles size={11} className="mr-1 inline text-zinc-600" aria-hidden />
-            {item.why}
-          </p>
-        )}
+        {item.kind === "mod_new" && <WhyTip item={item} className="mt-1.5" />}
       </div>
       <div className="flex items-start md:justify-end">
         {canEdit && (

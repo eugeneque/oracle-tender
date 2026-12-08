@@ -828,3 +828,41 @@ def test_full_recheck_remaps_variant_and_preserves_localization(db_session):
     assert (target.design, target.interface) == ("cabinet", "GSM, NB-Fi, mod")
     assert target.in_rpp is True and target.score == 115.0
     assert variant.interface == "GSM, NB-Fi, mod" and variant.interface_source == "rule"
+
+
+def test_full_recheck_takes_interface_from_codebook_and_does_not_split_modification(db_session):
+    """08.12.2026: полный опрос брал интерфейс по таблице из описания типа, где «MOD/n» не канал: у МИРТЕК-12-РУ
+    «…-RS485-MOD-P2-B-D» выходило «RS» против «RS, mod» модификации D17-2, и скрипт заводил модификацию с именем
+    всего написания, переводил на неё 66 865 поверок и переписывал интерфейс написания. Теперь интерфейс — по
+    «Расшифровке кодов» и таблице кодов типа (как в отчёте) и остаётся свойством написания."""
+
+    description = (
+        "Счетчики электрической энергии однофазные многофункциональные МИРТЕК-12-РУ.\n"
+        "Структура условного обозначения\nОсновной интерфейс: RS485 – интерфейс RS-485\n"
+    )
+    meter_type, d172 = _modification(db_session, raw="МИРТЕК-12-РУ D17-2", description=description)
+    meter_type.notation = "МИРТЕК-12-РУ"
+    meter_type.codes_confirmed = True
+    d172.phase, d172.interface = "1ф", "RS, mod"
+    for code, meaning in (
+        ("RS485", "Основной интерфейс / Дополнительные интерфейсы: интерфейс RS-485"),
+        ("MOD/n", "Дополнительные интерфейсы: универсальный интерфейс для подключения сменного модуля связи, где n – номер модификации модуля интерфейса (для модификации 1 номер допускается не указывать)"),
+        ("G/5", "Основной интерфейс / Дополнительные интерфейсы: радиоинтерфейс NB-IoT"),
+    ):
+        db_session.add(MeterMarketCodeEntry(type_id=meter_type.id, code=code, meaning=meaning))
+    db_session.flush()
+    with_mod = _variant_with_count(db_session, meter_type, d172, raw="МИРТЕК-12-РУ-D17-2-A1R1-230-5-80А-ST-RS485-MOD-P2-B-D")
+    with_nbiot = _variant_with_count(db_session, meter_type, d172, raw="МИРТЕК-12-РУ-D17-2-A1R1-230-5-80А-ST-RS485-G/5-P2-B-D")
+    for variant in (with_mod, with_nbiot):
+        variant.mapped_by = "auto"
+    db_session.flush()
+
+    characteristics.apply_script_to_type(db_session, meter_type, description, recheck=True)
+    db_session.flush()
+    names = db_session.scalars(select(MeterMarketModification.name).where(MeterMarketModification.type_id == meter_type.id)).all()
+    assert names == ["МИРТЕК-12-РУ D17-2"]
+    db_session.refresh(with_mod)
+    db_session.refresh(with_nbiot)
+    assert (with_mod.modification_id, with_nbiot.modification_id) == (d172.id, d172.id)
+    assert with_mod.interface == "RS, mod"
+    assert with_nbiot.interface == "RS, NB-IoT" and "справочнику расшифровки кодов" in with_nbiot.interface_note

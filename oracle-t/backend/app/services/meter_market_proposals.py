@@ -23,6 +23,7 @@ commit/rollback — они становятся точками сохранен�
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -35,6 +36,7 @@ from sqlalchemy.orm import Session
 
 from app.models.meter_market import (
     DESIGN_LABELS,
+    MappedBy,
     MeterMarketEdit,
     MeterMarketMarkupRun,
     MeterMarketModification,
@@ -172,9 +174,15 @@ def diff(
     after: dict[str, dict[int, dict[str, Any]]],
     counts: dict[int, int],
     marks: ownership.Touched | None = None,
+    why: dict[tuple[str, int, str], dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Предложения и «служебные» изменения (только пометки без смены значения — например, «ИИ не смог
-    определить»), которые применяются сразу: значения они не трогают."""
+    определить»), которые применяются сразу: значения они не трогают.
+
+    `why` — объяснения модели из песочницы (`markup._remember_why`): к привязке написания и к новой
+    модификации, в `meta["why"]` — подсказка «Почему» в предпросмотре (раздел 170)."""
+
+    why = why or {}
 
     proposals: list[dict[str, Any]] = []
     silent: list[dict[str, Any]] = []
@@ -189,7 +197,10 @@ def diff(
             "field": None, "label": mod["name"], "old_value": None,
             "new_value": {"name": mod["name"], **{f: mod[f] for f in MOD_FIELDS}, "smart_890_note": mod["smart_890_note"],
                           "comment": mod["comment"]},
-            "old_source": None, "meta": {"review": mod["review"], "sandbox_id": mid}, "weight": mod_weight.get(mid, 0),
+            "old_source": None,
+            "meta": {"review": mod["review"], "sandbox_id": mid,
+                     "why": why.get(("mod", mod["type_id"], modification_key(mod["name"])))},
+            "weight": mod_weight.get(mid, 0),
         })
     for mid, old in before["mods"].items():
         new = after["mods"].get(mid)
@@ -217,11 +228,14 @@ def diff(
         if new is None:
             continue
         weight = counts.get(vid, 0)
+        remapped_to: str | None = None
         if (old["modification_id"] != new["modification_id"] and new["modification_id"]
                 and not ownership.variant_field_owned(old, "modification", marks)):
             target = new["modification_id"]
             target_mod = after["mods"].get(target) or {}
-            meta: dict[str, Any] = {"mapped_by": new["mapped_by"], "target_name": target_mod.get("name")}
+            remapped_to = target_mod.get("name")
+            meta: dict[str, Any] = {"mapped_by": new["mapped_by"], "target_name": target_mod.get("name"),
+                                    "why": why.get(("variant", old["type_id"], old["norm_key"]))}
             if target in new_mods:
                 meta["target_key"] = modification_key(target_mod.get("name") or "")
             else:
@@ -245,11 +259,18 @@ def diff(
                                    "value": new[field], "before": old[field],
                                    "companions": {c: new.get(c) for c in companions}})
                 continue
+            note = next((new.get(c) for c in companions if c.endswith("_note") and new.get(c)
+                         and new.get(c) != old.get(c)), None)
             proposals.append({
                 "kind": "variant_field", "type_id": old["type_id"], "target_id": vid, "new_key": None, "field": field,
                 "label": old["raw"], "old_value": old[field], "new_value": new[field],
                 "old_source": old.get(source_column) if source_column else None,
-                "meta": {"companions": {c: new.get(c) for c in companions}}, "weight": weight,
+                "meta": {"companions": {c: new.get(c) for c in companions},
+                         # Значение написания меняется вслед за его привязкой — так и объясняем.
+                         "why": {"reason": note, "by": new.get(source_column) if source_column else None} if note
+                         else {"reason": f"следует из новой привязки к «{remapped_to}»", "by": "consequence"}
+                         if remapped_to else None},
+                "weight": weight,
             })
     return proposals, silent
 
@@ -299,7 +320,8 @@ def preview(
         stats = work(session)
         session.flush()
         after = snapshot(session, type_ids)
-    proposals, silent = diff(before, after, before_counts, marks)
+        why = dict(session.info.get("markup_why") or {})
+    proposals, silent = diff(before, after, before_counts, marks, why)
     _apply_silent(db, silent)
     saved = _save(db, run_id, proposals)
     applied = 0
@@ -645,6 +667,34 @@ def summary(db: Session) -> dict[str, Any]:
     }
 
 
+_COMMENT_PREFIX = re.compile(
+    r"^(?:Заведено ИИ по структуре условного обозначения \(\d{2}\.\d{2}\.\d{4}\)|Привязка ИИ по обозначению):\s*"
+)
+
+
+def _why(kind: str, meta: dict[str, Any], new_value: Any) -> dict[str, Any]:
+    """Подсказка «Почему» у предложения (08.12.2026, раздел 170): текст, кто решил (`ai` — модель, `script` /
+    `rule` — правило по коду, `auto` — шаблон названия, `consequence` — следствие новой привязки) и уверенность.
+    У предложений до 08.12 объяснения модели к привязке не сохранялось — у новой модификации оно есть в
+    комментарии, его и берём."""
+
+    review = meta.get("review") if kind == "mod_field" else None
+    if isinstance(review, dict) and review.get("reason"):
+        return {"why": review["reason"], "why_by": review.get("source") or "ai", "why_confidence": review.get("confidence")}
+    stored = meta.get("why") if isinstance(meta.get("why"), dict) else {}
+    if stored.get("reason"):
+        by = stored.get("by") or "ai"
+        return {"why": stored["reason"], "why_by": by, "why_confidence": stored.get("confidence")}
+    if kind == "mod_new" and isinstance(new_value, dict) and new_value.get("comment"):
+        text_value = _COMMENT_PREFIX.sub("", str(new_value["comment"]).split("\n")[-1]).strip()
+        if text_value:
+            return {"why": text_value, "why_by": "ai", "why_confidence": None}
+    if kind == "mapping" and meta.get("mapped_by") == MappedBy.AUTO.value:
+        return {"why": f"Написание совпало с шаблоном названия «{meta.get('target_name') or '—'}» или с уже размеченным "
+                       "написанием того же исполнения.", "why_by": "auto", "why_confidence": None}
+    return {"why": None, "why_by": None, "why_confidence": None}
+
+
 def _display(field: str | None, value: Any) -> str | None:
     if value is None:
         return None
@@ -714,7 +764,7 @@ def listing(db: Session, *, run_id: int | None = None, type_id: int | None = Non
             "new": _display(r["field"], r["new_value"]) if r["kind"] != "mod_new" else r["label"],
             "change": "fill" if r["kind"] == "mod_new" or _empty(r["old_value"]) else "change",
             "old_source": edits.SOURCE_LABELS.get(r["old_source"] or "", r["old_source"]),
-            "why": (review or {}).get("reason") if isinstance(review, dict) else None,
+            **_why(r["kind"], meta, r["new_value"]),
             "evidence": ((review or {}).get("evidence") or [])[:3] if isinstance(review, dict) else [],
             "confidence": (review or {}).get("confidence") if isinstance(review, dict) else None,
             "weight": r["weight"],
@@ -741,6 +791,12 @@ def listing(db: Session, *, run_id: int | None = None, type_id: int | None = Non
         entry["weight"] += r["weight"] if r["kind"] in ("mapping", "variant_field") else 0
     result = []
     for entry in types.values():
+        for group in entry["groups"].values():
+            # Привязка к новой модификации без своего объяснения — объяснение самой модификации.
+            created = next((i for i in group["items"] if i["kind"] == "mod_new" and i["why"]), None)
+            for item in group["items"]:
+                if created and item["kind"] == "mapping" and not item["why"]:
+                    item.update(why=created["why"], why_by=created["why_by"], why_confidence=created["why_confidence"])
         groups = sorted(entry["groups"].values(), key=lambda g: -g["weight"])
         result.append({**entry, "groups": groups})
     result.sort(key=lambda e: -e["weight"])

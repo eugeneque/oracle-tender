@@ -844,6 +844,7 @@ def post_types_markup(
                             lambda sandbox, tid=type_id, report=chunk_progress: meter_market_markup.markup_type(
                                 sandbox, sandbox.get(MeterMarketType, tid), recheck=True, include_modifications=True,
                                 cell_mode=payload.cell_mode, on_progress=report,
+                                should_stop=lambda: bool(_catalog_jobs.get(key, {}).get("cancel_requested")),
                             ),
                         )
                         session.commit()

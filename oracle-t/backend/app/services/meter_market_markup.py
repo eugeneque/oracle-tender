@@ -47,15 +47,19 @@
 
 from __future__ import annotations
 
+import contextvars
 import re
 import sys
+from collections import deque
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Generator
 
 import pydantic
 from loguru import logger
 from sqlalchemy import select
 from sqlalchemy import text as sql_text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.models.meter_market import DESIGN_LABELS, MappedBy, MeterMarketModification, MeterMarketType
@@ -70,6 +74,9 @@ from app.services.meter_market_normalize import modification_key, normalize_inte
 CHUNK = 8  # Qwen обрывал JSON с доказательствами на 40 написаниях (28.11.2026, журнал 00:27)
 PROMPT_MODIFICATIONS_LIMIT = 80
 OUTPUT_LIMIT_FAILURES_STOP = 2
+# Пачек у модели одновременно (08.12.2026): запрос идёт 10–45 с, и МИРТЕК (~45 пачек) размечался
+# полчаса последовательно. Больше трёх — RouterAI начинает отвечать 429, выигрыш съедают повторы.
+PARALLEL = 3
 NO_INTERFACE = "без интерфейса"
 
 SYSTEM_PROMPT = """\
@@ -120,7 +127,9 @@ SYSTEM_PROMPT = """\
 3. confidence: "high" — расшифровка обозначения есть и написание разбирается однозначно;
    "medium" — по описанию и знаниям о линейке; "low" — догадка (такую разметку не применят).
 4. reason — одна короткая фраза по-русски: какие коды что означают («114 — корпус для крепления
-   винтами; AS — только активная; E4 — EIA 485»).
+   винтами; AS — только активная; E4 — EIA 485»). Если даёшь новое name, а не modification_id, —
+   допиши, почему не подошла ни одна заведённая модификация («у заведённых нет кода G4»).
+   Эту фразу аналитик видит в подсказке у предложения — пиши её для человека.
 5. evidence — для заполненных phase/design/interface/mpi_years/smart_890 объекты
    {"field": "design", "code": "M(1)", "page": "6", "quote": "цитата из описания или значение из ручного справочника"}.
    Не выдумывай номер листа: если он не виден во фрагменте, оставь page пустым.
@@ -176,7 +185,8 @@ MAPPING_SYSTEM_PROMPT = """\
 Не возвращай phase, design, interface, smart_890, mpi_years и evidence. Название содержит только
 значимые коды исполнения, без тока, напряжения и класса точности. «Ручной справочник расшифровки
 кодов» имеет наивысший приоритет над описанием, прежними заметками и твоими знаниями. confidence: high/medium/low;
-low используй при любой неоднозначности. reason — коротко, какие коды помогли сопоставлению.
+low используй при любой неоднозначности. reason — коротко, какие коды помогли сопоставлению; для нового
+name — ещё и почему не подошла ни одна заведённая модификация. reason аналитик видит в подсказке у предложения.
 """
 
 CELL_SYSTEM_PROMPT = """\
@@ -325,6 +335,18 @@ def _name_parameters(
         if key in parameters or _CURRENT_TOKEN.match(token) or token.replace("Х", "х").replace("X", "x") in _VOLTAGE_TOKENS:
             found.append(token)
     return found
+
+
+def _remember_why(db: Session, kind: str, type_id: int, key: str, reason: str | None, confidence: str | None) -> None:
+    """Объяснение модели к привязке написания (`kind="variant"`, ключ — norm_key) или к новой модификации
+    (`"mod"`, ключ — modification_key): `proposals.preview` забирает его из `db.info` песочницы в подсказку
+    «Почему» у предложения (08.12.2026, раздел 170). Без песочницы просто не читается."""
+
+    text = (reason or "").strip()
+    if text:
+        db.info.setdefault("markup_why", {})[(kind, type_id, key)] = {
+            "reason": text[:500], "confidence": (confidence or "").strip().lower() or None,
+        }
 
 
 def _known(value: str | None) -> bool:
@@ -498,11 +520,13 @@ def apply_answer(
                 by_key[modification_key(name)] = target
                 own_ids.add(target.id)
                 stats["created"] += 1
+                _remember_why(db, "mod", meter_type.id, modification_key(name), item.reason, item.confidence)
         if target is None:
             stats["skipped"] += 1
             continue
         if target.id == spelling.get("current"):
             continue  # перепроверка подтвердила привязку
+        _remember_why(db, "variant", meter_type.id, spelling["norm_key"], item.reason, item.confidence)
         # Все неразмеченные написания типа с тем же ключом — туда же (опечатки одного исполнения);
         # при перепроверке — и привязанные не вручную.
         scope = "mapped_by IS DISTINCT FROM 'manual'" if recheck else "modification_id IS NULL"
@@ -610,9 +634,12 @@ def _apply_mapping_answer(
                 by_key[modification_key(name)] = target
                 own_ids.add(target.id)
                 stats["created"] += 1
+                _remember_why(db, "mod", meter_type.id, modification_key(name), item.reason, item.confidence)
         if target is None:
             stats["skipped"] += 1
             continue
+        if target.id != spelling.get("current"):
+            _remember_why(db, "variant", meter_type.id, spelling["norm_key"], item.reason, item.confidence)
         spelling["current"] = target.id
         scope = "mapped_by IS DISTINCT FROM 'manual'" if recheck else "modification_id IS NULL"
         result = db.execute(
@@ -749,9 +776,14 @@ def markup_type(
     include_modifications: bool = False,
     cell_mode: bool = False,
     on_progress: Callable[[int, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, int]:
     """`on_progress(готово_пачек, всего_пачек)` — для полосы прогресса задания (08.12.2026): у МИРТЕК-32-РУ
-    ~25 пачек по минуте, и счётчик «Обработано 1 из 4 типов» по десять минут стоял на месте."""
+    ~25 пачек по минуте, и счётчик «Обработано 1 из 4 типов» по десять минут стоял на месте.
+
+    Пачки идут к модели по `PARALLEL` одновременно; подсказка новой пачке собирается, когда она уходит,
+    — с модификациями, которые успели завести уже вернувшиеся. `should_stop()` проверяется перед каждой
+    новой пачкой: «Остановить» не ждёт конца типа (раньше — до 25 минут на МИРТЕК-32-РУ)."""
 
     stats = {"mapped": 0, "created": 0, "skipped": 0, "corrected": 0, "failed": 0, "script": 0}
     manual_codes = load_code_entries(db, meter_type.id)
@@ -783,14 +815,18 @@ def markup_type(
         if full_description
         else None
     )
-    output_limit_failures = 0
-    chunks_total = (len(spellings) + CHUNK - 1) // CHUNK
-    if on_progress:
-        on_progress(0, chunks_total)
-    for start in range(0, len(spellings), CHUNK):
-        if start and on_progress:
-            on_progress(start // CHUNK, chunks_total)
-        chunk = spellings[start : start + CHUNK]
+    chunks = [spellings[start : start + CHUNK] for start in range(0, len(spellings), CHUNK)]
+
+    def chunk_steps(chunk: list[dict[str, Any]]) -> Generator[dict[str, Any], Any, None]:
+        """Одна пачка написаний. Запрос к модели — `yield` (аргументы `run_structured`), ответ приходит
+        обратно; всё, что пишет в базу, идёт в главном потоке между запросами. Перед каждым `yield` —
+        `commit()`: пока пачка ждёт модель, сбой соседней откатывает только свой шаг. Счёт — сразу в
+        `stats`: ячейки, сохранённые до сбоя следующего запроса пачки, учтены."""
+
+        def add(part: dict[str, int]) -> None:
+            for key, value in part.items():
+                stats[key] = stats.get(key, 0) + value
+
         mods = db.scalars(
             select(MeterMarketModification)
             .where(MeterMarketModification.type_id == meter_type.id)
@@ -799,64 +835,91 @@ def markup_type(
         current_ids = {spelling.get("current") for spelling in chunk}
         current_mods = [mod for mod in mods if mod.id in current_ids]
         mods = (current_mods + [mod for mod in mods if mod.id not in current_ids])[:PROMPT_MODIFICATIONS_LIMIT]
-        try:
-            if cell_mode:
-                unmapped = [spelling for spelling in chunk if spelling.get("current") is None]
-                if unmapped:
-                    mapping_answer = run_structured(
-                        db,
-                        system_prompt=MAPPING_SYSTEM_PROMPT,
-                        user_text=_user_text(meter_type, list(mods), unmapped, description, manual_codes, lessons),
-                        response_model=MappingAnswer,
-                        temperature=0.0,
-                        max_output_tokens=4_000,
-                        fallback_on_length=True,
-                    )
-                    for key, value in _apply_mapping_answer(
-                        db, meter_type, unmapped, mapping_answer, recheck=recheck, code_entries=manual_codes
-                    ).items():
-                        stats[key] += value
-                    db.commit()
-                    if not has_manual_codes:
-                        stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
-                    mods = db.scalars(
-                        select(MeterMarketModification)
-                        .where(MeterMarketModification.type_id == meter_type.id)
-                        .order_by(MeterMarketModification.name)
-                    ).all()
-                tasks = _missing_cells(db, chunk, list(mods))
-                for task_start in range(0, len(tasks), CELL_TASKS_LIMIT):
-                    task_chunk = tasks[task_start : task_start + CELL_TASKS_LIMIT]
-                    cell_answer = run_structured(
-                        db,
-                        system_prompt=CELL_SYSTEM_PROMPT,
-                        user_text=_cell_user_text(meter_type, list(mods), task_chunk, description, manual_codes, lessons),
-                        response_model=CellAnswer,
-                        temperature=0.0,
-                        max_output_tokens=CELL_MAX_OUTPUT_TOKENS,
-                        fallback_on_length=True,
-                    )
-                    for key, value in _apply_cell_answer(db, meter_type, task_chunk, cell_answer).items():
-                        stats[key] += value
-                    # Следующий сбой не отменяет уже полученные ячейки этой пачки написаний.
-                    db.commit()
-            else:
-                answer = run_structured(
-                    db,
-                    system_prompt=SYSTEM_PROMPT,
-                    user_text=_user_text(meter_type, list(mods), chunk, description, manual_codes, lessons),
-                    response_model=MarkupAnswer,
+        if cell_mode:
+            unmapped = [spelling for spelling in chunk if spelling.get("current") is None]
+            if unmapped:
+                db.commit()
+                mapping_answer = yield dict(
+                    system_prompt=MAPPING_SYSTEM_PROMPT,
+                    user_text=_user_text(meter_type, list(mods), unmapped, description, manual_codes, lessons),
+                    response_model=MappingAnswer,
                     temperature=0.0,
+                    max_output_tokens=4_000,
                     fallback_on_length=True,
                 )
-                for key, value in apply_answer(
-                    db, meter_type, chunk, answer, recheck=recheck, has_code_dictionary=has_manual_codes,
-                    code_entries=manual_codes,
-                ).items():
-                    stats[key] += value
-            if not has_manual_codes:
-                stats["script"] += characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)
+                add(_apply_mapping_answer(db, meter_type, unmapped, mapping_answer, recheck=recheck, code_entries=manual_codes))
+                db.commit()
+                if not has_manual_codes:
+                    add({"script": characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)})
+                mods = db.scalars(
+                    select(MeterMarketModification)
+                    .where(MeterMarketModification.type_id == meter_type.id)
+                    .order_by(MeterMarketModification.name)
+                ).all()
+            tasks = _missing_cells(db, chunk, list(mods))
+            for task_start in range(0, len(tasks), CELL_TASKS_LIMIT):
+                task_chunk = tasks[task_start : task_start + CELL_TASKS_LIMIT]
+                db.commit()
+                cell_answer = yield dict(
+                    system_prompt=CELL_SYSTEM_PROMPT,
+                    user_text=_cell_user_text(meter_type, list(mods), task_chunk, description, manual_codes, lessons),
+                    response_model=CellAnswer,
+                    temperature=0.0,
+                    max_output_tokens=CELL_MAX_OUTPUT_TOKENS,
+                    fallback_on_length=True,
+                )
+                add(_apply_cell_answer(db, meter_type, task_chunk, cell_answer))
+                # Следующий сбой не отменяет уже полученные ячейки этой пачки написаний.
+                db.commit()
+        else:
             db.commit()
+            answer = yield dict(
+                system_prompt=SYSTEM_PROMPT,
+                user_text=_user_text(meter_type, list(mods), chunk, description, manual_codes, lessons),
+                response_model=MarkupAnswer,
+                temperature=0.0,
+                fallback_on_length=True,
+            )
+            add(apply_answer(
+                db, meter_type, chunk, answer, recheck=recheck, has_code_dictionary=has_manual_codes,
+                code_entries=manual_codes,
+            ))
+        if not has_manual_codes:
+            add({"script": characteristics.apply_script_to_type(db, meter_type, full_description, recheck=script_recheck)})
+        db.commit()
+
+    # Запросы — в потоках, у каждого своя сессия на движке (настройки модели, учёт токенов); база
+    # песочницы — одно соединение, его трогает только главный поток. Без движка (тесты: всё в одной
+    # транзакции) — по одному запросу прямо здесь, порядок тот же.
+    engine = _model_engine(db) if PARALLEL > 1 else None
+    workers = PARALLEL if engine is not None else 1
+    executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="markup") if engine is not None else None
+    queue = deque(chunks)
+    active: dict[Future[Any], tuple[int, Generator[dict[str, Any], Any, None]]] = {}
+    order = 0
+    finished = 0
+    output_limit_failures = 0
+    stop = False
+
+    def submit(request: dict[str, Any]) -> Future[Any]:
+        if executor is not None:
+            # Свой снимок contextvars на запрос: пользователь, задача, выбранная модель (`ai_context`).
+            return executor.submit(contextvars.copy_context().run, _ask_model, engine, request)
+        future: Future[Any] = Future()
+        try:
+            future.set_result(run_structured(db, **request))
+        except BaseException as exc:  # noqa: BLE001 - отдаём пачке так же, как из потока
+            future.set_exception(exc)
+        return future
+
+    def advance(seq: int, steps: Generator[dict[str, Any], Any, None], answer: Any = None,
+                error: BaseException | None = None) -> None:
+        """Довести пачку до следующего запроса (и отправить его) или до конца."""
+
+        nonlocal finished, output_limit_failures, stop
+        try:
+            request = steps.throw(error) if error is not None else steps.send(answer)
+        except StopIteration:
             output_limit_failures = 0
         except (AiNotConfiguredError, AiQuotaExceededError):
             # Ключа нет, отклонён или лимит исчерпан — следующие пачки упадут так же; ночное
@@ -871,11 +934,56 @@ def markup_type(
                 output_limit_failures += 1
                 if output_limit_failures >= OUTPUT_LIMIT_FAILURES_STOP:
                     stats["stopped"] = 1
-                    break
+                    stop = True
             else:
                 output_limit_failures = 0
+        else:
+            active[submit(request)] = (seq, steps)
+            return
+        finished += 1
+        if on_progress:
+            on_progress(finished, len(chunks))
+
+    if on_progress:
+        on_progress(0, len(chunks))
+    try:
+        while queue or active:
+            while not stop and queue and len(active) < workers:
+                if should_stop is not None and should_stop():
+                    stop = True
+                    stats["cancelled"] = 1
+                    break
+                order += 1
+                advance(order, chunk_steps(queue.popleft()))
+            if not active:
+                break
+            ready, _ = wait(list(active), return_when=FIRST_COMPLETED)
+            for future in sorted(ready, key=lambda f: active[f][0]):
+                seq, steps = active.pop(future)
+                error = future.exception()
+                if error is not None and not isinstance(error, Exception):
+                    raise error  # JobCancelled, KeyboardInterrupt — не сбой пачки, а остановка
+                advance(seq, steps, None if error is not None else future.result(), error)
+    finally:
+        for _, steps in active.values():
+            steps.close()
+        if executor is not None:
+            # Уже ушедшие запросы дойдут сами (учёт токенов пишут своей сессией), ждать их незачем.
+            executor.shutdown(wait=False, cancel_futures=True)
     return stats
 
+
+def _model_engine(db: Session) -> Engine | None:
+    """Движок для параллельных запросов: у песочницы — внешний (`outside_bind`), иначе — свой. Соединение
+    (тестовая транзакция) делить между потоками нельзя — тогда последовательно."""
+
+    bind = db.info.get("outside_bind") or db.get_bind()
+    return bind if isinstance(bind, Engine) else None
+
+
+def _ask_model(engine: Engine, request: dict[str, Any]) -> Any:
+    with Session(bind=engine) as session:
+        return run_structured(session, **request)
 
 def run(
     db: Session,

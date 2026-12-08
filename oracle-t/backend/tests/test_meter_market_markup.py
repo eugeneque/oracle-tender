@@ -124,7 +124,7 @@ def test_markup_reports_progress_by_chunks(db_session, monkeypatch):
     monkeypatch.setattr(markup, "run_structured", fake)
     seen = []
     stats = markup.markup_type(db_session, meter_type, on_progress=lambda step, steps: seen.append((step, steps)))
-    assert seen == [(0, 3), (1, 3), (2, 3)]
+    assert seen == [(0, 3), (1, 3), (2, 3), (3, 3)]  # после каждой готовой пачки, и последней
     assert stats["failed"] == 1 and len(calls) == 3
 
 
@@ -261,3 +261,89 @@ def test_structured_dictionary_drives_recheck_and_post_ai_script_does_not_overwr
     assert stats["corrected"] == 1 and len(script_calls) == 1
     db_session.refresh(g3e)
     assert g3e.interface == "RS, NB-IoT"
+
+
+def test_chunks_go_to_model_in_parallel(db_session, monkeypatch):
+    """08.12.2026: пачки уходят к модели по `PARALLEL` одновременно (МИРТЕК — ~45 пачек по 10–45 с), запись в
+    базу — в главном потоке. Новая пачка видит модификации, заведённые вернувшимися: одна и та же новая
+    модификация из двух пачек заводится один раз."""
+
+    import threading
+    import time
+
+    from app.db.session import engine
+
+    meter_type, _ = _type(db_session, [])
+    spellings = [_variant(db_session, meter_type.id, f"НЕВА МТ 1{n:02d} AS O") for n in range(markup.CHUNK * 5)]
+    lock = threading.Lock()
+    state = {"now": 0, "max": 0, "threads": set()}
+
+    def fake(db, *, response_model, user_text, **_):
+        with lock:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+            state["threads"].add(threading.get_ident())
+        time.sleep(0.15)
+        with lock:
+            state["now"] -= 1
+        ids = [s.id for s in spellings if f"id={s.id}; {s.raw};" in user_text]
+        return response_model(items=[{"id": i, "name": "НЕВА МТ 1 AS O", "confidence": "high", "interface": "без интерфейса",
+                                      "reason": "O — без интерфейса"} for i in ids])
+
+    monkeypatch.setattr(markup, "run_structured", fake)
+    monkeypatch.setattr(markup, "_model_engine", lambda db: engine)
+    started = time.monotonic()
+    stats = markup.markup_type(db_session, meter_type, cell_mode=False)
+    elapsed = time.monotonic() - started
+    assert state["max"] == markup.PARALLEL and len(state["threads"]) > 1
+    assert elapsed < 5 * 0.15 * 0.8  # пять пачек последовательно — 0,75 с
+    names = db_session.scalars(select(MeterMarketModification.name).where(MeterMarketModification.type_id == meter_type.id)).all()
+    assert names == ["НЕВА МТ 1 AS O"] and stats["created"] == 1
+    assert stats["mapped"] == len(spellings) and stats["failed"] == 0
+
+
+def test_stop_between_chunks(db_session, monkeypatch):
+    """«Остановить» не ждёт конца типа: новые пачки не уходят, начатые доходят."""
+
+    meter_type, _ = _type(db_session, [])
+    for n in range(markup.CHUNK * 4):
+        _variant(db_session, meter_type.id, f"НЕВА МТ 1{n:02d} AS O")
+    calls = []
+
+    def fake(db, *, response_model, **_):
+        calls.append(1)
+        return response_model(items=[])
+
+    monkeypatch.setattr(markup, "run_structured", fake)
+    stats = markup.markup_type(db_session, meter_type, cell_mode=False, should_stop=lambda: len(calls) >= 2)
+    assert len(calls) == 2 and stats.get("cancelled") == 1
+
+
+def test_model_reason_reaches_preview(db_session, monkeypatch):
+    """Подсказка «Почему» у предложения (08.12.2026): объяснение модели к привязке написания и к новой
+    модификации доходит до предпросмотра; у привязки по шаблону — своё объяснение."""
+
+    from app.services import meter_market_proposals as proposals
+
+    meter_type, (mt115,) = _type(db_session, ["НЕВА МТ 115 2AR E4"])
+    a = _variant(db_session, meter_type.id, "НЕВА МТ 114 AS E4PC 5(60)A")
+    b = _variant(db_session, meter_type.id, "НЕВА МТ 115 особое")
+
+    def fake(db, *, response_model, **_):
+        return response_model(items=[
+            {"id": a.id, "name": "НЕВА МТ 114 AS E4PC", "phase": "1ф", "design": "cabinet", "interface": "RS",
+             "confidence": "high", "reason": "114 — корпус под винты; у заведённых нет кода AS"},
+            {"id": b.id, "modification_id": mt115.id, "confidence": "medium", "reason": "115 и E4 совпадают с заведённой"},
+        ])
+
+    monkeypatch.setattr(markup, "run_structured", fake)
+    run = proposals.start_run(db_session, kind="markup", label="тест", user_id=None)
+    proposals.preview(db_session, run.id, [meter_type.id],
+                      lambda s: markup.markup_type(s, s.get(MeterMarketType, meter_type.id), cell_mode=False))
+    items = {i["label"]: i for t in proposals.listing(db_session, run_id=run.id)["types"]
+             for g in t["groups"] for i in g["items"] if i["kind"] in ("mapping", "mod_new")}
+    assert items["НЕВА МТ 114 AS E4PC 5(60)A"]["why"] == "114 — корпус под винты; у заведённых нет кода AS"
+    assert items["НЕВА МТ 114 AS E4PC 5(60)A"]["why_by"] == "ai"
+    assert items["НЕВА МТ 115 особое"]["why"] == "115 и E4 совпадают с заведённой"
+    assert items["НЕВА МТ 115 особое"]["why_confidence"] == "medium"
+    assert items["НЕВА МТ 114 AS E4PC"]["why"].startswith("114 — корпус")  # новая модификация

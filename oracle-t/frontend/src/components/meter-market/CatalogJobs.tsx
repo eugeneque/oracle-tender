@@ -54,7 +54,7 @@ function RunningJob({ job, onCancel }: { job: MarketCatalogJob; onCancel?: (key:
   // Оценка — по доле сделанного с учётом пачек внутри типа; до первой пачки её нет (типы разного размера).
   const estimate = fraction && fraction >= 0.02 ? (elapsed / fraction) * (1 - fraction) : null;
   const current = progress?.mit_number
-    ? [progress.notation, progress.mit_number].filter(Boolean).join(" · ") + (progress.steps ? ` — пачка ${Math.min(progress.steps, (progress.step ?? 0) + 1)} из ${progress.steps}` : "")
+    ? [progress.notation, progress.mit_number].filter(Boolean).join(" · ") + (progress.steps ? ` — готово пачек ${Math.min(progress.steps, progress.step ?? 0)} из ${progress.steps}` : "")
     : "подготовка…";
   const failed = progress?.failed ?? 0;
   return (
