@@ -2459,6 +2459,8 @@ export interface MarketStatus {
   proposals_pending: number;
   /** Написаний с интерфейсом на согласовании (раздел 122). */
   interface_review: number;
+  /** Одинаковых обозначений с разными значениями в отчёте (раздел 166). */
+  twins?: number;
   /** Характеристик модификаций, предложенных ИИ и ожидающих проверки. */
   attribute_review: number;
   attribute_unresolved: number;
@@ -2566,6 +2568,39 @@ export interface MarketUnmappedItem {
 }
 
 /** Написание с интерфейсом на согласовании (раздел 122). */
+/** Значение поля в отчёте у написания: что, откуда (раздел 166). */
+export interface MarketTwinValue {
+  value: string | boolean | null;
+  source: string | null;
+  label: string;
+}
+
+export type MarketTwinField = "interface" | "design" | "phase" | "smart_890";
+
+/** Группа одинаковых обозначений с разными значениями в отчёте (раздел 166). */
+export interface MarketTwinGroup {
+  key: string;
+  type_id: number;
+  mit_number: string;
+  notation: string | null;
+  manufacturer: string | null;
+  in_report: boolean;
+  count: number;
+  at_stake: number;
+  fields: MarketTwinField[];
+  field_titles: string[];
+  majority: Partial<Record<MarketTwinField, { value: string | boolean | null; label: string }>>;
+  majority_modification: { id: number | null; name: string | null };
+  variants: {
+    id: number;
+    raw: string;
+    count: number;
+    modification_id: number | null;
+    modification: string | null;
+    values: Record<MarketTwinField, MarketTwinValue>;
+  }[];
+}
+
 export interface MarketInterfaceReviewItem {
   id: number;
   raw: string;

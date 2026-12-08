@@ -78,6 +78,23 @@ class VariantInterfaceIn(EditReason):
     interface: str | None = Field(default=None, max_length=255)
 
 
+class TwinDismissIn(BaseModel):
+    """Расхождение у одинаковых обозначений настоящее — скрыть группу (раздел 166)."""
+
+    type_id: int
+    key: str = Field(max_length=500)
+    reason: str = Field(max_length=2000)
+
+
+class TwinAlignIn(EditReason):
+    """Поставить значение большинства остальным написаниям группы: interface | smart_890 | modification."""
+
+    type_id: int
+    key: str = Field(max_length=500)
+    field: str = Field(max_length=20)
+    source_variant_id: int | None = None  # «как у этого написания»; нет — как у большинства
+
+
 class VariantSmartIn(EditReason):
     """Ручное решение ПП 890 по написанию; null — снять и вернуть правило/решение модификации."""
 

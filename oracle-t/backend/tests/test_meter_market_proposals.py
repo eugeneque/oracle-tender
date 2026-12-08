@@ -138,9 +138,10 @@ def test_manual_attribute_never_proposed_and_auto_fill_applies_only_empty(db_ses
     db_session.flush()
     characteristics.apply_attribute(db_session, mt115, "phase", "3ф", source="manual", status="confirmed")
     # Интерфейс ставило «правило»: ИИ предлагает перезаписать — это ждёт аналитика.
-    filled = MeterMarketModification(type_id=meter_type.id, name="НЕВА МТ 115 2AR G4", phase="1ф", design="din", interface="GSM")
+    filled = MeterMarketModification(type_id=meter_type.id, name="НЕВА МТ 115 2AR G4", phase="1ф", design="din")
     db_session.add(filled)
     db_session.flush()
+    characteristics.apply_attribute(db_session, filled, "interface", "GSM", source="script", status="confirmed")
 
     def work(session):
         mod = session.get(MeterMarketModification, mt115.id)
@@ -195,3 +196,65 @@ def test_remap_over_http_returns_preview(client, admin_token):
             conn.execute(text("DELETE FROM meter_market_edits WHERE type_id = :t"), {"t": t})
             conn.execute(text("DELETE FROM meter_market_markup_runs WHERE id IN (SELECT run_id FROM meter_market_proposals WHERE type_id = :t)"), {"t": t})
             conn.execute(text("DELETE FROM meter_market_types WHERE id = :t"), {"t": t})
+
+
+def test_user_data_never_offered_to_automation(db_session):
+    """Раздел 165: автоматика трогает только то, чего пользователь не касался. Данные из Excel аналитика (без
+    происхождения), принятое в предпросмотре и подтверждённое — не предлагаются; очищенное самим — снова можно."""
+
+    meter_type, (mt115,) = _type(db_session, ["НЕBA MT 115 2AR E4"])
+    excel = MeterMarketModification(type_id=meter_type.id, name="НЕВА МТ 115 из Excel", phase="1ф", design="din",
+                                    interface="RS")  # импорт: происхождения у полей нет
+    accepted = MeterMarketModification(type_id=meter_type.id, name="НЕВА МТ 115 принятое", design="nd")
+    returned = MeterMarketModification(type_id=meter_type.id, name="НЕВА МТ 115 возвращённое", design="nd")
+    db_session.add_all([excel, accepted, returned])
+    db_session.flush()
+    for mod in (accepted, returned):
+        characteristics.apply_attribute(db_session, mod, "interface", "GSM", source="ai", status="pending")
+    # «Принято» из предпросмотра — пометка осталась «ИИ», но решение человеческое (журнал).
+    db_session.add(MeterMarketEdit(action="proposal_accept", type_id=meter_type.id, modification_id=accepted.id,
+                                   changes={"interface": {"before": None, "after": "GSM", "source": "ai"}}))
+    # Тот же интерфейс сначала подтверждён, потом пользователь сам его очистил — отдал автоматике.
+    db_session.add(MeterMarketEdit(action="attribute_confirm", type_id=meter_type.id, modification_id=returned.id,
+                                   changes={"interface:confirm": {"before": None, "after": "GSM"}}))
+    db_session.add(MeterMarketEdit(action="modification", type_id=meter_type.id, modification_id=returned.id,
+                                   changes={"interface": {"before": "GSM", "after": None}}))
+    db_session.flush()
+
+    def work(session):
+        for mod_id in (excel.id, accepted.id, returned.id):
+            mod = session.get(MeterMarketModification, mod_id)
+            characteristics.apply_attribute(session, mod, "interface", "NB-IoT", source="ai", status="pending", force=True)
+            characteristics.apply_attribute(session, mod, "phase", "3ф", source="ai", status="pending", force=True)
+        return {}
+
+    run = proposals.start_run(db_session, kind="markup", label="тест", user_id=None)
+    proposals.preview(db_session, run.id, [meter_type.id], work)
+    offered = {(p.target_id, p.field) for p in _pending(db_session, run)}
+    assert (excel.id, "interface") not in offered and (excel.id, "phase") not in offered
+    assert (accepted.id, "interface") not in offered
+    assert (returned.id, "interface") in offered  # очистил сам — автоматике можно
+    assert (accepted.id, "phase") in offered  # пустой тип ПУ никто не трогал — заполнение предлагается
+
+
+def test_user_touched_after_run_is_superseded(db_session):
+    """Пользователь подтвердил значение уже после запуска — принятие предложения его не перезапишет."""
+
+    meter_type, (mt115,) = _type(db_session, ["НЕBA MT 115 2AR E4"])
+    characteristics.apply_attribute(db_session, mt115, "interface", "RS", source="ai", status="pending")
+
+    def work(session):
+        mod = session.get(MeterMarketModification, mt115.id)
+        characteristics.apply_attribute(session, mod, "interface", "GSM", source="ai", status="pending", force=True)
+        return {}
+
+    run = proposals.start_run(db_session, kind="markup", label="тест", user_id=None)
+    proposals.preview(db_session, run.id, [meter_type.id], work)
+    (proposal,) = _pending(db_session, run)
+    db_session.add(MeterMarketEdit(action="attribute_confirm", type_id=meter_type.id, modification_id=mt115.id,
+                                   changes={"interface:confirm": {"before": None, "after": "RS"}}))
+    db_session.flush()
+    result = proposals.decide(db_session, accept=[proposal.id], reject=[], user_id=None)
+    assert result["superseded"] == 1
+    db_session.refresh(mt115)
+    assert mt115.interface == "RS"

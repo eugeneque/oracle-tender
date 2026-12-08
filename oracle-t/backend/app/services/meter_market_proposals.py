@@ -44,6 +44,7 @@ from app.models.meter_market import (
 )
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_edits as edits
+from app.services import meter_market_ownership as ownership
 from app.services.meter_market_normalize import modification_key
 
 MOD_FIELDS = ("phase", "design", "interface", "mpi_years", "smart_890")
@@ -170,6 +171,7 @@ def diff(
     before: dict[str, dict[int, dict[str, Any]]],
     after: dict[str, dict[int, dict[str, Any]]],
     counts: dict[int, int],
+    marks: ownership.Touched | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Предложения и «служебные» изменения (только пометки без смены значения — например, «ИИ не смог
     определить»), которые применяются сразу: значения они не трогают."""
@@ -196,8 +198,8 @@ def diff(
         for field in MOD_FIELDS:
             old_review = old["review"].get(field) or {}
             new_review = new["review"].get(field) or {}
-            if old_review.get("source") == "manual":
-                continue  # ручное — истина; разница (если вдруг есть) забывается
+            if ownership.mod_field_owned(old, field, marks):
+                continue  # значение пользователя — истина; разница (если вдруг есть) забывается (раздел 165)
             if _same(old[field], new[field]):
                 if new_review != old_review and _empty(new[field]):
                     silent.append({"kind": "mod_review", "target_id": mid, "field": field, "review": new_review})
@@ -215,7 +217,8 @@ def diff(
         if new is None:
             continue
         weight = counts.get(vid, 0)
-        if old["modification_id"] != new["modification_id"] and old["mapped_by"] != "manual" and new["modification_id"]:
+        if (old["modification_id"] != new["modification_id"] and new["modification_id"]
+                and not ownership.variant_field_owned(old, "modification", marks)):
             target = new["modification_id"]
             target_mod = after["mods"].get(target) or {}
             meta: dict[str, Any] = {"mapped_by": new["mapped_by"], "target_name": target_mod.get("name")}
@@ -232,7 +235,7 @@ def diff(
             })
         for field, companions in VARIANT_FIELDS.items():
             source_column = _VARIANT_SOURCE.get(field)
-            if source_column and old.get(source_column) == "manual":
+            if ownership.variant_field_owned(old, field, marks):
                 continue
             changed_value = not _same(old[field], new[field])
             changed_meta = any(old.get(c) != new.get(c) for c in companions if not c.endswith("_at"))
@@ -290,12 +293,13 @@ def preview(
     число предложений."""
 
     before_counts = _counts(db, type_ids)
+    marks = ownership.touched(db, type_ids)
     with sandbox(db) as session:
         before = snapshot(session, type_ids)
         stats = work(session)
         session.flush()
         after = snapshot(session, type_ids)
-    proposals, silent = diff(before, after, before_counts)
+    proposals, silent = diff(before, after, before_counts, marks)
     _apply_silent(db, silent)
     saved = _save(db, run_id, proposals)
     applied = 0
@@ -313,7 +317,9 @@ def _apply_silent(db: Session, silent: list[dict[str, Any]]) -> None:
             if mod is None or not _empty(getattr(mod, item["field"])):
                 continue
             review = characteristics._review(db, mod.id, item["field"])
-            if review is not None and review.source == "manual":
+            if review is not None and review.source in ownership.USER_SOURCES:
+                continue
+            if ownership.touched_one(db, modification_id=mod.id, name=item["field"]):
                 continue
             data = item["review"]
             if not data:
@@ -329,7 +335,9 @@ def _apply_silent(db: Session, silent: list[dict[str, Any]]) -> None:
             if variant is None or not _same(getattr(variant, item["field"]), item["before"]):
                 continue
             source_column = _VARIANT_SOURCE.get(item["field"])
-            if source_column and getattr(variant, source_column) == "manual":
+            if source_column and getattr(variant, source_column) in ownership.USER_SOURCES:
+                continue
+            if ownership.touched_one(db, variant_id=variant.id, name=item["field"]):
                 continue
             for column, value in item["companions"].items():
                 setattr(variant, column, _parse_at(value) if column.endswith("_at") else value)
@@ -416,14 +424,20 @@ def _current(db: Session, proposal: MeterMarketProposal) -> tuple[bool, Any]:
         if mod is None:
             return True, None
         review = characteristics._review(db, mod.id, proposal.field)
-        return bool(review is not None and review.source == "manual"), getattr(mod, proposal.field)
+        owned = (review is not None and review.source in ownership.USER_SOURCES) \
+            or (proposal.field == "smart_890" and mod.smart_890_source in ownership.USER_SOURCES) \
+            or ownership.touched_one(db, modification_id=mod.id, name=proposal.field)
+        return owned, getattr(mod, proposal.field)
     variant = db.get(MeterMarketVariant, proposal.target_id)
     if variant is None:
         return True, None
     if proposal.kind == "mapping":
-        return variant.mapped_by == "manual", variant.modification_id
+        owned = variant.mapped_by in ownership.USER_SOURCES or ownership.touched_one(db, variant_id=variant.id, name="modification")
+        return owned, variant.modification_id
     source_column = _VARIANT_SOURCE.get(proposal.field)
-    return bool(source_column and getattr(variant, source_column) == "manual"), getattr(variant, proposal.field)
+    owned = bool(source_column and getattr(variant, source_column) in ownership.USER_SOURCES) \
+        or ownership.touched_one(db, variant_id=variant.id, name=proposal.field)
+    return owned, getattr(variant, proposal.field)
 
 
 def _find_new_mod(db: Session, proposal: MeterMarketProposal) -> MeterMarketModification | None:

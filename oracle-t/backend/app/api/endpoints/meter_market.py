@@ -34,6 +34,8 @@ from app.schemas.meter_market import (
     REASON_FIELDS,
     TypeSmartIn,
     TypesMarkupIn,
+    TwinAlignIn,
+    TwinDismissIn,
     VariantInterfaceIn,
     VariantSmartIn,
     VariantMapIn,
@@ -44,6 +46,7 @@ from app.services import meter_market_edits as edits
 from app.services import meter_market_proposals as proposals
 from app.services import meter_market_explain as explain
 from app.services import meter_market_report as report
+from app.services import meter_market_twins as twins
 from app.services.audit import log_action
 from app.services.meter_market_import import import_file
 
@@ -450,6 +453,51 @@ def get_interface_review(
     type_id: int | None = None, db: Session = Depends(get_db), _: User = Depends(get_current_user)
 ) -> dict[str, Any]:
     return dictionary.interface_review_queue(db, type_id=type_id)
+
+
+@router.get("/twins")
+def get_twins(type_id: int | None = None, db: Session = Depends(get_db), _: User = Depends(get_current_user)) -> dict[str, Any]:
+    """Расхождения у одинаковых обозначений (раздел 166): одно обозначение — разные значения в отчёте."""
+
+    return twins.queue(db, type_id=type_id)
+
+
+@router.post("/twins/dismiss")
+def post_twin_dismiss(payload: TwinDismissIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)) -> dict[str, Any]:
+    twins.dismiss(db, type_id=payload.type_id, key=payload.key, reason=payload.reason, user_id=user.id)
+    log_action(db, component="meter_market", action="twin_dismiss", result="success",
+               details=f"тип {payload.type_id}, «{payload.key}»: {payload.reason[:200]}", user_id=user.id)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/twins/align")
+def post_twin_align(payload: TwinAlignIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)) -> dict[str, Any]:
+    """Значение большинства — остальным написаниям группы, как решение аналитика: каждое — в журнал правок с
+    одной общей причиной (правка заполненного без причины → 422, фронт спросит и повторит)."""
+
+    group = twins.find(db, payload.type_id, payload.key)
+    value, targets = twins.targets(group, payload.field, payload.source_variant_id)
+    for variant in targets:
+        before = edits.snapshot_variant(db, variant["id"])
+        if payload.field == "interface":
+            dictionary.set_variant_interface(db, variant["id"], value or "н/д")
+            what, action = "интерфейс обозначения", "variant_interface"
+        elif payload.field == "smart_890":
+            dictionary.set_variant_smart(db, variant["id"], value)
+            what, action = "ПП 890 обозначения", "variant_smart"
+        else:
+            dictionary.map_variant(db, variant["id"], modification_id=value)
+            what, action = "привязку обозначения к модификации", "variant_map"
+        edits.record(db, user_id=user.id, action=action, before=before, after=edits.snapshot_variant(db, variant["id"]),
+                     reason=payload.reason, reason_kind=payload.reason_kind, what=what,
+                     extra={"twin_key": payload.key})
+    log_action(db, component="meter_market", action="twin_align", result="success",
+               details=f"тип {payload.type_id}, «{payload.key}»: {payload.field} → {value} ({len(targets)} написаний)",
+               user_id=user.id)
+    db.commit()
+    label = twins.value_label(group, payload.field, value)
+    return {"changed": len(targets), "value": label}
 
 
 @router.get("/types/{type_id}/interface-codes/draft")

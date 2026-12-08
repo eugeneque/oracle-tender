@@ -229,15 +229,24 @@ class Codebook:
 
     @cached_property
     def unbracketed(self) -> list[Code]:
-        """Коды `plain`, где номер в скобках после буквы можно написать и без скобок: «M(n)» ловит «M1»,
-        «G(2)» — «G2». Скобки у тока «5(80)А» не трогаем: перед ними цифра."""
+        """Коды `plain`, где номер после буквы можно написать без скобок или косой черты: «M(n)» ловит «M1»,
+        «G(2)» — «G2», «G/n» — «G1». Скобки у тока «5(80)А» и «RF2400/n» не трогаем: перед ними цифра."""
 
-        return [replace(c, pattern=re.compile(_UNBRACKET.sub(_unbracket, c.pattern.pattern))) for c in self.plain]
+        loose, changed = [], False
+        for c in self.plain:
+            pattern = _UNSLASH.sub("/?", _UNBRACKET.sub(_unbracket, c.pattern.pattern))
+            changed = changed or pattern != c.pattern.pattern
+            loose.append(replace(c, pattern=re.compile(pattern)) if pattern != c.pattern.pattern else c)
+        return loose if changed else []  # нечего ослаблять — запасное чтение ничего не даст
 
 
 # «\(\d+\)» или «\(2\)» сразу после буквы в шаблоне кода
 # (у «M(n)» номер необязателен — в шаблоне перед скобкой ещё «(?:»)
 _UNBRACKET = re.compile(r"(?<=[A-Za-zА-Яа-я])(\(\?:)?\\\((\\d\+|\d+)\\\)")
+
+
+# «G/\d+» или «G/2» — косая черта перед номером сразу после буквы
+_UNSLASH = re.compile(r"(?<=[A-Za-zА-Яа-я])/(?=\\d\+|\d)")
 
 
 def _unbracket(match: re.Match[str]) -> str:
@@ -377,6 +386,7 @@ class Group:
     text: str  # группа написания (нормализованная)
     codes: tuple[Code, ...]  # пусто — не расшифрована
     start: int
+    fixed: str = ""  # прочитано с поправкой на опечатку поверителя — что поправлено (для пояснения)
 
     @property
     def options(self) -> bool:
@@ -435,6 +445,35 @@ def _whole(token: str, codes: list[Code]) -> Code | None:
     return found[0] if found else None
 
 
+def _read(token: str, codes: list[Code]) -> tuple[Code, ...]:
+    exact = _whole(token, codes)
+    return (exact,) if exact else (_segment(token, codes) or ())
+
+
+_TRAILING_MARK = re.compile(r"[*'\"`]+$")
+
+
+def _read_typo(token: str, book: Codebook) -> tuple[tuple[Code, ...], str]:
+    """Запасное чтение группы, которую строго разобрать не удалось (08.12.2026, раздел 164).
+
+    Только опечатки, которые не меняют смысла кода: пропущенные скобки или косая черта у номера
+    («LM1» вместо «LM(1)», «G1» вместо «G/1») и пометка поверителя в конце («SPDS'», «SPDS*»).
+    Замены букв на цифры («O» ↔ «0», «I» ↔ «1») и выброс символов сюда сознательно не входят: прогон по
+    базе показал, что они «читают» и правильные написания («CE208» → «CE2O8» раскладывался на буквы) —
+    такие случаи ловит очередь расхождений, решает человек. Строгое чтение всегда главнее."""
+
+    stripped = _TRAILING_MARK.sub("", token)
+    if stripped and stripped != token:
+        codes = _read(stripped, book.plain)
+        if codes:
+            return codes, f"«{token}» прочитано как «{stripped}» — пометка поверителя в конце кода"
+    for candidate in dict.fromkeys((token, stripped)):
+        codes = _read(candidate, book.unbracketed) if candidate else ()
+        if codes:
+            return codes, f"«{token}» — номер без скобок или косой черты, прочитано как {' '.join(c.code for c in codes)}"
+    return (), ""
+
+
 def groups(raw: str | None, book: Codebook) -> list[Group]:
     """Группы написания по порядку, каждая — с найденными кодами справочника."""
 
@@ -465,14 +504,11 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
             if token in book.names:  # «АТОМ», «НЕВА» — название модели
                 found.append(Group(token, (), match.start()))
                 continue
-            exact = _whole(token, plain)
-            codes = (exact,) if exact else (_segment(token, plain) or ())
+            codes = _read(token, plain)
+            fixed = ""
             if not codes:
-                # Поверитель опустил скобки у номера: «IQOG(2)LM1-C» вместо «LM(1)» (ФОБОС 1, замечание 08.12.2026).
-                # Только запасным ходом — строгое чтение главнее, чтобы цифры не съедались там, где они свой код.
-                exact = _whole(token, book.unbracketed)
-                codes = (exact,) if exact else (_segment(token, book.unbracketed) or ())
-            found.append(Group(token, codes, match.start()))
+                codes, fixed = _read_typo(token, book)
+            found.append(Group(token, codes, match.start(), fixed))
     found.sort(key=lambda g: g.start)
     # Одиночная буква — код, только если перед ней уже есть расшифрованная группа или сразу за ней идёт
     # расшифрованная: «С» в «МИР С-04» — часть названия, а не CAN; «R» в «…-5(10)-R-Q-D» — RS-485;
@@ -496,6 +532,8 @@ def decoding(raw: str | None, book: Codebook) -> str:
                 continue
             seen.add(code.code)
             lines.append(f"{code.code} — {code.meaning}")
+        if group.fixed and group.codes:
+            lines.append(f"(опечатка поверителя: {group.fixed})")
     return "\n".join(lines)
 
 
@@ -526,7 +564,8 @@ def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
         started = True
         for code in interface_codes:
             token = group.text if len(group.codes) == 1 else code.code
-            hits.append(InterfaceHit(token, code, code.channels, code.ambiguous, f"{token} — {code.meaning}"))
+            note = f"{token} — {code.meaning}" + (f" ({group.fixed})" if group.fixed else "")
+            hits.append(InterfaceHit(token, code, code.channels, code.ambiguous, note))
     if book.baseline and any(g.codes for g in all_groups):
         hits.append(InterfaceHit("все модификации", None, book.baseline, False, book.baseline_note))
     present = {normalize(c.code) for g in all_groups for c in g.codes}
@@ -576,7 +615,7 @@ def attributes(raw: str | None, book: Codebook) -> tuple[Attribute | None, Attri
             # сменного модуля связи» — одной фразой и корпус, и место под модуль (07.12.2026).
             mod_only = code.channels == ("mod",)
             if code.design and (mod_only or not (id(code) in interface and len(_fragments(code.meaning)) > 1)):
-                designs.append((code.design, f"{code.code} — {code.design_text}"))
+                designs.append((code.design, f"{code.code} — {code.design_text}" + (f" ({group.fixed})" if group.fixed else "")))
             if code.phase:
                 phases.append((code.phase, f"{code.code} — {code.phase_text}"))
     if not designs and book.design_absence and (interface or any(g.options for g in all_groups)):

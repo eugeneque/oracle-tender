@@ -226,6 +226,12 @@ def requirement_year(score: float | None, limits: list[tuple[int, float]]) -> in
     return max(met) if met else None
 
 
+def twins_count(db: Session) -> int:
+    from app.services import meter_market_twins
+
+    return meter_market_twins.count(db)
+
+
 def status(db: Session) -> dict[str, Any]:
     last = db.execute(
         text(
@@ -268,6 +274,8 @@ def status(db: Session) -> dict[str, Any]:
         "proposals_pending": db.execute(
             text("SELECT count(*) FROM meter_market_proposals WHERE status = 'pending'")
         ).scalar(),
+        # Одинаковые обозначения с разными значениями в отчёте (раздел 166).
+        "twins": twins_count(db),
         "thresholds": [{"year": y, "min_score": s} for y, s in thresholds(db)],
     }
 

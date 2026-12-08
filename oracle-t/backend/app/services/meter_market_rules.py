@@ -38,6 +38,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.services.meter_market_normalize import canonical_interface, modification_key
+from app.services import meter_market_ownership as ownership
 
 MIRTEK = "МИРТЕК"
 ENERGOMERA = "Энергомера"
@@ -956,7 +957,10 @@ def apply_mirtek_protocol(conn: Connection) -> int:
     ).all()
     now = datetime.now(timezone.utc)
     changed = 0
+    marks = ownership.touched(conn)  # принятое/подтверждённое пользователем не пересчитываем (раздел 165)
     for variant_id, raw, current, source, note, localized, recent in rows:
+        if marks.variant(variant_id, "smart_890"):
+            continue
         verdict, why = protocol_verdict(raw, localized=bool(localized), recent=int(recent))
         if verdict is None:
             if source == "rule":  # правило перестало применяться — вернуть решение модификации
@@ -1011,7 +1015,10 @@ def apply_energomera_smart(conn: Connection) -> int:
     ).all()
     now = datetime.now(timezone.utc)
     changed = 0
+    marks = ownership.touched(conn)  # принятое/подтверждённое пользователем не пересчитываем (раздел 165)
     for variant_id, raw, current, source, note in rows:
+        if marks.variant(variant_id, "smart_890"):
+            continue
         verdict, why = energomera_smart_verdict(raw)
         if verdict is None:
             if source == "rule":

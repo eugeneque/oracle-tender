@@ -37,6 +37,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from app.services import meter_market_code_decoder as codes
+from app.services import meter_market_ownership as ownership
 
 NO_INTERFACE = "н/д"
 FROM_DESCRIPTION = "из описания типа"  # комментарий строки, взятой из описания типа, а не от аналитика
@@ -500,7 +501,12 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
     ).all()) if rows else {}
     now = datetime.now(timezone.utc)
     stats = {"set": 0, "review": 0, "cleared": 0}
+    # Интерфейс, который пользователь принял или подтвердил (пометка осталась «ИИ»/«по коду»), пересчёт не трогает
+    # (раздел 165): ручная пометка отсекается уже в запросе, здесь — решения из журнала правок.
+    marks = ownership.touched(conn, sorted({r["type_id"] for r in rows})) if rows else ownership.Touched()
     for r in rows:
+        if marks.variant(r["id"], "interface"):
+            continue
         table = tables.get(decode_type[r["id"]]) or CodeTable()
         book = books.get(decode_type[r["id"]])
         d = decode_with_codebook(r["raw"], book, table) if book else None

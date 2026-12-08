@@ -28,6 +28,7 @@ import { DeviceCatalog } from "./DeviceCatalog";
 import { NewTypesTable } from "./NewTypesTable";
 import { NO_RIGHT } from "./ModificationForm";
 import { InterfaceReviewQueue } from "./InterfaceReview";
+import { TwinsQueue } from "./TwinsQueue";
 import { VariantMapper } from "./VariantMapper";
 import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
 import { getProposalsVersion, openPreview, subscribeProposals } from "./previewStore";
@@ -42,11 +43,11 @@ import { getProposalsVersion, openPreview, subscribeProposals } from "./previewS
  */
 
 type Tab = "tasks" | "devices" | "codes" | "settings";
-type Task = "proposals" | "unmapped" | "review" | "new";
+type Task = "proposals" | "unmapped" | "review" | "twins" | "new";
 type Setting = "groups" | "thresholds" | "import" | "journal";
 
 export function MarketDictionary({ status, onChanged }: { status: MarketStatus; onChanged: () => void }) {
-  const waiting = (status.proposals_pending ?? 0) + status.unmapped_variants + status.interface_review + status.new_types;
+  const waiting = (status.proposals_pending ?? 0) + status.unmapped_variants + status.interface_review + (status.twins ?? 0) + status.new_types;
   const [tab, setTab] = useState<Tab>(() => (waiting > 0 ? "tasks" : "devices"));
   const isAdmin = useAuth().user?.role === "admin";
   // 07.12.2026 (раздел 163): результат и ошибка — всплывающим сообщением в углу, а не баннером над таблицей,
@@ -94,9 +95,10 @@ function Tasks({ status, ...props }: EditProps & { status: MarketStatus }) {
     proposals: status.proposals_pending ?? 0,
     unmapped: status.unmapped_variants,
     review: status.interface_review,
+    twins: status.twins ?? 0,
     new: status.new_types,
   };
-  const [task, setTask] = useState<Task>(() => (["proposals", "unmapped", "review", "new"] as Task[]).find((t) => counts[t] > 0) ?? "unmapped");
+  const [task, setTask] = useState<Task>(() => (["proposals", "unmapped", "review", "twins", "new"] as Task[]).find((t) => counts[t] > 0) ?? "unmapped");
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -108,6 +110,7 @@ function Tasks({ status, ...props }: EditProps & { status: MarketStatus }) {
             { id: "proposals", label: "Предложения ИИ", count: counts.proposals },
             { id: "unmapped", label: "Неразмеченные", count: counts.unmapped },
             { id: "review", label: "Интерфейс на согласовании", count: counts.review },
+            { id: "twins", label: "Расхождения", count: counts.twins },
             { id: "new", label: "Новые типы", count: counts.new },
           ]}
         />
@@ -116,6 +119,7 @@ function Tasks({ status, ...props }: EditProps & { status: MarketStatus }) {
       {task === "proposals" && <ProposalRuns />}
       {task === "unmapped" && <UnmappedQueue {...props} />}
       {task === "review" && <InterfaceReviewQueue {...props} />}
+      {task === "twins" && <TwinsQueue {...props} />}
       {task === "new" && <NewTypesTable {...props} />}
     </div>
   );
@@ -125,6 +129,7 @@ const TASK_HINTS: Record<Task, string> = {
   proposals: "Автозаполнение (ИИ-разметка, «Расшифровать заново», «Пересчитать разметку») не меняет справочник само: здесь его предложения ждут решения — принять или отметить ошибки.",
   unmapped: "Написания из поверок, которые Сова не свела ни с одной модификацией. Щёлкните строку, чтобы привязать или завести модификацию.",
   review: "Код интерфейса в обозначении говорит одно, модификация — другое, или канал зависит от модуля. Пока решения нет, в отчёте — интерфейс модификации.",
+  twins: "Обозначения, которые отличаются только пробелами, скобками, точками или кириллицей/латиницей, — это один прибор, а значения в отчёте у них разные. Почти всегда это ошибка одного из написаний: выберите верное и поставьте его остальным.",
   new: "Типы СИ, впервые встреченные в поверках. Разметьте характеристики и решите, включать ли тип в отчёт.",
 };
 

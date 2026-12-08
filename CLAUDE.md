@@ -49,7 +49,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0136_codebook_bare_numbers`), докстринг миграции объясняет «зачем».
+  (последняя — `0137_market_twin_dismissals`), докстринг миграции объясняет «зачем».
 - Учёт токенов ИИ — `ai_usage_service` (пишут клиенты моделей), окно контекста моделей —
   `ai_provider_service.get_model_limits`/`input_budget_chars`; см. раздел 52 ARCHITECTURE.md.
 - Центр уведомлений в шапке — `GET /activity` (`activity_service`, задания планировщика —
@@ -87,7 +87,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   (`meter_market_edits`, таблица `meter_market_edits`): эндпоинт снимает слепок до/после, правка заполненного значения без
   причины — 422, фронт `withReason` (`reasonPrompt.ts`) спрашивает и повторяет; `lessons_block` — в запросы ИИ-разметки; раздел 160. Предпросмотр исправлений автозаполнения (ИИ-разметка, «Расшифровать заново», «Пересвести»: песочница →
   предложения `meter_market_proposals`, данные пользователя — истина: совпало → `agreed`, расходится → `superseded` молча;
-  ночью пустое заполняется сразу) — `meter_market_proposals`, фронт `ProposalPreview.tsx`/`previewStore.ts`; раздел 161.
+  ночью пустое заполняется сразу) — `meter_market_proposals`, фронт `ProposalPreview.tsx`/`previewStore.ts`; раздел 161. Автоматика трогает только данные, которых пользователь не касался
+  (Excel без происхождения, принятое/подтверждённое по журналу правок) — `meter_market_ownership`, раздел 165; опечатки
+  поверителя в кодах («LM1», «G1», «SPDS'») — запасное чтение `code_decoder._read_typo`, раздел 164; очередь «Расхождения»
+  (одно обозначение — разные значения в отчёте) — `meter_market_twins`, фронт `TwinsQueue.tsx`, раздел 166.
 - Справочник «Расшифровка кодов» (`meter_market_code_entries`) — источник интерфейса, исполнения и типа ПУ написаний в отчёте и
   колонки «Расшифровка обозначения» детализации/Excel: разбор написания — `meter_market_code_decoder`,
   сведение с таблицей аналитика — `meter_market_interface.decode_with_codebook`; разделы 144–145.
