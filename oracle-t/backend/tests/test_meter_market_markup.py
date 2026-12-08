@@ -106,6 +106,62 @@ def test_markup_creates_modification_and_maps_spellings(db_session, monkeypatch)
     assert bare.modification_id is None  # низкая уверенность — остаётся человеку
 
 
+def test_markup_reports_progress_by_chunks(db_session, monkeypatch):
+    """Полоса прогресса задания движется по пачкам внутри типа (08.12.2026): у МИРТЕК-32-РУ ~25 пачек по
+    минуте, а счётчик «1 из 4 типов» стоял по десять минут. Сбой пачки прогресс не останавливает."""
+
+    meter_type, _ = _type(db_session, [])
+    for n in range(markup.CHUNK * 2 + 1):  # три пачки
+        _variant(db_session, meter_type.id, f"НЕВА МТ 1{n:02d} AS O")
+    calls = []
+
+    def fake(db, *, response_model, **_):
+        calls.append(1)
+        if len(calls) == 2:
+            raise ValueError("ответ не по схеме")
+        return response_model(items=[])
+
+    monkeypatch.setattr(markup, "run_structured", fake)
+    seen = []
+    stats = markup.markup_type(db_session, meter_type, on_progress=lambda step, steps: seen.append((step, steps)))
+    assert seen == [(0, 3), (1, 3), (2, 3)]
+    assert stats["failed"] == 1 and len(calls) == 3
+
+
+def test_full_spelling_is_not_a_new_modification(db_session, monkeypatch):
+    """08.12.2026: модель вернула name = всё написание поверителя («…-D17-2-A1R1-230-5-80А-ST-RS485-MOD-P2-B-D»),
+    и предпросмотр предложил завести такую «модификацию» и перевести на неё 66 865 поверок. Имя с кодами тока,
+    напряжения и класса точности («Расшифровка кодов» типа или вид «80А») не заводится, написание остаётся."""
+
+    meter_type, (d172,) = _type(db_session, ["НЕВА МТ 1 D17-2"])
+    for code, meaning in (("A1R1", "Класс точности: класс 1 и 1"), ("230", "Номинальное напряжение: 230 В"), ("5", "Базовый ток: 5 А")):
+        db_session.add(MeterMarketCodeEntry(type_id=meter_type.id, code=code, meaning=meaning))
+    db_session.flush()
+    full = _variant(db_session, meter_type.id, "НЕВА-МТ-1-D17-2-A1R1-230-5-80А-ST-RS485-MOD-P2-B-D")
+    fine = _variant(db_session, meter_type.id, "НЕВА МТ 1 D17-3 RS485")
+    db_session.execute(
+        text("UPDATE meter_market_variants SET modification_id = :m, mapped_by = 'auto' WHERE id = :v"),
+        {"m": d172.id, "v": full.id},
+    )
+
+    def fake(db, *, response_model, **_):
+        return response_model(items=[
+            {"id": full.id, "name": "НЕВА-МТ-1-D17-2-A1R1-230-5-80А-ST-RS485-MOD-P2-B-D", "interface": "RS", "confidence": "high"},
+            {"id": fine.id, "name": "НЕВА МТ 1 D17-3", "interface": "RS", "design": "din", "confidence": "high"},
+        ])
+
+    monkeypatch.setattr(markup, "run_structured", fake)
+    stats = markup.markup_type(db_session, meter_type, recheck=True)
+    names = set(db_session.scalars(select(MeterMarketModification.name).where(MeterMarketModification.type_id == meter_type.id)))
+    assert names == {"НЕВА МТ 1 D17-2", "НЕВА МТ 1 D17-3"}
+    assert stats["created"] == 1 and stats["skipped"] >= 1
+    db_session.refresh(full)
+    assert full.modification_id == d172.id  # прежняя привязка цела
+    # Части обозначения типа и заведённых имён — не параметры, даже если совпали с кодом тока.
+    assert markup._name_parameters("НЕВА МТ 1 D17-2 5", meter_type, [d172], [{"code": "5", "meaning": "Базовый ток: 5 А"}]) == ["5"]
+    assert markup._name_parameters("НЕВА МТ 1 D17-2", meter_type, [d172], [{"code": "1", "meaning": "Базовый ток: 1 А"}]) == []
+
+
 def test_run_stops_when_model_not_configured(db_session, monkeypatch):
     from app.services.ai_provider_service import AiNotConfiguredError
 

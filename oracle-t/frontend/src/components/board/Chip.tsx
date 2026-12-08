@@ -4,7 +4,12 @@ import { cx } from "./cx";
 
 /**
  * Метка BoardUI (Chip): цветная пара «фон/текст» — статус, источник значения, дельта.
- * Цвета смысловые и работают в обеих темах (шкалы Совы зеркалятся в светлой).
+ * Цвета смысловые и работают в обеих темах (шкалы Совы зеркалятся в светлой). Соответствие палитре BoardUI:
+ * green = lime, red = rose, amber = yellow, blue = cyan/blue.
+ *
+ * `variant` — три уровня BoardUI (components/base/badges/chip.tsx, 08.12.2026): `bold` — статусы и дельты
+ * (py 2 px, 14/20 medium), `subtle` — значения (py 4 px, 14/20), `caption` — теги (py 4 px, 12/16, трекинг .15).
+ * Без `variant` — прежние компактные размеры `size` (метки в строках таблиц, заголовки групп).
  */
 
 export type ChipColor = "neutral" | "blue" | "green" | "red" | "amber" | "purple";
@@ -18,17 +23,26 @@ const COLOR: Record<ChipColor, string> = {
   purple: "bg-violet-500/15 text-violet-300",
 };
 
+export type ChipVariant = "bold" | "subtle" | "caption";
+
+const VARIANT: Record<ChipVariant, string> = {
+  bold: "py-0.5 text-sm leading-5",
+  subtle: "py-1 text-sm leading-5",
+  caption: "py-1 text-xs leading-4 tracking-[.15px]",
+};
+
 export function Chip({
   color = "neutral",
   size = "md",
+  variant,
   className,
   ...props
-}: HTMLAttributes<HTMLSpanElement> & { color?: ChipColor; size?: "sm" | "md" }) {
+}: HTMLAttributes<HTMLSpanElement> & { color?: ChipColor; size?: "sm" | "md"; variant?: ChipVariant }) {
   return (
     <span
       className={cx(
         "inline-flex items-center gap-1 whitespace-nowrap rounded-md font-medium",
-        size === "sm" ? "px-1.5 py-px text-[11px]" : "px-1.5 py-0.5 text-xs",
+        variant ? cx("justify-center px-1.5", VARIANT[variant]) : size === "sm" ? "px-1.5 py-px text-[11px]" : "px-1.5 py-0.5 text-xs",
         COLOR[color],
         className,
       )}

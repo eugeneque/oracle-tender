@@ -102,6 +102,37 @@ def test_reject_needs_reason_cascades_and_teaches_ai(db_session, monkeypatch):
     assert lesson and "отдельный тип" in lesson and "НЕВА МТ 114 AS E4PC" in lesson
 
 
+def test_each_rejection_keeps_its_own_reason(db_session, monkeypatch):
+    """08.12.2026: ошибки отмечают в разных таблицах и по разным поводам — у каждой своя причина (`rejections`);
+    привязки отклонённой новой модификации получают её причину. Повтор id в двух причинах — 422."""
+
+    meter_type, (mt115,) = _type(db_session, ["НЕBA MT 115 2AR E4"])
+    a = _variant(db_session, meter_type.id, "НЕВА МТ 114 AS E4PC 5(60)A")
+    b = _variant(db_session, meter_type.id, "НЕВА МТ 115 особое")
+    monkeypatch.setattr(markup, "run_structured", _answer(a, b, mt115))
+    run, _ = _run(db_session, meter_type)
+    pending = _pending(db_session, run)
+    new_mod = next(p for p in pending if p.kind == "mod_new")
+    to_existing = next(p for p in pending if p.kind == "mapping" and p.target_id == b.id)
+
+    with pytest.raises(HTTPException) as err:
+        proposals.decide(db_session, accept=[], reject=[], user_id=None, rejections=[
+            ([new_mod.id], "114 AS — отдельный тип", "ai_wrong"), ([new_mod.id], "другая причина", "ai_wrong"),
+        ])
+    assert err.value.status_code == 422
+
+    result = proposals.decide(db_session, accept=[], reject=[], user_id=None, rejections=[
+        ([new_mod.id], "114 AS — это МТ 114, отдельный тип", "ai_wrong"),
+        ([to_existing.id], "«особое» — опечатка поверителя, не МТ 115", "verifier"),
+    ])
+    assert result["rejected"] == 3
+    reasons = {p.target_id if p.kind == "mapping" else "mod": (p.reason, p.reason_kind) for p in db_session.scalars(
+        select(MeterMarketProposal).where(MeterMarketProposal.run_id == run.id))}
+    assert reasons["mod"] == ("114 AS — это МТ 114, отдельный тип", "ai_wrong")
+    assert reasons[a.id] == ("114 AS — это МТ 114, отдельный тип", "ai_wrong")  # привязка к отклонённой модификации
+    assert reasons[b.id] == ("«особое» — опечатка поверителя, не МТ 115", "verifier")
+
+
 def test_analyst_value_is_truth_agreed_or_forgotten(db_session, monkeypatch):
     meter_type, (mt115,) = _type(db_session, ["НЕBA MT 115 2AR E4"])
     first = _variant(db_session, meter_type.id, "НЕВА МТ 115 особое")

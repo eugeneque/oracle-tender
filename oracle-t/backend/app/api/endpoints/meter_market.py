@@ -670,10 +670,14 @@ _markup_running: set[int] = set()
 _catalog_jobs: dict[str, dict[str, Any]] = {}
 
 
-def _job_start(key: str, label: str, *, total: int | None = None) -> None:
+def _job_start(key: str, label: str, *, total: int | None = None, run_id: int | None = None) -> None:
+    """`run_id` — запуск предпросмотра (раздел 161) с первой секунды, а не только в итоге: карточка задачи
+    показывает его предложения по мере готовности типов, как «Задачи → Предложения ИИ» (08.12.2026)."""
+
     _catalog_jobs[key] = {
         "key": key,
         "label": label,
+        "run_id": run_id,
         "state": "running",
         "result": None,
         "error": None,
@@ -683,11 +687,27 @@ def _job_start(key: str, label: str, *, total: int | None = None) -> None:
     }
 
 
-def _job_progress(key: str, *, current: int, total: int, mit_number: str | None, failed: int) -> None:
+def _job_progress(
+    key: str,
+    *,
+    current: int,
+    total: int,
+    mit_number: str | None,
+    failed: int,
+    notation: str | None = None,
+    step: int | None = None,
+    steps: int | None = None,
+) -> None:
+    """`step`/`steps` — пачки написаний текущего типа (08.12.2026): полоса движется внутри типа, а не стоит
+    по десять минут на «1 из 4»; `notation` — чтобы вместо «65634-16» было видно «МИРТЕК-32-РУ»."""
+
     job = _catalog_jobs.get(key)
     if job is None:
         return
-    job["progress"] = {"current": current, "total": total, "mit_number": mit_number, "failed": failed}
+    job["progress"] = {
+        "current": current, "total": total, "mit_number": mit_number, "notation": notation,
+        "failed": failed, "step": step, "steps": steps,
+    }
     job["updated_at"] = datetime.now(timezone.utc).isoformat()
 
 
@@ -806,16 +826,24 @@ def post_types_markup(
                         _job_finish(key, result=total, error="Остановлено пользователем")
                         return
                     meter_type = session.get(MeterMarketType, type_id)
-                    _job_progress(key, current=index - 1, total=len(type_ids), mit_number=meter_type.mit_number, failed=total["failed"])
+                    notation = meter_type.notation
+
+                    def chunk_progress(step: int, steps: int, index: int = index, meter_type: MeterMarketType = meter_type,
+                                       notation: str | None = notation) -> None:
+                        _job_progress(key, current=index - 1, total=len(type_ids), mit_number=meter_type.mit_number,
+                                      failed=total["failed"], notation=notation, step=step, steps=steps)
+
+                    _job_progress(key, current=index - 1, total=len(type_ids), mit_number=meter_type.mit_number,
+                                  failed=total["failed"], notation=notation)
                     try:
                         if not characteristics.description_text(session, meter_type):
                             characteristics.refresh_description(session, meter_type)
                             session.commit()
                         stats = proposals.preview(
                             session, run_id, [type_id],
-                            lambda sandbox, tid=type_id: meter_market_markup.markup_type(
+                            lambda sandbox, tid=type_id, report=chunk_progress: meter_market_markup.markup_type(
                                 sandbox, sandbox.get(MeterMarketType, tid), recheck=True, include_modifications=True,
-                                cell_mode=payload.cell_mode,
+                                cell_mode=payload.cell_mode, on_progress=report,
                             ),
                         )
                         session.commit()
@@ -825,7 +853,10 @@ def post_types_markup(
                             total[field] += stats.get(field, 0)
                         logger.info(f"Рынок ПУ, пакетная разметка {meter_type.mit_number}: {stats}")
                         if stats.get("failed") and not stats.get("stopped"):
-                            total["errors"].append(f"{meter_type.mit_number}: не обработано пачек {stats['failed']}")
+                            total["errors"].append(
+                                f"{notation or meter_type.mit_number} ({meter_type.mit_number}): не размечено пачек — {stats['failed']} "
+                                f"(по {meter_market_markup.CHUNK} написаний; причина — в «Логирование → Ошибки ИИ»)"
+                            )
                         _job_progress(key, current=index, total=len(type_ids), mit_number=meter_type.mit_number, failed=total["failed"])
                         if stats.get("stopped"):
                             total["errors"].append(f"{meter_type.mit_number}: ответ модели оборван по лимиту токенов")
@@ -849,7 +880,7 @@ def post_types_markup(
         except Exception as exc:  # noqa: BLE001
             _job_finish(key, error=str(exc))
 
-    _job_start(key, f"ИИ-разметка: {scope}", total=len(type_ids))
+    _job_start(key, f"ИИ-разметка: {scope}", total=len(type_ids), run_id=run_id)
     threading.Thread(target=_finishing_run(work, run_id, key), name=key, daemon=True).start()
     return {"started": True, "job": key, "types": len(type_ids)}
 
@@ -1002,7 +1033,7 @@ def post_manufacturer_markup(
         except Exception as exc:  # noqa: BLE001
             _job_finish(key, error=str(exc))
 
-    _job_start(key, f"Разбор приборов {manufacturer.name}")
+    _job_start(key, f"Разбор приборов {manufacturer.name}", run_id=run_id)
     threading.Thread(target=_finishing_run(work, run_id, key), name=f"meter-manufacturer-markup-{manufacturer_id}", daemon=True).start()
     return {"started": True, "job": key}
 
@@ -1180,6 +1211,7 @@ def post_proposals_decide(
     result = proposals.decide(
         db, accept=payload.accept, reject=payload.reject, user_id=user.id, reason=payload.reason,
         reason_kind=payload.reason_kind,
+        rejections=[(item.ids, item.reason, item.reason_kind) for item in payload.rejections],
     )
     log_action(db, component="meter_market", action="proposals_decide", result="success",
                details=", ".join(f"{k} {v}" for k, v in result.items() if v), user_id=user.id)

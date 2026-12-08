@@ -100,7 +100,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
     load();
     loadManufacturers();
   }, [load, loadManufacturers]);
-  const { jobs, startJob, cancelJob, hasRunning } = useCatalogJobs(refresh, fail);
+  const { visible: jobs, startJob, cancelJob, dismiss: dismissJob, hasRunning } = useCatalogJobs(refresh, fail);
 
   const rows = data?.items ?? null;
   const total = data?.total ?? 0;
@@ -217,7 +217,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
         />
       </div>
 
-      <CatalogJobs jobs={jobs} onCancel={cancelJob} />
+      <CatalogJobs jobs={jobs} onCancel={cancelJob} onDismiss={dismissJob} />
 
       {!rows ? (
         <div className="py-16 text-center text-sm text-zinc-500">Загружаю таблицу…</div>

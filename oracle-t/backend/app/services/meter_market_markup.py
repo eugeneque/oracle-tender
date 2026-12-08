@@ -50,7 +50,7 @@ from __future__ import annotations
 import re
 import sys
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Callable
 
 import pydantic
 from loguru import logger
@@ -95,6 +95,7 @@ SYSTEM_PROMPT = """\
 2. Иначе дай name — каноническое имя модификации: обозначение типа и значимые коды структуры
    обозначения, определяющие корпус/исполнение, вид измеряемой энергии, интерфейс и опции, —
    БЕЗ тока, напряжения и класса точности («НЕВА МТ 114 AS E4PC 5(60)A» → «НЕВА МТ 114 AS E4PC»).
+   name никогда не равно полному написанию поверителя: такое имя не примут.
    Написания одного исполнения с опечатками, кириллицей вместо латиницы, лишними пробелами
    («Е4 РС» = «E4PC») называй одинаково. Имена пиши так же, как у уже заведённых модификаций.
    Для нового имени заполни:
@@ -104,6 +105,8 @@ SYSTEM_PROMPT = """\
    - interface: каналы удалённой связи по коду интерфейса в обозначении, как в справочнике
      аналитика: "RS" (RS-485 / EIA 485), "GSM", "PLC", "RF", "LoRaWAN", "NB-IoT", "Ethernet",
      "Wi-Fi", "M-Bus", "Bluetooth", "ZigBee", несколько — через " и " («GSM и RS»);
+     "mod" — универсальный разъём для сменного модуля связи («MOD/n» у МИРТЕК) — пишется вместе
+     с каналами («RS и mod»), это НЕ ошибка в справочнике;
      "без интерфейса" — код прямо говорит, что удалённого интерфейса нет («O»);
      "н/д" — если кода интерфейса в написании нет и по описанию его не вывести.
      Оптический порт в interface не указывают;
@@ -184,7 +187,8 @@ CELL_SYSTEM_PROMPT = """\
 кодов» имеет наивысший приоритет; для его значения evidence — код и значение справочника, цитата
 из описания не нужна. Допустимые значения:
 phase — "1ф" или "3ф"; design — "din", "cabinet", "split", "nd";
-interface — каналы через " и " ("GSM и RS", "NB-Fi"), "без интерфейса" или "н/д";
+interface — каналы через " и " ("GSM и RS", "NB-Fi"), "без интерфейса" или "н/д"; "mod" — разъём сменного модуля
+связи («MOD/n» у МИРТЕК), пишется вместе с каналами ("RS и mod");
 mpi_years — целое число лет; smart_890 — "yes", "no" или "unknown".
 Если уверенности нет — confidence low и value пустым. Не выдумывай коды и номера листов.
 """
@@ -286,6 +290,43 @@ def _foreign_modification(db: Session, meter_type: MeterMarketType, name: str) -
     return owner == rules.MIRTEK and "миртек" not in name.casefold() and "mirtek" not in name.casefold()
 
 
+_PARAMETER_MEANING = re.compile(r"^\s*(базовый ток|максимальный ток|номинальн\w* (ток|напряжение)|класс точности)", re.IGNORECASE)
+_CURRENT_TOKEN = re.compile(r"^\d+(?:[.,]\d+)?(?:\(\d+\))?[AАaа]$")
+_VOLTAGE_TOKENS = {"220", "230", "380", "400", "3x230", "3х230", "57,7", "57.7"}
+
+
+def _name_parameters(
+    name: str,
+    meter_type: MeterMarketType,
+    modifications: list[MeterMarketModification],
+    code_entries: list[dict[str, Any]] | None,
+) -> list[str]:
+    """Коды тока, напряжения и класса точности в имени новой модификации (08.12.2026).
+
+    Модель вместо канонического имени вернула всё написание поверителя — «МИРТЕК-12-РУ-D17-2-A1R1-230-5-80А-ST-
+    RS485-MOD-P2-B-D» — и предпросмотр предложил «завести модификацию» и перевести на неё 66 865 поверок
+    МИРТЕК-12-РУ D17-2. Промпт это запрещает, но запрет в промпте — не гарантия. Части имени, которых нет ни в
+    обозначении типа, ни в именах заведённых модификаций, сверяются с «Расшифровкой кодов» типа (ток, напряжение,
+    класс точности) и с общим видом тока («80А», «5(60)A»); найденное — причина не заводить модификацию."""
+
+    allowed: set[str] = set()
+    for source in [meter_type.notation or "", *(m.name for m in modifications)]:
+        allowed |= {modification_key(t) for t in re.split(r"[\s\-–—]+", source) if t}
+    parameters = {
+        modification_key(entry["code"])
+        for entry in code_entries or []
+        if entry.get("code") and _PARAMETER_MEANING.search(entry.get("meaning") or "")
+    }
+    found = []
+    for token in (t for t in re.split(r"[\s\-–—]+", name) if t):
+        key = modification_key(token)
+        if not key or key in allowed:
+            continue
+        if key in parameters or _CURRENT_TOKEN.match(token) or token.replace("Х", "х").replace("X", "x") in _VOLTAGE_TOKENS:
+            found.append(token)
+    return found
+
+
 def _known(value: str | None) -> bool:
     return bool(value) and value not in ("н/д", "nd")
 
@@ -361,9 +402,11 @@ def apply_answer(
     *,
     recheck: bool = False,
     has_code_dictionary: bool = False,
+    code_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, int]:
     """Привязывает написания по ответу модели; новые модификации заводит в справочник. `recheck` —
-    уже привязанные (не вручную) написания переносятся, если расшифровка дала другую модификацию."""
+    уже привязанные (не вручную) написания переносятся, если расшифровка дала другую модификацию.
+    Имя с током/напряжением/классом точности — не модификация (`_name_parameters`): написание остаётся как было."""
 
     stats = {"mapped": 0, "created": 0, "skipped": 0, "corrected": 0}
     by_id = {s["id"]: s for s in spellings}
@@ -403,6 +446,10 @@ def apply_answer(
             name = re.sub(r"\s+", " ", item.name).strip()[:500]
             target = by_key.get(modification_key(name))
             if target is None and _foreign_modification(db, meter_type, name):
+                stats["skipped"] += 1
+                continue
+            if target is None and (extra := _name_parameters(name, meter_type, list(mods), code_entries)):
+                logger.info(f"Разметка ИИ {meter_type.mit_number}: «{name}» — не имя модификации ({', '.join(extra)}), пропущено")
                 stats["skipped"] += 1
                 continue
             if target is not None and _correct_existing(db, meter_type, target, item, now, has_code_dictionary):
@@ -527,6 +574,7 @@ def _apply_mapping_answer(
     answer: MappingAnswer,
     *,
     recheck: bool,
+    code_entries: list[dict[str, Any]] | None = None,
 ) -> dict[str, int]:
     """Лёгкая привязка без запроса атрибутов; значения добираются затем по ячейкам."""
 
@@ -548,6 +596,9 @@ def _apply_mapping_answer(
         elif item.name.strip():
             name = re.sub(r"\s+", " ", item.name).strip()[:500]
             target = by_key.get(modification_key(name))
+            if target is None and _name_parameters(name, meter_type, list(modifications), code_entries):
+                stats["skipped"] += 1
+                continue
             if target is None and not _foreign_modification(db, meter_type, name):
                 target = MeterMarketModification(
                     type_id=meter_type.id,
@@ -697,7 +748,11 @@ def markup_type(
     recheck: bool = False,
     include_modifications: bool = False,
     cell_mode: bool = False,
+    on_progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, int]:
+    """`on_progress(готово_пачек, всего_пачек)` — для полосы прогресса задания (08.12.2026): у МИРТЕК-32-РУ
+    ~25 пачек по минуте, и счётчик «Обработано 1 из 4 типов» по десять минут стоял на месте."""
+
     stats = {"mapped": 0, "created": 0, "skipped": 0, "corrected": 0, "failed": 0, "script": 0}
     manual_codes = load_code_entries(db, meter_type.id)
     lessons = edits.lessons_block(db, meter_type.id)  # правки аналитика с причинами (раздел 160)
@@ -729,7 +784,12 @@ def markup_type(
         else None
     )
     output_limit_failures = 0
+    chunks_total = (len(spellings) + CHUNK - 1) // CHUNK
+    if on_progress:
+        on_progress(0, chunks_total)
     for start in range(0, len(spellings), CHUNK):
+        if start and on_progress:
+            on_progress(start // CHUNK, chunks_total)
         chunk = spellings[start : start + CHUNK]
         mods = db.scalars(
             select(MeterMarketModification)
@@ -752,7 +812,9 @@ def markup_type(
                         max_output_tokens=4_000,
                         fallback_on_length=True,
                     )
-                    for key, value in _apply_mapping_answer(db, meter_type, unmapped, mapping_answer, recheck=recheck).items():
+                    for key, value in _apply_mapping_answer(
+                        db, meter_type, unmapped, mapping_answer, recheck=recheck, code_entries=manual_codes
+                    ).items():
                         stats[key] += value
                     db.commit()
                     if not has_manual_codes:
@@ -788,7 +850,8 @@ def markup_type(
                     fallback_on_length=True,
                 )
                 for key, value in apply_answer(
-                    db, meter_type, chunk, answer, recheck=recheck, has_code_dictionary=has_manual_codes
+                    db, meter_type, chunk, answer, recheck=recheck, has_code_dictionary=has_manual_codes,
+                    code_entries=manual_codes,
                 ).items():
                     stats[key] += value
             if not has_manual_codes:

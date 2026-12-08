@@ -15,7 +15,7 @@ import { cx } from "./cx";
  * `ModalHeader`, `ModalBody`, `ModalFooter`.
  */
 
-export type ModalSize = "sm" | "md" | "lg" | "xl" | "2xl" | "full";
+export type ModalSize = "sm" | "md" | "lg" | "xl" | "2xl" | "full" | "screen";
 
 const SIZE: Record<ModalSize, string> = {
   sm: "max-w-[400px]",
@@ -24,6 +24,8 @@ const SIZE: Record<ModalSize, string> = {
   xl: "max-w-[800px]",
   "2xl": "max-w-[1040px]",
   full: "max-w-[1280px]",
+  // Рабочее окно поверх раздела (предпросмотр исправлений): почти весь экран, а не колонка 1280 px (08.12.2026).
+  screen: "max-w-[1760px]",
 };
 
 export function Modal({

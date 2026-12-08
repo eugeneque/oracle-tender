@@ -46,7 +46,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
     api.get<MarketType[]>(`/meter-market/types?${params}`).then(setTypes).catch((err) => fail(err, "Не удалось загрузить новые типы"));
   }, [search, fail]);
   useEffect(load, [load]);
-  const { jobs, startJob, cancelJob, hasRunning } = useCatalogJobs(load, fail);
+  const { visible: jobs, startJob, cancelJob, dismiss: dismissJob, hasRunning } = useCatalogJobs(load, fail);
   const ids = (types ?? []).map((type) => type.id);
   // Флажок в шапке — про видимую страницу (как в почте): «Разметить все новые» отдельной кнопкой берёт весь список.
   const pageRows = pageSlice(types ?? [], page);
@@ -92,7 +92,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
           Разметить все новые
         </Button>
       </div>
-      <CatalogJobs jobs={jobs} onCancel={cancelJob} />
+      <CatalogJobs jobs={jobs} onCancel={cancelJob} onDismiss={dismissJob} />
       {!types ? (
         <div className="py-12 text-center text-sm text-zinc-500">Загружаю…</div>
       ) : types.length === 0 ? (

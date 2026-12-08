@@ -141,7 +141,14 @@ export function Select<T extends string>({
   );
 }
 
-/** Флажок BoardUI: квадрат 16 px с галочкой, подпись справа; вся строка нажимается. */
+/**
+ * Флажок BoardUI: квадрат 16 px с галочкой, подпись справа; вся строка нажимается.
+ *
+ * `relative` на подписи обязателен (08.12.2026): react-aria прячет настоящий `<input>` с `position: absolute`.
+ * Без позиционированного предка он вставал туда, где была бы строка без прокрутки таблицы, — далеко под
+ * экраном; при щелчке браузер переводил на него фокус и прокручивал весь `<html>`: страница «пропадала»,
+ * оставалась одна полоса «Выбрано типов» («Приборы», флажок типа внизу прокрученной таблицы).
+ */
 export function Checkbox({
   isSelected,
   onChange,
@@ -166,7 +173,7 @@ export function Checkbox({
       isIndeterminate={isIndeterminate}
       isDisabled={isDisabled}
       aria-label={ariaLabel}
-      className={cx("group inline-flex cursor-pointer items-center gap-2 text-[13px] text-zinc-300 outline-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50", className)}
+      className={cx("group relative inline-flex cursor-pointer items-center gap-2 text-[13px] text-zinc-300 outline-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50", className)}
     >
       {({ isSelected: on, isIndeterminate: mixed }) => (
         <>

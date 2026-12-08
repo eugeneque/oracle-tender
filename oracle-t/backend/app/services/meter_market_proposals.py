@@ -554,22 +554,31 @@ def decide(
     reason: str | None = None,
     reason_kind: str | None = None,
     auto: bool = False,
+    rejections: list[tuple[list[int], str | None, str | None]] | None = None,
 ) -> dict[str, int]:
     """Принять и отклонить предложения. Отклонение — с причиной (раздел 160); принятие сверяется с тем, что
-    сейчас в справочнике (см. докстринг модуля)."""
+    сейчас в справочнике (см. докстринг модуля). `rejections` — (ids, причина, вид) у каждой отмеченной ошибки
+    своя (08.12.2026); `reject` + `reason` — прежняя форма, одна причина на всех."""
 
-    text_reason = (reason or "").strip()
-    if reject and len(text_reason) < edits.REASON_MIN_CHARS:
-        raise HTTPException(status_code=422, detail="Напишите, почему отклоняете: причина нужна, чтобы ИИ не повторял ошибку")
-    if reason_kind is not None and reason_kind not in edits.REASON_KINDS:
-        raise HTTPException(status_code=422, detail="Неизвестный вид причины правки")
+    why: dict[int, tuple[str, str | None]] = {}
+    for group_ids, group_reason, group_kind in [*(rejections or []), *([(reject, reason, reason_kind)] if reject else [])]:
+        text_reason = (group_reason or "").strip()
+        if len(text_reason) < edits.REASON_MIN_CHARS:
+            raise HTTPException(status_code=422, detail="Напишите, почему отклоняете: причина нужна, чтобы ИИ не повторял ошибку")
+        if group_kind is not None and group_kind not in edits.REASON_KINDS:
+            raise HTTPException(status_code=422, detail="Неизвестный вид причины правки")
+        for pid in group_ids:
+            if pid in why:
+                raise HTTPException(status_code=422, detail="Одно предложение отмечено ошибкой с двумя разными причинами")
+            why[pid] = (text_reason, group_kind)
+    reject = list(why)
     ids = set(accept) | set(reject)
     if set(accept) & set(reject):
         raise HTTPException(status_code=422, detail="Одно и то же предложение нельзя и принять, и отклонить")
     rows = {p.id: p for p in db.scalars(select(MeterMarketProposal).where(MeterMarketProposal.id.in_(ids)))}
     result = {"accepted": 0, "agreed": 0, "superseded": 0, "rejected": 0, "skipped": 0}
     now = datetime.now(timezone.utc)
-    rejected_keys: set[tuple[int, str]] = set()
+    rejected_keys: dict[tuple[int, str], tuple[str, str | None]] = {}
     for pid in reject:
         proposal = rows.get(pid)
         if proposal is None or proposal.status != "pending":
@@ -579,17 +588,16 @@ def decide(
         proposal.status = "rejected"
         proposal.decided_at = now
         proposal.decided_by = user_id
-        proposal.reason = text_reason
-        proposal.reason_kind = reason_kind
+        proposal.reason, proposal.reason_kind = why[pid]
         if proposal.kind == "mapping" and isinstance(kept, int):
             kept_mod = db.get(MeterMarketModification, kept)
             kept = kept_mod.name if kept_mod else None
         _journal(db, proposal, "proposal_reject", user_id=user_id, kept=kept)
         result["rejected"] += 1
         if proposal.kind == "mod_new":
-            rejected_keys.add((proposal.type_id, proposal.new_key or ""))
-    # Отклонённая новая модификация — отклонены и привязки к ней.
-    for type_id, key in rejected_keys:
+            rejected_keys[(proposal.type_id, proposal.new_key or "")] = why[pid]
+    # Отклонённая новая модификация — отклонены и привязки к ней, с её причиной.
+    for (type_id, key), (text_reason, kind) in rejected_keys.items():
         for child in db.scalars(select(MeterMarketProposal).where(
             MeterMarketProposal.type_id == type_id, MeterMarketProposal.kind == "mapping",
             MeterMarketProposal.status == "pending", MeterMarketProposal.meta["target_key"].astext == key,
@@ -598,7 +606,7 @@ def decide(
             child.decided_at = now
             child.decided_by = user_id
             child.reason = text_reason
-            child.reason_kind = reason_kind
+            child.reason_kind = kind
             result["rejected"] += 1
     created: dict[str, int] = {}
     to_accept = sorted((rows[i] for i in accept if i in rows), key=lambda p: (_APPLY_ORDER.get(p.kind, 9), p.id))

@@ -2805,7 +2805,18 @@ export interface MarketCatalogJob {
   started_at?: string;
   updated_at?: string;
   finished_at?: string;
-  progress?: { current: number; total: number | null; mit_number: string | null; failed: number };
+  /** `step`/`steps` — пачки написаний текущего типа, `notation` — его обозначение (08.12.2026). */
+  /** Запуск предпросмотра (раздел 161): его предложения видны в карточке, пока задача идёт (08.12.2026). */
+  run_id?: number | null;
+  progress?: {
+    current: number;
+    total: number | null;
+    mit_number: string | null;
+    notation?: string | null;
+    failed: number;
+    step?: number | null;
+    steps?: number | null;
+  };
 }
 
 export interface MarketGroup {

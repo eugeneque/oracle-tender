@@ -1,4 +1,4 @@
-import { ArrowRight, Check, CheckCheck, GitCompareArrows, Inbox, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, CheckCheck, Copy, GitCompareArrows, Inbox, Pencil, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { ApiError, api } from "../../api/client";
@@ -12,7 +12,7 @@ import { cx } from "../board/cx";
 import { ReasonFields } from "./EditReason";
 import { fmt } from "./format";
 import { closePreview, getPreviewRun, notifyProposalsChanged, subscribePreview } from "./previewStore";
-import { reasonReady } from "./reasonPrompt";
+import { REASON_KINDS, reasonReady } from "./reasonPrompt";
 import type { EditReasonValue } from "./reasonPrompt";
 
 /**
@@ -23,10 +23,30 @@ import type { EditReasonValue } from "./reasonPrompt";
  * что станет, синим — что заполнится впервые. Каждую строку можно отметить «Ошибка ИИ»; отклонение уходит
  * с причиной в журнал правок и в запросы ИИ-разметки. Её собственные значения — истина: если она уже
  * поставила то же — предложение «совпало», если другое — её значение остаётся, а предложение забывается.
+ *
+ * 08.12.2026 (замечания аналитика): у каждой отмеченной ошибки — своя причина, она пишется прямо под строкой
+ * (или под заголовком таблицы для «Всё — ошибка») и закрепляется кнопкой «Готово». Раньше одна причина внизу
+ * окна шла на все ошибки из разных таблиц, а следующий шаг был только «Применить к этому типу». Кнопки
+ * применения называют, что произойдёт: «Принять 126 · отклонить 1». Окно — почти во весь экран.
  */
 
 type Filter = "all" | "change" | "fill";
 const GROUPS_STEP = 40;
+
+/** Отмеченная ошибка: какие предложения отклоняются и почему. `anchor` — строка, под которой пишется причина;
+ *  `null` — «Всё — ошибка» у таблицы, причина под её заголовком. */
+interface Note {
+  key: string;
+  ids: number[];
+  anchor: number | null;
+  groupKey: string;
+  typeId: number;
+  value: EditReasonValue;
+  done: boolean;
+}
+
+const EMPTY_REASON: EditReasonValue = { reason: "", reason_kind: "ai_wrong" };
+const kindLabel = (kind: string | null) => REASON_KINDS.find((item) => item.kind === kind)?.label ?? "Причина";
 
 export function ProposalPreviewHost({ canEdit }: { canEdit: boolean }) {
   const run = useSyncExternalStore(subscribePreview, getPreviewRun);
@@ -39,11 +59,11 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
   const [error, setError] = useState<string | null>(null);
   const [typeId, setTypeId] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
-  const [rejected, setRejected] = useState<Set<number>>(new Set());
-  const [reason, setReason] = useState<EditReasonValue>({ reason: "", reason_kind: "ai_wrong" });
+  const [notes, setNotes] = useState<Note[]>([]);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<MarketProposalDecision | null>(null);
   const [shown, setShown] = useState(GROUPS_STEP);
+  const [focusNote, setFocusNote] = useState<string | null>(null);
 
   const load = useCallback(() => {
     const query = runId === null ? "" : `?run_id=${runId}`;
@@ -57,6 +77,7 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
   }, [runId]);
   useEffect(load, [load]);
 
+  const rejected = useMemo(() => new Set(notes.flatMap((n) => n.ids)), [notes]);
   const current = data?.types.find((t) => t.type_id === typeId) ?? null;
   const items = useMemo(() => current?.groups.flatMap((g) => g.items) ?? [], [current]);
   const visibleGroups = useMemo(() => {
@@ -70,46 +91,79 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
     () => ({ all: items.length, change: items.filter((i) => i.change === "change").length, fill: items.filter((i) => i.change === "fill").length }),
     [items],
   );
+  const allIds = useMemo(() => data?.types.flatMap((t) => t.groups.flatMap((g) => g.items.map((i) => i.id))) ?? [], [data]);
   const rejectedHere = items.filter((i) => rejected.has(i.id)).length;
-  const allIds = data?.types.flatMap((t) => t.groups.flatMap((g) => g.items.map((i) => i.id))) ?? [];
   const rejectedAll = allIds.filter((id) => rejected.has(id)).length;
+  const notesHere = notes.filter((n) => n.typeId === typeId);
+  const unfinishedHere = notesHere.filter((n) => !n.done);
+  const unfinishedAll = notes.filter((n) => !n.done);
+  const lastDone = [...notes].reverse().find((n) => n.done) ?? null;
+
+  /** Снять предложения с прежних отметок (отметка без предложений исчезает). */
+  const without = (list: Note[], ids: number[]) =>
+    list.map((n) => ({ ...n, ids: n.ids.filter((id) => !ids.includes(id)) })).filter((n) => n.ids.length > 0);
 
   const toggle = (item: MarketProposalItem, group: MarketProposalGroup) => {
-    setRejected((prev) => {
-      const next = new Set(prev);
-      const reject = !next.has(item.id);
-      // Новая модификация отклонена — и привязки к ней (сервер делает то же).
-      const ids = item.kind === "mod_new" ? group.items.filter((i) => i.kind === "mapping").map((i) => i.id).concat(item.id) : [item.id];
-      ids.forEach((id) => (reject ? next.add(id) : next.delete(id)));
-      if (!reject && item.kind === "mapping") {
-        const parent = group.items.find((i) => i.kind === "mod_new");
-        if (parent) next.delete(parent.id);
-      }
-      return next;
-    });
+    if (!typeId) return;
+    if (rejected.has(item.id)) {
+      // Вернули привязку к новой модификации — модификация тоже не ошибка (сервер делает то же).
+      const parent = item.kind === "mapping" ? group.items.find((i) => i.kind === "mod_new") : undefined;
+      setNotes((list) => without(list, parent ? [item.id, parent.id] : [item.id]));
+      return;
+    }
+    // Новая модификация отклонена — и привязки к ней.
+    const ids = item.kind === "mod_new" ? [item.id, ...group.items.filter((i) => i.kind === "mapping").map((i) => i.id)] : [item.id];
+    const key = `i${item.id}`;
+    setNotes((list) => [...without(list, ids), { key, ids, anchor: item.id, groupKey: group.key, typeId, value: EMPTY_REASON, done: false }]);
+    setFocusNote(key);
   };
-  const toggleGroup = (group: MarketProposalGroup, reject: boolean) =>
-    setRejected((prev) => {
-      const next = new Set(prev);
-      group.items.forEach((i) => (reject ? next.add(i.id) : next.delete(i.id)));
-      return next;
-    });
+  const toggleGroup = (group: MarketProposalGroup, reject: boolean) => {
+    if (!typeId) return;
+    const ids = group.items.map((i) => i.id);
+    if (!reject) {
+      setNotes((list) => without(list, ids));
+      return;
+    }
+    const key = `g${group.key}`;
+    setNotes((list) => [...without(list, ids), { key, ids, anchor: null, groupKey: group.key, typeId, value: EMPTY_REASON, done: false }]);
+    setFocusNote(key);
+  };
+  const updateNote = (key: string, patch: Partial<Note>) => setNotes((list) => list.map((n) => (n.key === key ? { ...n, ...patch } : n)));
+  const dropNote = (key: string) => setNotes((list) => list.filter((n) => n.key !== key));
+
+  /** «Показать» — к первой отметке без причины, даже если она в другом типе. */
+  const showUnfinished = () => {
+    const note = unfinishedHere[0] ?? unfinishedAll[0];
+    if (!note) return;
+    if (note.typeId !== typeId) setTypeId(note.typeId);
+    setFilter("all");
+    setShown(Number.MAX_SAFE_INTEGER);
+    setFocusNote(note.key);
+  };
+  useEffect(() => {
+    if (!focusNote) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById(`note-${focusNote}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      setFocusNote(null);
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [focusNote, typeId]);
 
   const apply = async (scope: "type" | "all") => {
     if (!data) return;
     const ids = scope === "type" ? items.map((i) => i.id) : allIds;
-    const reject = ids.filter((id) => rejected.has(id));
+    const inScope = new Set(ids);
+    const scoped = notes.filter((n) => n.ids.some((id) => inScope.has(id)));
     const accept = ids.filter((id) => !rejected.has(id));
     setBusy(true);
     setError(null);
     try {
       const decision = await api.post<MarketProposalDecision>("/meter-market/proposals/decide", {
         accept,
-        reject,
-        ...(reject.length ? { reason: reason.reason.trim(), reason_kind: reason.reason_kind } : {}),
+        rejections: scoped.map((n) => ({ ids: n.ids, reason: n.value.reason.trim(), reason_kind: n.value.reason_kind })),
       });
       setResult(decision);
-      setRejected((prev) => new Set([...prev].filter((id) => !ids.includes(id))));
+      setNotes((list) => list.filter((n) => !scoped.includes(n)));
       setShown(GROUPS_STEP);
       notifyProposalsChanged();
       load();
@@ -120,16 +174,18 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
     }
   };
 
-  const needReason = rejectedHere > 0 && !reasonReady(reason);
   const multi = (data?.types.length ?? 0) > 1;
+  const acceptHere = items.length - rejectedHere;
+  const acceptAll = allIds.length - rejectedAll;
+  const decisionLabel = (accept: number, reject: number) => (reject > 0 ? `Принять ${fmt(accept)} · отклонить ${fmt(reject)}` : `Принять ${fmt(accept)}`);
 
   return (
     <Modal
       isOpen
       onOpenChange={(open) => !open && !busy && onClose()}
-      size="full"
-      isDismissable={!busy && rejected.size === 0}
-      className="h-[min(880px,calc(100vh-3rem))]"
+      size="screen"
+      isDismissable={!busy && notes.length === 0}
+      className="h-[calc(100vh-3rem)]"
     >
       <ModalHeader
         icon={GitCompareArrows}
@@ -196,9 +252,13 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
               </select>
             )}
             {multi && (
-              <nav aria-label="Типы СИ" className="hidden w-60 shrink-0 space-y-0.5 overflow-y-auto md:block">
+              // Список типов закреплён: при прокрутке длинного типа он не уезжает и колонка слева не пустеет.
+              <nav aria-label="Типы СИ" className="hidden max-h-full w-64 shrink-0 space-y-0.5 overflow-y-auto md:sticky md:top-0 md:block md:self-start">
+
                 {data.types.map((t) => {
-                  const bad = t.groups.reduce((n, g) => n + g.items.filter((i) => rejected.has(i.id)).length, 0);
+                  const typeIds = new Set(t.groups.flatMap((g) => g.items.map((i) => i.id)));
+                  const bad = [...typeIds].filter((id) => rejected.has(id)).length;
+                  const open = notes.filter((n) => n.typeId === t.type_id && !n.done).length;
                   return (
                     <button
                       key={t.type_id}
@@ -216,10 +276,11 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
                         <span className="truncate">{t.notation ?? t.mit_number}</span>
                         <span className="tabular-nums text-xs text-zinc-500">{t.count}</span>
                       </span>
-                      <span className="truncate text-xs text-zinc-500">
+                      <span className="text-xs leading-5 text-zinc-500">
                         {t.mit_number}
                         {t.manufacturer ? ` · ${t.manufacturer}` : ""}
                         {bad ? <span className="text-red-300"> · ошибок {bad}</span> : null}
+                        {open ? <span className="text-amber-300"> · без причины {open}</span> : null}
                       </span>
                     </button>
                   );
@@ -245,9 +306,13 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
                   key={group.key}
                   group={group}
                   rejected={rejected}
+                  notes={notesHere.filter((n) => n.groupKey === group.key)}
+                  lastDone={lastDone}
                   canEdit={canEdit}
                   onToggle={(item) => toggle(item, current!.groups.find((g) => g.key === group.key) ?? group)}
-                  onToggleGroup={(reject) => toggleGroup(group, reject)}
+                  onToggleGroup={(reject) => toggleGroup(current!.groups.find((g) => g.key === group.key) ?? group, reject)}
+                  onNoteChange={updateNote}
+                  onNoteDrop={dropNote}
                 />
               ))}
               {visibleGroups.length > shown && (
@@ -263,49 +328,51 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
       </ModalBody>
 
       {data && data.total > 0 && (
-        <ModalFooter className="!flex-col !items-stretch gap-3">
-          {rejectedHere > 0 && (
-            <div className="max-h-[40vh] overflow-y-auto rounded-xl border border-red-400/15 bg-red-500/[0.04] p-3">
-              <ReasonFields
-                value={reason}
-                onChange={setReason}
-                required
-                compact
-                hint={`Отмечено ошибок: ${rejectedHere}. Одна причина на все отмеченные — она попадёт в журнал правок и в запросы ИИ при разметке этого типа и производителя.`}
-              />
-            </div>
-          )}
-          <div className="flex flex-col-reverse gap-2 lg:flex-row lg:items-center lg:justify-between">
-            <p className="min-w-0 text-xs text-zinc-500">
-              {canEdit ? (
-                <>
-                  Примется <span className="text-emerald-300">{items.length - rejectedHere}</span> · отклонится{" "}
-                  <span className="text-red-300">{rejectedHere}</span>. Если вы уже поставили своё значение, оно останется.
-                </>
-              ) : (
-                "Решения принимают аналитик и администратор — у вас просмотр."
-              )}
-            </p>
-            <div className="flex shrink-0 flex-col-reverse gap-2 md:flex-row md:justify-end">
-              <Button variant="ghost" onClick={onClose} disabled={busy}>
-                Решить позже
-              </Button>
-              {multi && (
-                <Button
-                  variant="secondary"
-                  icon={CheckCheck}
-                  disabled={!canEdit || (rejectedAll > 0 && !reasonReady(reason))}
-                  busy={busy}
-                  onClick={() => void apply("all")}
-                  title="Все типы в окне: отмеченные ошибки отклоняются, остальное принимается"
-                >
-                  Применить по всем типам · {fmt(allIds.length)}
+        <ModalFooter className="!flex-col !items-stretch gap-2 lg:!flex-row lg:!items-center lg:!justify-between">
+          <div className="min-w-0 text-xs">
+            {!canEdit ? (
+              <p className="text-zinc-500">Решения принимают аналитик и администратор — у вас просмотр.</p>
+            ) : unfinishedAll.length > 0 ? (
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-amber-200">
+                <AlertTriangle size={14} className="shrink-0" aria-hidden />
+                Допишите причину у отмеченных ошибок ({unfinishedAll.length}) и нажмите «Готово» под каждой.
+                <Button variant="ghost" size="xs" onClick={showUnfinished}>
+                  Показать
                 </Button>
-              )}
-              <Button variant="primary" icon={Check} disabled={!canEdit || needReason} busy={busy} onClick={() => void apply("type")}>
-                {multi ? "Применить к этому типу" : "Применить"} · {fmt(items.length)}
+              </p>
+            ) : (
+              <p className="text-zinc-500">
+                Отклонённые уйдут с причинами в журнал правок и в запросы ИИ. Если вы уже поставили своё значение, оно останется.
+              </p>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-col-reverse gap-2 md:flex-row md:justify-end">
+            <Button variant="ghost" onClick={onClose} disabled={busy}>
+              Решить позже
+            </Button>
+            {multi && (
+              <Button
+                variant="secondary"
+                icon={CheckCheck}
+                disabled={!canEdit || unfinishedAll.length > 0}
+                busy={busy}
+                onClick={() => void apply("all")}
+                title="Все типы в окне: отмеченные ошибки отклоняются со своими причинами, остальное принимается"
+              >
+                Все типы: {decisionLabel(acceptAll, rejectedAll)}
               </Button>
-            </div>
+            )}
+            <Button
+              variant="primary"
+              icon={Check}
+              disabled={!canEdit || unfinishedHere.length > 0}
+              busy={busy}
+              onClick={() => void apply("type")}
+              title={multi ? "Только этот тип: отмеченные ошибки отклоняются со своими причинами, остальное принимается" : undefined}
+            >
+              {multi ? `${current?.notation ?? current?.mit_number ?? "Тип"}: ` : ""}
+              {decisionLabel(acceptHere, rejectedHere)}
+            </Button>
           </div>
         </ModalFooter>
       )}
@@ -343,20 +410,92 @@ function ResultBanner({ result, onDismiss }: { result: MarketProposalDecision; o
   );
 }
 
+/**
+ * Причина отмеченной ошибки — прямо под строкой (или под заголовком таблицы). Пока не нажато «Готово» — поля;
+ * после — одна строка «вид — текст» с «Изменить». «Как у предыдущей» — когда несколько ошибок по одному поводу.
+ */
+function NoteEditor({
+  note,
+  lastDone,
+  onChange,
+  onDrop,
+}: {
+  note: Note;
+  lastDone: Note | null;
+  onChange: (key: string, patch: Partial<Note>) => void;
+  onDrop: (key: string) => void;
+}) {
+  const many = note.ids.length > 1;
+  if (note.done)
+    return (
+      <div id={`note-${note.key}`} className="flex items-start gap-3 border-t border-red-400/10 bg-red-500/[0.04] px-4 py-2 text-xs">
+        <X size={13} className="mt-0.5 shrink-0 text-red-300" aria-hidden />
+        <p className="min-w-0 flex-1 text-zinc-300">
+          <span className="text-zinc-500">{many ? `Ошибка (${note.ids.length}): ` : "Ошибка: "}</span>
+          <span className="font-medium text-zinc-200">{kindLabel(note.value.reason_kind)}</span> — {note.value.reason.trim()}
+        </p>
+        <Button variant="ghost" size="xs" icon={Pencil} onClick={() => onChange(note.key, { done: false })}>
+          Изменить
+        </Button>
+      </div>
+    );
+  const copyable = lastDone && lastDone.key !== note.key ? lastDone : null;
+  return (
+    <div id={`note-${note.key}`} className="border-t border-red-400/15 bg-red-500/[0.05] px-4 py-3">
+      <p className="mb-2 text-xs font-medium text-red-200">
+        {note.anchor === null ? `Почему вся таблица — ошибка (${note.ids.length})?` : many ? `Почему это ошибка? Вместе с привязками: ${note.ids.length}` : "Почему это ошибка?"}
+      </p>
+      <ReasonFields value={note.value} onChange={(value) => onChange(note.key, { value })} required compact />
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          {copyable && (
+            <Button
+              variant="ghost"
+              size="xs"
+              icon={Copy}
+              onClick={() => onChange(note.key, { value: { ...copyable.value } })}
+              title={`${kindLabel(copyable.value.reason_kind)} — ${copyable.value.reason}`}
+            >
+              Как у предыдущей: «{copyable.value.reason.trim().slice(0, 40)}{copyable.value.reason.trim().length > 40 ? "…" : ""}»
+            </Button>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={() => onDrop(note.key)}>
+            Это не ошибка
+          </Button>
+          <Button variant="primary" size="sm" icon={Check} disabled={!reasonReady(note.value)} onClick={() => onChange(note.key, { done: true })}>
+            Готово
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function GroupCard({
   group,
   rejected,
+  notes,
+  lastDone,
   canEdit,
   onToggle,
   onToggleGroup,
+  onNoteChange,
+  onNoteDrop,
 }: {
   group: MarketProposalGroup;
   rejected: Set<number>;
+  notes: Note[];
+  lastDone: Note | null;
   canEdit: boolean;
   onToggle: (item: MarketProposalItem) => void;
   onToggleGroup: (reject: boolean) => void;
+  onNoteChange: (key: string, patch: Partial<Note>) => void;
+  onNoteDrop: (key: string) => void;
 }) {
   const allRejected = group.items.every((i) => rejected.has(i.id));
+  const groupNote = notes.find((n) => n.anchor === null);
   return (
     <section className="overflow-hidden rounded-xl border border-white/[0.08]">
       <header className="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2">
@@ -373,10 +512,17 @@ function GroupCard({
           </Button>
         )}
       </header>
+      {groupNote && <NoteEditor note={groupNote} lastDone={lastDone} onChange={onNoteChange} onDrop={onNoteDrop} />}
       <ul className="divide-y divide-white/[0.05]">
-        {group.items.map((item) => (
-          <DiffRow key={item.id} item={item} rejected={rejected.has(item.id)} canEdit={canEdit} onToggle={() => onToggle(item)} />
-        ))}
+        {group.items.map((item) => {
+          const note = notes.find((n) => n.anchor === item.id);
+          return (
+            <li key={item.id}>
+              <DiffRow item={item} rejected={rejected.has(item.id)} canEdit={canEdit} onToggle={() => onToggle(item)} />
+              {note && <NoteEditor note={note} lastDone={lastDone} onChange={onNoteChange} onDrop={onNoteDrop} />}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -392,7 +538,7 @@ function DiffRow({ item, rejected, canEdit, onToggle }: { item: MarketProposalIt
   const what = item.kind === "mapping" ? "модификация" : item.kind === "variant_field" ? item.field_label : null;
   const fill = item.change === "fill";
   return (
-    <li className={cx("grid grid-cols-1 gap-x-4 gap-y-1.5 px-4 py-2.5 text-sm md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto]", rejected && "bg-red-500/[0.04]")}>
+    <div className={cx("grid grid-cols-1 gap-x-4 gap-y-1.5 px-4 py-2.5 text-sm md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto]", rejected && "bg-red-500/[0.04]")}>
       <div className="min-w-0">
         {subject}
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
@@ -422,17 +568,15 @@ function DiffRow({ item, rejected, canEdit, onToggle }: { item: MarketProposalIt
           <div className="flex flex-wrap items-center gap-1.5">
             {fill ? (
               <span className="text-xs text-zinc-600">{item.kind === "mapping" ? "не размечено" : "пусто"}</span>
+            ) : rejected ? (
+              <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-zinc-200" title="Останется как есть">
+                {item.old}
+              </span>
             ) : (
-              rejected ? (
-                <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-zinc-200" title="Останется как есть">
-                  {item.old}
-                </span>
-              ) : (
-                <del className="rounded-md bg-red-500/10 px-1.5 py-0.5 text-red-200 decoration-red-300/50">
-                  <span className="mr-1 select-none font-mono text-red-300/80" aria-hidden>−</span>
-                  {item.old}
-                </del>
-              )
+              <del className="rounded-md bg-red-500/10 px-1.5 py-0.5 text-red-200 decoration-red-300/50">
+                <span className="mr-1 select-none font-mono text-red-300/80" aria-hidden>−</span>
+                {item.old}
+              </del>
             )}
             <ArrowRight size={13} className="shrink-0 text-zinc-600" aria-hidden />
             <ins
@@ -463,13 +607,13 @@ function DiffRow({ item, rejected, canEdit, onToggle }: { item: MarketProposalIt
               "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
               rejected ? "bg-red-500/15 text-red-200 hover:bg-red-500/20" : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200",
             )}
-            title={rejected ? "Вернуть: принять предложение" : "Отметить как ошибку ИИ — отклонится с причиной"}
+            title={rejected ? "Вернуть: принять предложение" : "Отметить как ошибку ИИ — под строкой появится поле для причины"}
           >
             <X size={13} />
             {rejected ? "Ошибка ИИ" : "Ошибка?"}
           </button>
         )}
       </div>
-    </li>
+    </div>
   );
 }

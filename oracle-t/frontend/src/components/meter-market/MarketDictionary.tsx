@@ -31,6 +31,7 @@ import { InterfaceReviewQueue } from "./InterfaceReview";
 import { TwinsQueue } from "./TwinsQueue";
 import { VariantMapper } from "./VariantMapper";
 import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
+import { RUN_STATUS } from "./jobs";
 import { getProposalsVersion, openPreview, subscribeProposals } from "./previewStore";
 
 /**
@@ -163,6 +164,7 @@ function ProposalRuns() {
         <THead>
           <tr>
             <Th>Запуск</Th>
+            <Th>Статус</Th>
             <Th>Когда</Th>
             <Th align="right">Ждут решения</Th>
             <Th align="right">Затрагивают поверок</Th>
@@ -172,9 +174,12 @@ function ProposalRuns() {
         <tbody>
           {runs.map((run) => (
             <Tr key={run.id} interactive onClick={() => openPreview(run.id)}>
-              <Td className="text-zinc-100">
-                {run.label}
-                {run.state === "running" && <span className="ml-2 text-xs text-amber-300">идёт</span>}
+              <Td className="text-zinc-100">{run.label}</Td>
+              <Td>
+                {/* 08.12.2026: статус — отдельным столбцом, чипом BoardUI (bold — для статусов), а не жёлтым словом после названия. */}
+                <Chip variant="bold" color={(RUN_STATUS[run.state] ?? { color: "neutral" }).color}>
+                  {(RUN_STATUS[run.state] ?? { label: run.state }).label}
+                </Chip>
               </Td>
               <Td className="text-zinc-400">{new Date(run.created_at).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}</Td>
               <Td align="right">{fmt(run.pending)}</Td>

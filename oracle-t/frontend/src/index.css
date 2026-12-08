@@ -825,3 +825,9 @@ html.theme-switching *::after {
     animation: none;
   }
 }
+
+/* board/Progress: бегущий отрезок, пока доля неизвестна (08.12.2026). */
+@keyframes board-progress {
+  0% { left: -33%; }
+  100% { left: 100%; }
+}

@@ -17,11 +17,22 @@ class EditReason(BaseModel):
 REASON_FIELDS = {"reason", "reason_kind"}
 
 
+class ProposalRejectionIn(EditReason):
+    """Отклонённые предложения с одной причиной — у каждой отмеченной ошибки (или «Всё — ошибка» группы) своя."""
+
+    ids: list[int] = Field(min_length=1, max_length=20000)
+
+
 class ProposalDecisionIn(EditReason):
-    """Решение по предложениям автозаполнения (раздел 161): отклонение — с причиной."""
+    """Решение по предложениям автозаполнения (раздел 161): отклонение — с причиной.
+
+    08.12.2026: `rejections` — причина у каждой отмеченной ошибки. Раньше одна `reason` шла на все отклонённые, хотя
+    ошибки отмечали в разных таблицах и по разным поводам («Применить» с одной причиной — замечание аналитика).
+    Старая форма (`reject` + `reason`) работает по-прежнему."""
 
     accept: list[int] = Field(default_factory=list, max_length=20000)
     reject: list[int] = Field(default_factory=list, max_length=20000)
+    rejections: list[ProposalRejectionIn] = Field(default_factory=list, max_length=5000)
 
 
 class VariantMapIn(EditReason):

@@ -181,6 +181,11 @@ def _coerce_shape(raw_text: str, response_model: type[pydantic.BaseModel]) -> ob
     в котором значение поля не массив, а JSON-строка с ним. Оба ответа содержательно верны,
     и терять кусок документации после трёх минутных повторов из-за формы обёртки нельзя.
     Всё остальное отдаётся как есть — валидация решит.
+
+    08.12.2026: третья форма — двойная обёртка `{"items": [{"items": [...]}]}`. Qwen так отвечал на
+    ИИ-разметке «Приборов» (`MarkupAnswer`): содержимое верное, но три повтора при temperature=0 давали
+    ту же форму, и пачка из 8 написаний уходила в «Ошибок N» после минуты ожидания. Элементы, у которых
+    нет ничего, кроме того же поля-списка, разворачиваются.
     """
 
     data = json.loads(raw_text)
@@ -190,7 +195,11 @@ def _coerce_shape(raw_text: str, response_model: type[pydantic.BaseModel]) -> ob
     (name, info), = fields.items()
     origin = getattr(info.annotation, "__origin__", None)
     if isinstance(data, list) and origin is list:
-        return {name: data}
+        data = {name: data}
+    if isinstance(data, dict) and origin is list and isinstance(data.get(name), list):
+        items = data[name]
+        if items and all(isinstance(item, dict) and set(item) == {name} and isinstance(item[name], list) for item in items):
+            return {**data, name: [inner for item in items for inner in item[name]]}
     if isinstance(data, dict) and isinstance(data.get(name), str) and origin is list:
         try:
             return {name: json.loads(data[name])}

@@ -9,9 +9,10 @@ import { cx } from "./cx";
  * под таблицей — страницы. Плотность одна на весь раздел: шрифт строк 13 px, шапки 12 px (раздел 163).
  */
 
+/** `relative` — чтобы всё абсолютно позиционированное внутри строк прокручивалось вместе с таблицей (08.12.2026). */
 export function TableFrame({ children, className, busy }: { children: ReactNode; className?: string; busy?: boolean }) {
   return (
-    <div className={cx("overflow-auto rounded-xl border border-white/[0.08] bg-zinc-900/40 transition-opacity", busy && "opacity-60", className)}>
+    <div className={cx("relative overflow-auto rounded-xl border border-white/[0.08] bg-zinc-900/40 transition-opacity", busy && "opacity-60", className)}>
       <table className="w-full border-separate border-spacing-0 text-[13px]">{children}</table>
     </div>
   );

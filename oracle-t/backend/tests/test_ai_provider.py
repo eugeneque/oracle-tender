@@ -323,6 +323,12 @@ def test_coerce_shape_unwraps_bare_list_and_stringified_field():
     }
     # Строка в поле, которая не JSON, — отдаётся как есть, ошибку даст валидация.
     assert _coerce_shape('{"items": "не json"}', Wrapper) == {"items": "не json"}
+    # Двойная обёртка Qwen (08.12.2026, ИИ-разметка «Приборов»): разворачивается, обычные элементы не трогаются.
+    assert _coerce_shape('{"items": [{"items": [{"text": "a"}, {"text": "b"}]}]}', Wrapper) == {
+        "items": [{"text": "a"}, {"text": "b"}]
+    }
+    assert _coerce_shape('[{"items": [{"text": "a"}]}]', Wrapper) == {"items": [{"text": "a"}]}
+    assert _coerce_shape('{"items": [{"items": [], "text": "x"}]}', Wrapper) == {"items": [{"items": [], "text": "x"}]}
 
 
 def test_spending_limit_is_not_retried_and_says_what_to_do(monkeypatch):
