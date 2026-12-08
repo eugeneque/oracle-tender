@@ -2971,4 +2971,6 @@ export interface MarketProposalDecision {
   superseded: number;
   rejected: number;
   skipped: number;
+  /** Удалено полных обозначений, от которых ушли все написания (уборка, раздел 172). */
+  dropped?: number;
 }

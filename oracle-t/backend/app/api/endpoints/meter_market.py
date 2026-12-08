@@ -43,6 +43,7 @@ from app.schemas.meter_market import (
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_dictionary as dictionary
 from app.services import meter_market_edits as edits
+from app.services import meter_market_naming as naming
 from app.services import meter_market_proposals as proposals
 from app.services import meter_market_explain as explain
 from app.services import meter_market_report as report
@@ -329,9 +330,12 @@ def post_remap(db: Session = Depends(get_db), user: User = Depends(require_analy
     разметки или правки справочника, без загрузки Excel. Ручная разметка не трогается."""
 
     # Предпросмотр (раздел 161): шаблоны работают в песочнице, привязки — предложениями.
-    run = proposals.start_run(db, kind="remap", label="Пересчёт разметки по шаблонам", user_id=user.id)
+    run = proposals.start_run(db, kind="remap", label="Пересчёт разметки по шаблонам и уборка полных обозначений", user_id=user.id)
     type_ids = list(db.execute(text("SELECT id FROM meter_market_types")).scalars())
-    stats = proposals.preview(db, run.id, type_ids, lambda session: {"remapped": dictionary.remap_auto(session)})
+    # Заодно уборка полных обозначений вместо модификаций (раздел 172): их написания — к записям аналитика.
+    stats = proposals.preview(db, run.id, type_ids, lambda session: {
+        "merged": naming.merge(session)["merge_variants"], "remapped": dictionary.remap_auto(session),
+    })
     proposals.finish_run(db, run.id, stats=stats)
     log_action(
         db,
@@ -1213,6 +1217,7 @@ def post_proposals_decide(
         db, accept=payload.accept, reject=payload.reject, user_id=user.id, reason=payload.reason,
         reason_kind=payload.reason_kind,
         rejections=[(item.ids, item.reason, item.reason_kind) for item in payload.rejections],
+        renames=payload.renames,
     )
     log_action(db, component="meter_market", action="proposals_decide", result="success",
                details=", ".join(f"{k} {v}" for k, v in result.items() if v), user_id=user.id)

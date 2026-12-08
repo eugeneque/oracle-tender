@@ -14,6 +14,7 @@ from app.models.meter_market import (
     MeterMarketType,
     TypeReviewStatus,
 )
+from app.services import meter_market_naming as naming
 from app.services.meter_market_loader import is_ee_title
 
 
@@ -24,6 +25,7 @@ class SyncStats:
     types_updated: int = 0
     modifications_created: int = 0
     skipped_foreign: int = 0
+    skipped_designations: int = 0
 
 
 def sync_manufacturer(
@@ -71,9 +73,18 @@ def sync_manufacturer(
         existing = set(
             db.scalars(select(MeterMarketModification.name).where(MeterMarketModification.type_id == meter_type.id)).all()
         )
+        # Испытанные модификации карточки ФГИС — полные обозначения («НАРТИС-И100-W112-2-A1R1-230-5-100A-…»).
+        # У типа, где аналитик уже назвал записи коротко, они становились «модификациями» рядом с её записями,
+        # и разметка переводила на них поверки (08.12.2026, раздел 172). Заводим их только типу без записей
+        # или с той же манерой имён (ФОБОС, НАРТИС-Р — ток в имени у большинства).
+        raw_existing = sum(naming.is_raw_designation(n, meter_type.notation) for n in existing)
+        clean_convention = bool(existing) and raw_existing / len(existing) < naming.CONVENTION_SHARE
         for name in result.tested_modifications:
             name = " ".join(name.split()).strip()
             if not name or name in existing:
+                continue
+            if clean_convention and naming.is_raw_designation(name, meter_type.notation):
+                stats.skipped_designations += 1
                 continue
             db.add(MeterMarketModification(type_id=meter_type.id, name=name))
             existing.add(name)

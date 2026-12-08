@@ -816,18 +816,43 @@ def test_cell_mode_commits_successful_batch_before_next_output_limit(db_session,
     assert len(calls) == 2
 
 
-def test_full_recheck_remaps_variant_and_preserves_localization(db_session):
+def test_full_recheck_does_not_split_modification_by_spelling(db_session):
+    """08.12.2026, раздел 172: полный опрос копировал модификацию и называл копию полным написанием поверителя.
+    Теперь написание остаётся у записи аналитика, интерфейс по коду — у написания; исполнения у записи нет —
+    «соседа» не заводим (решит разметка ячеек)."""
+
     meter_type, current = _modification(db_session, raw="ФОБОС1")
     current.in_rpp = True
     current.score = 115.0
     variant = _variant_with_count(db_session, meter_type, current)
     characteristics.apply_script_to_type(db_session, meter_type, recheck=True)
     db_session.refresh(variant)
-    target = db_session.get(MeterMarketModification, variant.modification_id)
-    assert target.id != current.id
-    assert (target.design, target.interface) == ("cabinet", "GSM, NB-Fi, mod")
-    assert target.in_rpp is True and target.score == 115.0
+    assert variant.modification_id == current.id
+    names = db_session.scalars(select(MeterMarketModification.name).where(MeterMarketModification.type_id == meter_type.id)).all()
+    assert names == ["ФОБОС1"]
     assert variant.interface == "GSM, NB-Fi, mod" and variant.interface_source == "rule"
+    assert variant.interface_note.startswith("По описанию типа")
+
+
+def test_full_recheck_other_design_goes_to_short_sibling(db_session):
+    """Другое исполнение по коду — запись «<модификация> (шкаф)» с РПП и баллами записи аналитика, а не копия с
+    именем всего написания (W113-2 «DIN» и написание «…-W113-2-…» шкафное — 2257 у НАРТИС-И100)."""
+
+    meter_type, current = _modification(db_session, raw="ФОБОС1")
+    current.in_rpp, current.score = True, 115.0
+    characteristics.apply_attribute(db_session, current, "design", "din", source="manual", status="confirmed")
+    variant = _variant_with_count(db_session, meter_type, current)
+    characteristics.apply_script_to_type(db_session, meter_type, recheck=True)
+    db_session.refresh(variant)
+    target = db_session.get(MeterMarketModification, variant.modification_id)
+    assert target.name == "ФОБОС1 (шкафное)"
+    assert target.design == "cabinet" and target.in_rpp is True and target.score == 115.0
+    assert "Заведено скриптом" in target.comment
+    assert variant.interface == "GSM, NB-Fi, mod"
+    # Повторный опрос не плодит записи.
+    characteristics.apply_script_to_type(db_session, meter_type, recheck=True)
+    names = db_session.scalars(select(MeterMarketModification.name).where(MeterMarketModification.type_id == meter_type.id)).all()
+    assert len(names) == 2
 
 
 def test_full_recheck_takes_interface_from_codebook_and_does_not_split_modification(db_session):

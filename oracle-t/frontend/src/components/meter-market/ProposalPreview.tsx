@@ -65,6 +65,8 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
   const [result, setResult] = useState<MarketProposalDecision | null>(null);
   const [shown, setShown] = useState(GROUPS_STEP);
   const [focusNote, setFocusNote] = useState<string | null>(null);
+  // Имя новой модификации, поправленное до принятия (раздел 172): id предложения «завести» → имя.
+  const [renames, setRenames] = useState<Record<number, string>>({});
 
   const load = useCallback(() => {
     const query = runId === null ? "" : `?run_id=${runId}`;
@@ -162,9 +164,13 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
       const decision = await api.post<MarketProposalDecision>("/meter-market/proposals/decide", {
         accept,
         rejections: scoped.map((n) => ({ ids: n.ids, reason: n.value.reason.trim(), reason_kind: n.value.reason_kind })),
+        renames: Object.fromEntries(
+          Object.entries(renames).filter(([id, name]) => inScope.has(Number(id)) && !rejected.has(Number(id)) && name.trim()),
+        ),
       });
       setResult(decision);
       setNotes((list) => list.filter((n) => !scoped.includes(n)));
+      setRenames((map) => Object.fromEntries(Object.entries(map).filter(([id]) => !inScope.has(Number(id)))));
       setShown(GROUPS_STEP);
       notifyProposalsChanged();
       load();
@@ -314,6 +320,8 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
                   onToggleGroup={(reject) => toggleGroup(current!.groups.find((g) => g.key === group.key) ?? group, reject)}
                   onNoteChange={updateNote}
                   onNoteDrop={dropNote}
+                  renames={renames}
+                  onRename={(id, name) => setRenames((map) => ({ ...map, [id]: name }))}
                 />
               ))}
               {visibleGroups.length > shown && (
@@ -403,6 +411,7 @@ function ResultBanner({ result, onDismiss }: { result: MarketProposalDecision; o
     result.agreed && `совпало с вашими значениями ${fmt(result.agreed)} — ИИ определил верно`,
     result.superseded && `оставлено ваше ${fmt(result.superseded)} — вы уже поставили другое`,
     result.rejected && `отклонено ${fmt(result.rejected)}`,
+    result.dropped && `удалено полных обозначений без написаний: ${fmt(result.dropped)}`,
   ].filter(Boolean);
   return (
     <Banner tone="success" icon={Check} title="Решения применены" onDismiss={onDismiss}>
@@ -484,6 +493,8 @@ function GroupCard({
   onToggleGroup,
   onNoteChange,
   onNoteDrop,
+  renames,
+  onRename,
 }: {
   group: MarketProposalGroup;
   rejected: Set<number>;
@@ -494,15 +505,19 @@ function GroupCard({
   onToggleGroup: (reject: boolean) => void;
   onNoteChange: (key: string, patch: Partial<Note>) => void;
   onNoteDrop: (key: string) => void;
+  renames: Record<number, string>;
+  onRename: (id: number, name: string) => void;
 }) {
+  const created = group.items.find((i) => i.kind === "mod_new");
+  const label = (created && renames[created.id]?.trim()) || group.label;
   const allRejected = group.items.every((i) => rejected.has(i.id));
   const groupNote = notes.find((n) => n.anchor === null);
   return (
     <section className="overflow-hidden rounded-xl border border-white/[0.08]">
       <header className="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium text-zinc-100" title={group.label}>
-            {group.label}
+          <span className="truncate text-sm font-medium text-zinc-100" title={label}>
+            {label}
           </span>
           {group.is_new && <Chip color="blue" size="sm">новая модификация</Chip>}
           {group.weight > 0 && <span className="shrink-0 text-xs tabular-nums text-zinc-500">{fmt(group.weight)} поверок</span>}
@@ -519,7 +534,14 @@ function GroupCard({
           const note = notes.find((n) => n.anchor === item.id);
           return (
             <li key={item.id}>
-              <DiffRow item={item} rejected={rejected.has(item.id)} canEdit={canEdit} onToggle={() => onToggle(item)} />
+              <DiffRow
+                item={item}
+                rejected={rejected.has(item.id)}
+                canEdit={canEdit}
+                onToggle={() => onToggle(item)}
+                name={item.kind === "mod_new" ? renames[item.id] ?? item.label : item.kind === "mapping" && created ? label : undefined}
+                onRename={item.kind === "mod_new" ? (name) => onRename(item.id, name) : undefined}
+              />
               {note && <NoteEditor note={note} lastDone={lastDone} onChange={onNoteChange} onDrop={onNoteDrop} />}
             </li>
           );
@@ -536,6 +558,7 @@ const WHY_TITLE: Record<string, string> = {
   auto: "Автопривязка по шаблону",
   consequence: "Следствие новой привязки",
   import: "Из загруженного Excel",
+  cleanup: "Уборка справочника",
 };
 const CONFIDENCE: Record<string, string> = { high: "высокая", medium: "средняя", low: "низкая" };
 
@@ -574,12 +597,82 @@ function WhyTip({ item, className }: { item: MarketProposalItem; className?: str
   );
 }
 
-function DiffRow({ item, rejected, canEdit, onToggle }: { item: MarketProposalItem; rejected: boolean; canEdit: boolean; onToggle: () => void }) {
+/** Имя новой модификации: можно поправить до принятия (раздел 172) — «НАРТИС-И100-W113-2 (шкафное)» →
+ *  как принято у аналитика. Ток и напряжение в имени сервер не примет: это полное обозначение, а не модификация. */
+function NewModName({
+  name,
+  original,
+  editable,
+  onChange,
+}: {
+  name: string;
+  original: string;
+  editable: boolean;
+  onChange?: (name: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  if (editing && onChange) {
+    return (
+      <div className="space-y-1">
+        <span className="text-xs text-zinc-500">Название новой модификации</span>
+        <input
+          autoFocus
+          value={name}
+          onChange={(event) => onChange(event.target.value)}
+          onBlur={() => setEditing(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === "Escape") setEditing(false);
+          }}
+          aria-label="Название новой модификации"
+          className="h-8 w-full rounded-md border border-white/[0.12] bg-white/[0.04] px-2 text-sm text-zinc-100 outline-none focus:border-sky-400/60"
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="min-w-0">
+      <span className="text-zinc-300">Завести модификацию</span>
+      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+        <span className="break-all text-sm text-zinc-100">{name}</span>
+        {name !== original && <span className="text-xs text-zinc-500">было: {original}</span>}
+        {editable && (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+            title="Поправить название до принятия"
+          >
+            <Pencil size={12} aria-hidden />
+            Изменить имя
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DiffRow({
+  item,
+  rejected,
+  canEdit,
+  onToggle,
+  name,
+  onRename,
+}: {
+  item: MarketProposalItem;
+  rejected: boolean;
+  canEdit: boolean;
+  onToggle: () => void;
+  name?: string;
+  onRename?: (name: string) => void;
+}) {
   const subject =
     item.kind === "mapping" || item.kind === "variant_field" ? (
       <span className="break-all font-mono text-[12px] text-zinc-200">{item.label}</span>
+    ) : item.kind === "mod_new" ? (
+      <NewModName name={name ?? item.label} original={item.label} editable={canEdit && !rejected && !!onRename} onChange={onRename} />
     ) : (
-      <span className="text-zinc-300">{item.kind === "mod_new" ? "Завести модификацию" : item.field_label}</span>
+      <span className="text-zinc-300">{item.field_label}</span>
     );
   const what = item.kind === "mapping" ? "модификация" : item.kind === "variant_field" ? item.field_label : null;
   const fill = item.change === "fill";
@@ -632,7 +725,7 @@ function DiffRow({ item, rejected, canEdit, onToggle }: { item: MarketProposalIt
               )}
             >
               <span className={cx("mr-1 select-none font-mono", fill ? "text-sky-300/80" : "text-emerald-300/80")} aria-hidden>+</span>
-              {item.new}
+              {item.kind === "mapping" && name ? name : item.new}
             </ins>
             <WhyTip item={item} />
           </div>

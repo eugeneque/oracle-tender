@@ -552,24 +552,51 @@ def _code_interface(db: Session, meter_type: MeterMarketType) -> Any:
     return decide
 
 
-def _matches_attributes(modification: MeterMarketModification, attributes: dict[str, AttributeProposal]) -> bool:
-    for field_name, proposal in attributes.items():
-        current = getattr(modification, field_name)
-        if field_name == "interface":
-            if not interface_rules.same_interface(current, proposal.value):
-                return False
-        elif current != proposal.value:
-            return False
-    return True
+_SIBLING_LABELS = {"din": "DIN-рейка", "cabinet": "шкафное", "split": "сплит"}
 
 
-def _clone_modification(db: Session, source: MeterMarketModification, name: str) -> MeterMarketModification:
-    target = MeterMarketModification(type_id=source.type_id, name=name[:500])
-    for column in source.__table__.columns:
-        if column.name not in {"id", "name", "created_at", "updated_at"}:
-            setattr(target, column.name, getattr(source, column.name))
+def _design_label(design: str) -> str:
+    return _SIBLING_LABELS.get(design, design)
+
+
+def design_sibling(
+    db: Session, parent: MeterMarketModification, design: str, *, reason: str, by: str = "script"
+) -> MeterMarketModification:
+    """Запись «<модификация> (<исполнение>)» для написаний с другим исполнением по коду (08.12.2026, раздел 172).
+
+    Раньше полный опрос при любом расхождении копировал модификацию и называл копию полным написанием
+    поверителя («НАРТИС-И100-W113-2-A1R1-230-5-100A-…»). Теперь — короткое имя от записи аналитика, все прочие
+    поля — её же (РПП, баллы, МПИ), а исполнение — по коду. Заводится в песочнице: в «Предпросмотре» это новая
+    модификация, имя можно поправить до принятия; ночью сама не заводится."""
+
+    from app.services.meter_market_naming import remember_why
+    from app.services.meter_market_normalize import modification_key
+
+    name = f"{parent.name} ({_design_label(design)})"[:500]
+    key = modification_key(name)
+    existing = next(
+        (mod for mod in db.scalars(select(MeterMarketModification).where(MeterMarketModification.type_id == parent.type_id))
+         if modification_key(mod.name) == key),
+        None,
+    )
+    if existing is not None:
+        return existing
+    target = MeterMarketModification(type_id=parent.type_id, name=name)
+    for column in parent.__table__.columns:
+        if column.name not in {"id", "name", "created_at", "updated_at", "comment", "design"}:
+            setattr(target, column.name, getattr(parent, column.name))
+    now = datetime.now(timezone.utc)
+    target.design = "nd"
+    origin = "уборкой справочника" if by == "cleanup" else "скриптом по описанию типа"
+    target.comment = f"Заведено {origin} ({now:%d.%m.%Y}): {reason}"[:1000]
     db.add(target)
     db.flush()
+    apply_attribute(
+        db, target, "design", design, source=AttributeSource.SCRIPT.value,
+        status=AttributeReviewStatus.CONFIRMED.value, reason=reason, force=True,
+    )
+    db.info.setdefault("mod_parent", {})[(parent.type_id, key)] = parent.id
+    remember_why(db, "mod", parent.type_id, key, reason, "high", by=by)
     return target
 
 
@@ -613,6 +640,17 @@ def apply_script_to_type(
                 only_if_unknown=not recheck,
             )
     if recheck:
+        # 08.12.2026 (раздел 172): написание не раскалывает модификацию. Интерфейс и ПП 890 по коду — свойства
+        # написания (`variants.interface`/`smart_890`, отчёт берёт их раньше модификации, раздел 122), с
+        # «Расшифровкой кодов» у типа или без неё. Другое исполнение по коду — запись «<модификация> (шкаф)»
+        # (`design_sibling`), а не копия с именем всего написания. На другую существующую запись скрипт не
+        # переводит: подобрать модификацию по совпавшим атрибутам — не значит узнать её («SP1-2» с ZigBee —
+        # не «W112-2» с ZigBee). Фаза — по описанию типа, у всех написаний одна: расхождение правит модификацию.
+        from app.services import meter_market_code_decoder as code_decoder
+        from app.services.meter_market_naming import raw_designation_ids, remember_why
+
+        has_codebook = bool(code_decoder.load_codebooks(db.connection(), [meter_type.id]).get(meter_type.id))
+        raw_ids = raw_designation_ids(db, [meter_type.id])
         variants = db.scalars(
             select(MeterMarketVariant).where(MeterMarketVariant.type_id == meter_type.id)
         ).all()
@@ -622,45 +660,27 @@ def apply_script_to_type(
                 continue
             current = current_mods[variant.modification_id]
             attributes = attributes_of(variant.raw, current.interface)
-            # Интерфейс по коду — свойство написания (`variants.interface`, по нему считает отчёт, раздел 122):
-            # модификацию из-за него не расщепляем, иначе каждое сочетание каналов («RS485-G/5», «RF433/1-G/1»)
-            # становится «модификацией» с именем всего написания.
-            spelling_interface = attributes.pop("interface", None) if by_code is not None else None
-            if not attributes and spelling_interface is None:
-                continue
-            target = current if _matches_attributes(current, attributes) else next(
-                (
-                    mod
-                    for mod in modifications
-                    if mod.in_rpp == current.in_rpp and mod.score == current.score and _matches_attributes(mod, attributes)
-                ),
-                None,
-            )
-            if target is None:
-                target = _clone_modification(db, current, variant.raw)
-                for field_name, proposal in attributes.items():
-                    changed += apply_attribute(
-                        db,
-                        target,
-                        field_name,
-                        proposal.value,
-                        source=AttributeSource.SCRIPT.value,
-                        status=AttributeReviewStatus.CONFIRMED.value,
-                        reason=proposal.reason,
-                        evidence=proposal.evidence,
-                        confidence=proposal.confidence,
-                        force=True,
-                    )
-                modifications.append(target)
-                current_mods[target.id] = target
-            if target.id != current.id:
-                variant.modification_id = target.id
-                variant.mapped_by = MappedBy.AUTO.value
-                changed += 1
-            if (proposal := spelling_interface or attributes.get("interface")) and variant.interface_source != "manual":
+            design = attributes.get("design")
+            # С «Расшифровкой кодов» исполнение написания пишет `code_decoder.apply_attributes` (раздел 145);
+            # полное обозначение вместо модификации разбирает уборка (`naming.merge`).
+            if (design is not None and not has_codebook and current.id not in raw_ids
+                    and _known(design.value) and _known(current.design) and design.value != current.design):
+                target = design_sibling(db, current, design.value, reason=(
+                    f"{design.reason}; у «{current.name}» — {_design_label(current.design)}"
+                ))
+                if target.id not in current_mods:
+                    modifications.append(target)
+                    current_mods[target.id] = target
+                if target.id != current.id:
+                    remember_why(db, "variant", meter_type.id, variant.norm_key, design.reason, "high", by="script")
+                    variant.modification_id = target.id
+                    variant.mapped_by = MappedBy.AUTO.value
+                    changed += 1
+            if (proposal := attributes.get("interface")) and variant.interface_source not in ("manual", "import"):
                 variant.interface = proposal.value
                 variant.interface_source = "rule"
-                variant.interface_note = proposal.reason[:1000]
+                variant.interface_note = (proposal.reason if by_code is not None
+                                          else f"По описанию типа: {proposal.reason}")[:1000]
                 variant.interface_review = None
                 variant.interface_suggested = None
             if (proposal := attributes.get("smart_890")) and variant.smart_890_source != "manual":

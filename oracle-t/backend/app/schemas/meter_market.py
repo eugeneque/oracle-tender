@@ -33,6 +33,8 @@ class ProposalDecisionIn(EditReason):
     accept: list[int] = Field(default_factory=list, max_length=20000)
     reject: list[int] = Field(default_factory=list, max_length=20000)
     rejections: list[ProposalRejectionIn] = Field(default_factory=list, max_length=5000)
+    # Новая модификация под своим именем (раздел 172): id предложения «завести модификацию» → имя аналитика.
+    renames: dict[int, str] = Field(default_factory=dict)
 
 
 class VariantMapIn(EditReason):

@@ -69,6 +69,7 @@ from app.services import meter_market_rules as rules
 from app.services.meter_market_dictionary import code_entries as load_code_entries, remap_auto
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_edits as edits
+from app.services import meter_market_naming as naming
 from app.services.meter_market_normalize import modification_key, normalize_interface
 
 CHUNK = 8  # Qwen обрывал JSON с доказательствами на 40 написаниях (28.11.2026, журнал 00:27)
@@ -104,7 +105,8 @@ SYSTEM_PROMPT = """\
    БЕЗ тока, напряжения и класса точности («НЕВА МТ 114 AS E4PC 5(60)A» → «НЕВА МТ 114 AS E4PC»).
    name никогда не равно полному написанию поверителя: такое имя не примут.
    Написания одного исполнения с опечатками, кириллицей вместо латиницы, лишними пробелами
-   («Е4 РС» = «E4PC») называй одинаково. Имена пиши так же, как у уже заведённых модификаций.
+   («Е4 РС» = «E4PC») называй одинаково. Имена пиши так же, как у уже заведённых модификаций,
+   но без тока и напряжения, даже если поверитель их написал.
    Для нового имени заполни:
    - phase: "1ф" или "3ф" — по описанию типа (однофазный/трёхфазный), "" если нельзя понять;
    - design: "din" (на DIN-рейку / рейку ТН 35), "cabinet" (шкафное, крепление винтами /
@@ -300,53 +302,31 @@ def _foreign_modification(db: Session, meter_type: MeterMarketType, name: str) -
     return owner == rules.MIRTEK and "миртек" not in name.casefold() and "mirtek" not in name.casefold()
 
 
-_PARAMETER_MEANING = re.compile(r"^\s*(базовый ток|максимальный ток|номинальн\w* (ток|напряжение)|класс точности)", re.IGNORECASE)
-_CURRENT_TOKEN = re.compile(r"^\d+(?:[.,]\d+)?(?:\(\d+\))?[AАaа]$")
-_VOLTAGE_TOKENS = {"220", "230", "380", "400", "3x230", "3х230", "57,7", "57.7"}
-
-
 def _name_parameters(
     name: str,
     meter_type: MeterMarketType,
     modifications: list[MeterMarketModification],
     code_entries: list[dict[str, Any]] | None,
+    raw_ids: set[int] | None = None,
 ) -> list[str]:
     """Коды тока, напряжения и класса точности в имени новой модификации (08.12.2026).
 
     Модель вместо канонического имени вернула всё написание поверителя — «МИРТЕК-12-РУ-D17-2-A1R1-230-5-80А-ST-
     RS485-MOD-P2-B-D» — и предпросмотр предложил «завести модификацию» и перевести на неё 66 865 поверок
-    МИРТЕК-12-РУ D17-2. Промпт это запрещает, но запрет в промпте — не гарантия. Части имени, которых нет ни в
-    обозначении типа, ни в именах заведённых модификаций, сверяются с «Расшифровкой кодов» типа (ток, напряжение,
-    класс точности) и с общим видом тока («80А», «5(60)A»); найденное — причина не заводить модификацию."""
+    МИРТЕК-12-РУ D17-2. Промпт это запрещает, но запрет в промпте — не гарантия. Общее правило всех путей
+    заведения — `meter_market_naming.parameter_tokens`; допустимые токены берутся только из чистых записей
+    (`raw_ids` — полные обозначения, раздел 172), иначе одна «…-230-5-100A-…» разрешала ток всем следующим."""
 
-    allowed: set[str] = set()
-    for source in [meter_type.notation or "", *(m.name for m in modifications)]:
-        allowed |= {modification_key(t) for t in re.split(r"[\s\-–—]+", source) if t}
-    parameters = {
-        modification_key(entry["code"])
-        for entry in code_entries or []
-        if entry.get("code") and _PARAMETER_MEANING.search(entry.get("meaning") or "")
-    }
-    found = []
-    for token in (t for t in re.split(r"[\s\-–—]+", name) if t):
-        key = modification_key(token)
-        if not key or key in allowed:
-            continue
-        if key in parameters or _CURRENT_TOKEN.match(token) or token.replace("Х", "х").replace("X", "x") in _VOLTAGE_TOKENS:
-            found.append(token)
-    return found
+    clean = [m.name for m in modifications if m.id not in (raw_ids or set())]
+    return naming.parameter_tokens(name, meter_type.notation, clean, code_entries)
 
 
 def _remember_why(db: Session, kind: str, type_id: int, key: str, reason: str | None, confidence: str | None) -> None:
-    """Объяснение модели к привязке написания (`kind="variant"`, ключ — norm_key) или к новой модификации
-    (`"mod"`, ключ — modification_key): `proposals.preview` забирает его из `db.info` песочницы в подсказку
-    «Почему» у предложения (08.12.2026, раздел 170). Без песочницы просто не читается."""
+    naming.remember_why(db, kind, type_id, key, reason, confidence, by="ai")
 
-    text = (reason or "").strip()
-    if text:
-        db.info.setdefault("markup_why", {})[(kind, type_id, key)] = {
-            "reason": text[:500], "confidence": (confidence or "").strip().lower() or None,
-        }
+
+def _same_execution(a: MeterMarketModification, b: MeterMarketModification) -> bool:
+    return (a.phase, a.design) == (b.phase, b.design) and normalize_interface(a.interface or "") == normalize_interface(b.interface or "")
 
 
 def _known(value: str | None) -> bool:
@@ -433,8 +413,12 @@ def apply_answer(
     stats = {"mapped": 0, "created": 0, "skipped": 0, "corrected": 0}
     by_id = {s["id"]: s for s in spellings}
     mods = db.scalars(select(MeterMarketModification).where(MeterMarketModification.type_id == meter_type.id)).all()
-    by_key = {modification_key(m.name): m for m in mods}
-    own_ids = {m.id for m in mods}
+    by_id_mod = {m.id: m for m in mods}
+    # Полные обозначения вместо модификаций (раздел 172) — не цель привязки: ни по id, ни по имени.
+    raw_ids = naming.raw_designation_ids(db, [meter_type.id])
+    by_key = {modification_key(m.name): m for m in mods if m.id not in raw_ids}
+    own_ids = {m.id for m in mods if m.id not in raw_ids}
+    existed = set(own_ids)
     now = datetime.now(timezone.utc)
     for item in answer.items:
         spelling = by_id.pop(item.id, None)
@@ -470,7 +454,7 @@ def apply_answer(
             if target is None and _foreign_modification(db, meter_type, name):
                 stats["skipped"] += 1
                 continue
-            if target is None and (extra := _name_parameters(name, meter_type, list(mods), code_entries)):
+            if target is None and (extra := _name_parameters(name, meter_type, list(mods), code_entries, raw_ids)):
                 logger.info(f"Разметка ИИ {meter_type.mit_number}: «{name}» — не имя модификации ({', '.join(extra)}), пропущено")
                 stats["skipped"] += 1
                 continue
@@ -526,6 +510,12 @@ def apply_answer(
             continue
         if target.id == spelling.get("current"):
             continue  # перепроверка подтвердила привязку
+        current_mod = by_id_mod.get(spelling.get("current")) if spelling.get("current") in existed else None
+        if current_mod is not None and target.id in existed and _same_execution(current_mod, target):
+            # Текущая запись подходит не хуже предложенной (те же фаза, исполнение, интерфейс): модель при
+            # перепроверке выбирала из двух подходящих более длинную — в предпросмотре это выглядело
+            # переименованием без пользы для отчёта (раздел 172).
+            continue
         _remember_why(db, "variant", meter_type.id, spelling["norm_key"], item.reason, item.confidence)
         # Все неразмеченные написания типа с тем же ключом — туда же (опечатки одного исполнения);
         # при перепроверке — и привязанные не вручную.
@@ -605,8 +595,9 @@ def _apply_mapping_answer(
     stats = {"mapped": 0, "created": 0, "skipped": 0}
     by_id = {spelling["id"]: spelling for spelling in spellings}
     modifications = db.scalars(select(MeterMarketModification).where(MeterMarketModification.type_id == meter_type.id)).all()
-    by_key = {modification_key(mod.name): mod for mod in modifications}
-    own_ids = {mod.id for mod in modifications}
+    raw_ids = naming.raw_designation_ids(db, [meter_type.id])
+    by_key = {modification_key(mod.name): mod for mod in modifications if mod.id not in raw_ids}
+    own_ids = {mod.id for mod in modifications if mod.id not in raw_ids}
     for item in answer.items:
         spelling = by_id.get(item.id)
         if spelling is None:
@@ -620,7 +611,7 @@ def _apply_mapping_answer(
         elif item.name.strip():
             name = re.sub(r"\s+", " ", item.name).strip()[:500]
             target = by_key.get(modification_key(name))
-            if target is None and _name_parameters(name, meter_type, list(modifications), code_entries):
+            if target is None and _name_parameters(name, meter_type, list(modifications), code_entries, raw_ids):
                 stats["skipped"] += 1
                 continue
             if target is None and not _foreign_modification(db, meter_type, name):
@@ -790,6 +781,9 @@ def markup_type(
     lessons = edits.lessons_block(db, meter_type.id)  # правки аналитика с причинами (раздел 160)
     has_manual_codes = bool(manual_codes)
     script_recheck = recheck and not cell_mode
+    if recheck:
+        # Уборка полных обозначений (раздел 172): их написания — к записи аналитика, до разметки ИИ.
+        stats["merged"] = naming.merge(db, [meter_type.id])["merge_variants"]
     stats["mapped"] += remap_auto(db, meter_type.id)
     db.commit()
     full_description = characteristics.description_text(db, meter_type)
@@ -832,6 +826,10 @@ def markup_type(
             .where(MeterMarketModification.type_id == meter_type.id)
             .order_by(MeterMarketModification.name)
         ).all()
+        # Полные обозначения вместо модификаций модель не видит: «имена пиши так же, как у заведённых» делало
+        # их образцом, и она заводила новые «…-230-5-100A-…» (раздел 172).
+        raw_ids = naming.raw_designation_ids(db, [meter_type.id])
+        mods = [mod for mod in mods if mod.id not in raw_ids]
         current_ids = {spelling.get("current") for spelling in chunk}
         current_mods = [mod for mod in mods if mod.id in current_ids]
         mods = (current_mods + [mod for mod in mods if mod.id not in current_ids])[:PROMPT_MODIFICATIONS_LIMIT]

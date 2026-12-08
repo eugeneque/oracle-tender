@@ -31,6 +31,7 @@ from app.models.meter_market import (
 from app.models.user import User, UserRole
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_interface as interface_rules
+from app.services import meter_market_naming as naming
 from app.services import meter_market_report as report
 from app.services import meter_market_rules as rules
 from app.services.meter_market_normalize import (
@@ -777,9 +778,12 @@ def remap_auto(db: Session, type_id: int | None = None, *, recheck: bool = False
             "WHERE modification_id IS NOT NULL ORDER BY type_id, norm_key, mapped_by = 'manual' DESC"
         )
     ).all()
-    known = {(t, k): m for t, k, m, _ in rows}
+    # Полные обозначения вместо модификаций (раздел 172) — не шаблон и не адрес для привязки.
+    raw_ids = naming.raw_designation_ids(db)
+    known = {(t, k): m for t, k, m, _ in rows if m not in raw_ids}
     manual_keys = {(t, k) for t, k, _, by in rows if by == "manual"}
-    modifications = [tuple(r) for r in db.execute(text("SELECT id, type_id, name FROM meter_market_modifications"))]
+    modifications = [tuple(r) for r in db.execute(text("SELECT id, type_id, name FROM meter_market_modifications"))
+                     if r[0] not in raw_ids]
     by_name: dict[tuple[int, str], int] = {}
     for mod_id, mod_type, name in modifications:
         by_name.setdefault((mod_type, modification_key(name)), mod_id)

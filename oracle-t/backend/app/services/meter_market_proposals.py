@@ -46,6 +46,7 @@ from app.models.meter_market import (
 )
 from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_edits as edits
+from app.services import meter_market_naming as naming
 from app.services import meter_market_ownership as ownership
 from app.services.meter_market_normalize import modification_key
 
@@ -175,14 +176,17 @@ def diff(
     counts: dict[int, int],
     marks: ownership.Touched | None = None,
     why: dict[tuple[str, int, str], dict[str, Any]] | None = None,
+    parents: dict[tuple[int, str], int] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Предложения и «служебные» изменения (только пометки без смены значения — например, «ИИ не смог
     определить»), которые применяются сразу: значения они не трогают.
 
     `why` — объяснения модели из песочницы (`markup._remember_why`): к привязке написания и к новой
-    модификации, в `meta["why"]` — подсказка «Почему» в предпросмотре (раздел 170)."""
+    модификации, в `meta["why"]` — подсказка «Почему» в предпросмотре (раздел 170). `parents` — новая запись
+    «<модификация> (шкаф)» от скрипта (раздел 172): при принятии она берёт РПП, баллы и МПИ записи-родителя."""
 
     why = why or {}
+    parents = parents or {}
 
     proposals: list[dict[str, Any]] = []
     silent: list[dict[str, Any]] = []
@@ -199,7 +203,8 @@ def diff(
                           "comment": mod["comment"]},
             "old_source": None,
             "meta": {"review": mod["review"], "sandbox_id": mid,
-                     "why": why.get(("mod", mod["type_id"], modification_key(mod["name"])))},
+                     "why": why.get(("mod", mod["type_id"], modification_key(mod["name"]))),
+                     "clone_of": parents.get((mod["type_id"], modification_key(mod["name"])))},
             "weight": mod_weight.get(mid, 0),
         })
     for mid, old in before["mods"].items():
@@ -321,12 +326,15 @@ def preview(
         session.flush()
         after = snapshot(session, type_ids)
         why = dict(session.info.get("markup_why") or {})
-    proposals, silent = diff(before, after, before_counts, marks, why)
+        parents = dict(session.info.get("mod_parent") or {})
+    proposals, silent = diff(before, after, before_counts, marks, why, parents)
     _apply_silent(db, silent)
     saved = _save(db, run_id, proposals)
     applied = 0
     if auto_fill and saved:
-        fills = [p for p in saved if p.kind == "mod_new" or _empty(p.old_value)]
+        # Ночью сами применяются только заполнения пустого у существующих записей. Новая модификация и привязка
+        # к ней — решение аналитика (раздел 172): так ночь заводила «модификации» с именем полного обозначения.
+        fills = [p for p in saved if p.kind != "mod_new" and not (p.meta or {}).get("target_key") and _empty(p.old_value)]
         applied = decide(db, accept=[p.id for p in fills], reject=[], user_id=None, auto=True)["accepted"]
     db.flush()
     return {**stats, "proposals": len(saved) - applied, "auto_applied": applied}
@@ -463,8 +471,10 @@ def _current(db: Session, proposal: MeterMarketProposal) -> tuple[bool, Any]:
 
 
 def _find_new_mod(db: Session, proposal: MeterMarketProposal) -> MeterMarketModification | None:
+    # Имя могли поправить до принятия (раздел 172): ищем и по ключу предложения, и по новому имени.
+    keys = {proposal.new_key, modification_key((proposal.new_value or {}).get("name") or "")} - {"", None}
     for mod in db.scalars(select(MeterMarketModification).where(MeterMarketModification.type_id == proposal.type_id)):
-        if modification_key(mod.name) == proposal.new_key:
+        if modification_key(mod.name) in keys:
             return mod
     return None
 
@@ -482,6 +492,13 @@ def _create_mod(db: Session, proposal: MeterMarketProposal) -> tuple[MeterMarket
         mpi_years=meter_type.mpi_years if meter_type else None,
         comment=data.get("comment"),
     )
+    parent = db.get(MeterMarketModification, (proposal.meta or {}).get("clone_of") or 0)
+    if parent is not None and parent.type_id == proposal.type_id:
+        # «<модификация> (шкаф)» — та же запись аналитика с другим исполнением: РПП, баллы, МПИ — её.
+        for column in parent.__table__.columns:
+            if column.name not in {"id", "name", "created_at", "updated_at", "comment", *MOD_FIELDS}:
+                setattr(mod, column.name, getattr(parent, column.name))
+        mod.mpi_years = parent.mpi_years
     db.add(mod)
     db.flush()
     reviews = (proposal.meta or {}).get("review") or {}
@@ -577,6 +594,7 @@ def decide(
     reason_kind: str | None = None,
     auto: bool = False,
     rejections: list[tuple[list[int], str | None, str | None]] | None = None,
+    renames: dict[int, str] | None = None,
 ) -> dict[str, int]:
     """Принять и отклонить предложения. Отклонение — с причиной (раздел 160); принятие сверяется с тем, что
     сейчас в справочнике (см. докстринг модуля). `rejections` — (ids, причина, вид) у каждой отмеченной ошибки
@@ -630,6 +648,7 @@ def decide(
             child.reason = text_reason
             child.reason_kind = kind
             result["rejected"] += 1
+    _rename(db, rows, renames or {})
     created: dict[str, int] = {}
     to_accept = sorted((rows[i] for i in accept if i in rows), key=lambda p: (_APPLY_ORDER.get(p.kind, 9), p.id))
     for proposal in to_accept:
@@ -646,7 +665,43 @@ def decide(
         if not auto:
             _journal(db, proposal, "proposal_accept" if status == "accepted" else "proposal_agreed", user_id=user_id)
     db.flush()
+    # Полное обозначение, от которого ушли все написания, — пустая запись: удаляем (уборка, раздел 172).
+    moved_types = {p.type_id for p in to_accept if p.kind == "mapping" and p.status == "accepted"}
+    if moved_types:
+        result["dropped"] = naming.drop_empty(db, moved_types)
+        db.flush()
     return result
+
+
+def _rename(db: Session, rows: dict[int, MeterMarketProposal], renames: dict[int, str]) -> None:
+    """Имя новой модификации, поправленное аналитиком до принятия (раздел 172). Проверка та же, что у разметки:
+    без тока и напряжения. Привязки к ней получают новое имя в подсказке; ключ предложения прежний."""
+
+    for pid, raw_name in renames.items():
+        proposal = rows.get(int(pid))
+        if proposal is None or proposal.kind != "mod_new" or proposal.status != "pending":
+            continue
+        name = re.sub(r"\s+", " ", raw_name or "").strip()[:500]
+        if not name:
+            raise HTTPException(status_code=422, detail="Название модификации не может быть пустым")
+        meter_type = db.get(MeterMarketType, proposal.type_id)
+        notation = meter_type.notation if meter_type else None
+        if naming.is_raw_designation(name, notation):
+            raise HTTPException(
+                status_code=422,
+                detail=f"«{name}» похоже на полное обозначение прибора: в названии модификации не нужны ток и напряжение",
+            )
+        if name == (proposal.new_value or {}).get("name"):
+            continue
+        proposal.new_value = {**(proposal.new_value or {}), "name": name}
+        proposal.label = name
+        for child in db.scalars(select(MeterMarketProposal).where(
+            MeterMarketProposal.type_id == proposal.type_id, MeterMarketProposal.kind == "mapping",
+            MeterMarketProposal.status == "pending", MeterMarketProposal.meta["target_key"].astext == proposal.new_key,
+        )):
+            child.meta = {**(child.meta or {}), "target_name": name}
+            child.new_value = name
+    db.flush()
 
 
 # ── Чтение для окна ─────────────────────────────────────────────────────────────────────────────
