@@ -221,6 +221,27 @@ def test_fobos_module_slot_keeps_design():
     assert decoder.attributes("230В 5(100)А G(4)M(1)-C", book)[0].value == "din"
 
 
+def test_number_without_brackets():
+    """«IQOG(2)LM1-C» — поверитель опустил скобки у «M(1)»: всё равно M(n), DIN и mod (замечание 08.12.2026).
+    Без запасного чтения вся группа оставалась нерасшифрованной, и интерфейс брался из модификации без mod."""
+
+    book = decoder.codebook([
+        ("M(n)", "Счётчик исполнения Дин-рейка с возможностью установки сменного модуля связи; n — номер модели корпуса"),
+        ("G(2)", "Дополнительный интерфейс GSM (2G)"), ("I", "Наличие контроля силы тока в нулевом проводе"),
+        ("Q", "Счётчик измеряет показатели качества электроэнергии"), ("O", "Наличие оптического порта"),
+        ("L", "Наличие реле нагрузки"), ("W", "Модификация без радиомодема (нет символа W — счётчик с радиомодемом NB-Fi)"),
+        ("5(80)А", "Базовый ток 5 А (максимальный 80 А)"),
+    ])
+    for raw in ("230В 5(80)А IQOG(2)LM1-С", "230В 5(80)А IQOG2LM(1)-С"):
+        assert [c.code for g in decoder.groups(raw, book) if g.text.startswith("IQ") for c in g.codes] == \
+            ["I", "Q", "O", "G(2)", "L", "M(n)"], raw
+        assert decoder.attributes(raw, book)[0].value == "din"
+        channels = {ch for h in decoder.interface_hits(raw, book) for ch in h.channels}
+        assert channels == {"GSM", "mod", "NB-Fi"}, raw
+    # скобки у тока не трогаем: «5(80)А» без скобок — не ток
+    assert not any(g.codes for g in decoder.groups("580А", book))
+
+
 def test_design_respects_letter_role():
     book = _book("61678-15")
     # E после функций — наружная установка (сплит); нет ни E, ни S — «внутренней установки на щит»

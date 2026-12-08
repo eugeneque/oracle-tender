@@ -197,6 +197,9 @@ def test_trade_date_row_without_timezone(db_session):
     from app.models.tender_document import TenderDocument
 
     tender = _tender(db_session)
+    # дата публикации явно: иначе берётся день создания записи (сегодня), и с 08.12.2026 переторжка 02.12
+    # отбрасывалась как «раньше публикации» (`notice_dates.for_tender`)
+    tender.publish_date = date(2026, 11, 20)
     db_session.add(TenderDocument(tender_id=tender.id, file_name="Извещение.docx", source_url="https://e.test/n",
                                   extracted_text="Дата проведения переторжки: 02.12.2026 г. в 13:00 (время местное).",
                                   document_class="notice"))

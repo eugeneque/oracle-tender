@@ -47,7 +47,8 @@ def test_audit_finds_roots_of_07_12_remarks():
     assert [f.what for f in by_kind["code_ignored"]] == ["Модуль связи"]
     assert [f.what for f in by_kind["code_silent"]] == ["R"]
     assert "M(n)" in next(f.detail for f in by_kind["code_unused"] if f.what == "M")
-    assert any(f.what == "IQOG(4)LM1" and f.weight == 300 for f in by_kind["token_undecoded"])
+    # «IQOG(4)LM1» — номер без скобок: с 08.12.2026 разбирается как M(n) (раздел 164), не «нерасшифрованная группа»
+    assert not any(f.what == "IQOG(4)LM1" for f in by_kind.get("token_undecoded", []))
     assert [f.detail for f in by_kind["interface_nonstandard"]] == ["модификация: «GSM и NB-Fi»"]
     assert [f.what for f in by_kind["unmapped"]] == ["ФОБОС 1 230В 5(80)А IQOL-C"]
     # оптический порт — не канал отчёта, «нет символа W» — не молчащий код

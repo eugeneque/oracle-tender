@@ -22,7 +22,8 @@ Ethernet; в дополнительных функциях — наружная 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import Iterable
 
 from sqlalchemy import text
@@ -225,6 +226,23 @@ class Codebook:
     @property
     def plain(self) -> list[Code]:
         return [c for c in self.codes if not _INNER_SEPARATOR.search(c.code.strip())]
+
+    @cached_property
+    def unbracketed(self) -> list[Code]:
+        """Коды `plain`, где номер в скобках после буквы можно написать и без скобок: «M(n)» ловит «M1»,
+        «G(2)» — «G2». Скобки у тока «5(80)А» не трогаем: перед ними цифра."""
+
+        return [replace(c, pattern=re.compile(_UNBRACKET.sub(_unbracket, c.pattern.pattern))) for c in self.plain]
+
+
+# «\(\d+\)» или «\(2\)» сразу после буквы в шаблоне кода
+# (у «M(n)» номер необязателен — в шаблоне перед скобкой ещё «(?:»)
+_UNBRACKET = re.compile(r"(?<=[A-Za-zА-Яа-я])(\(\?:)?\\\((\\d\+|\d+)\\\)")
+
+
+def _unbracket(match: re.Match[str]) -> str:
+    number = match.group(2)
+    return rf"{match.group(1) or ''}(?:\({number}\)|{number})"
 
 
 _NAME_WORD = re.compile(r"[A-Za-zА-Яа-яЁё]{3,}")
@@ -449,6 +467,11 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
                 continue
             exact = _whole(token, plain)
             codes = (exact,) if exact else (_segment(token, plain) or ())
+            if not codes:
+                # Поверитель опустил скобки у номера: «IQOG(2)LM1-C» вместо «LM(1)» (ФОБОС 1, замечание 08.12.2026).
+                # Только запасным ходом — строгое чтение главнее, чтобы цифры не съедались там, где они свой код.
+                exact = _whole(token, book.unbracketed)
+                codes = (exact,) if exact else (_segment(token, book.unbracketed) or ())
             found.append(Group(token, codes, match.start()))
     found.sort(key=lambda g: g.start)
     # Одиночная буква — код, только если перед ней уже есть расшифрованная группа или сразу за ней идёт
