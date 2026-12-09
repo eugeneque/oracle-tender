@@ -492,3 +492,23 @@ def test_funnel_counts_closed_hidden(shared_client, db_session):
     body = response.json()
     assert body["shown"] == 1
     assert body["closed_hidden"] == 2
+
+
+def test_funnel_counts_new_recent_among_shown(shared_client, db_session):
+    """Зелёная стрелка в шапке «Тендеров»: новые за сутки — только из тех, что в списке (09.12.2026)."""
+
+    source = _make_source(db_session)
+    now = datetime.now(timezone.utc)
+    _make_tender(db_session, source, application_end=now + timedelta(days=3))
+    old = _make_tender(db_session, source, application_end=now + timedelta(days=3))
+    old.created_at = now - timedelta(days=2)
+    # Новая, но закрытая: спрятана галочкой «Скрывать закрытые» — в «новые» не идёт.
+    _make_tender(db_session, source, status="completed")
+    db_session.commit()
+    response = shared_client.get(
+        f"/tenders/funnel?feed=standard&source={source.key}&hide_expired=true"
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["shown"] == 2
+    assert body["new_recent"] == 1

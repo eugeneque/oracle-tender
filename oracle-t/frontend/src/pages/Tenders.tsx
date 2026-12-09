@@ -1,28 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  Ban,
-  CheckCircle2,
-  ArrowDown,
-  ArrowUp,
   Building2,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Database,
   Download,
   FilePlus2,
-  FileCheck2,
-  Filter,
-  MoreHorizontal,
+  FileText,
+  ListFilter,
   RefreshCw,
-  RotateCcw,
-  Search,
   Star,
-  Tag as TagIcon,
-  Timer,
-  Trophy,
   X,
 } from "lucide-react";
 
@@ -53,19 +40,33 @@ import { ConfidenceBar } from "../components/ConfidenceBar";
 import { DecisionMark } from "../components/DecisionMark";
 import { RelevanceMark } from "../components/RelevanceMark";
 import { WinnerMark } from "../components/WinnerMark";
-import { DropdownMenu } from "../components/DropdownMenu";
 import { NewRequestModal } from "../components/NewRequestModal";
 import { OkpdPickerModal } from "../components/OkpdTreePicker";
-import { ProfilePicker } from "../components/ProfilePicker";
 import { SelectionCounter } from "../components/SelectionFunnelBar";
 import { PageHeaderPortal } from "../components/nav/PageHeaderSlot";
+import { Breadcrumbs } from "../components/board/Breadcrumbs";
+import type { BreadcrumbItem } from "../components/board/Breadcrumbs";
+import { Button } from "../components/board/Button";
+import { toast } from "../components/board/Feedback";
+import { Select } from "../components/board/Field";
+import { RowMenu } from "../components/board/Menu";
+import { SearchField } from "../components/board/SearchField";
+import { Pagination } from "../components/board/Table";
+import { TenderFiltersDrawer } from "../components/tenders/TenderFiltersDrawer";
+import {
+  DEFAULT_FILTERS,
+  FEED_OPTIONS,
+  MARKED_LIST_LABELS,
+  countActiveFilters,
+  parseMarkedList,
+} from "../components/tenders/filtersModel";
+import type { TendersFilters } from "../components/tenders/filtersModel";
 import { SelectionGuideModal } from "../components/SelectionGuide";
 import { RelevanceProfilesModal } from "../components/RelevanceProfilesModal";
 import { TenderDetailModal } from "../components/TenderDetailModal";
 import { TagChip, TagRow } from "../components/tags/TagChip";
 import { TenderSplitView } from "../components/tender-views/TenderSplitView";
 import { TenderTableView } from "../components/tender-views/TenderTableView";
-import { METER_KINDS } from "../utils/meterKinds";
 import { loadTendersView } from "../utils/tendersView";
 import type { TenderViewKey } from "../utils/tendersView";
 import { foundInLabel } from "../components/FoundInSources";
@@ -107,25 +108,6 @@ function saveSelectedTenderId(id: string | null): void {
   }
 }
 
-/** Канал сбора (28.09.2026): «Стандартные ресурсы» — площадки из «Настройки → Источники
- * тендеров», остальные — закупки, собранные через API внешнего сервиса (Госплан, с 30.09 —
- * Тендерплан). Каналы не смешиваются, и выбор запоминается: кто сравнивает
- * каналы, возвращается к тому же. «Все» (08.11.2026) — все каналы в одной куче: закупка,
- * найденная и ЕИС, и Госпланом, показывается одной карточкой с меткой обоих ресурсов. */
-const FEED_OPTIONS: { value: TenderFeed; label: string; hint: string }[] = [
-  {
-    value: "all",
-    label: "Все",
-    hint: "Закупки со всех площадок и сервисов, без повторов; на карточке — где нашлась",
-  },
-  {
-    value: "standard",
-    label: "Стандартные ресурсы",
-    hint: "Закупки с площадок из «Настройки → Источники тендеров»",
-  },
-  { value: "gosplan", label: "Госплан", hint: "Закупки, собранные через API Госплана" },
-  { value: "tenderplan", label: "Тендерплан", hint: "Закупки, собранные через API Тендерплана" },
-];
 
 function loadFeed(): TenderFeed {
   try {
@@ -413,168 +395,6 @@ function ResourcesModal({
   );
 }
 
-interface TendersFilters {
-  /** Канал сбора — переключатель «Стандартные ресурсы | Госплан» в шапке страницы. */
-  feed: TenderFeed;
-  search: string;
-  /** Организация-заказчик: все закупки одного заказчика (17.11.2026). */
-  customer: string;
-  sourceKeys: string[];
-  publishFrom: string;
-  publishTo: string;
-  deadlineFrom: string;
-  deadlineTo: string;
-  priceMin: string;
-  priceMax: string;
-  hideExpired: boolean;
-  /** Скрывать то, что модель признала чужим. Отдельно от профилей с 05.10.2026: раньше это
-   * пряталось за галочкой «Только прошедшие профиль», и было не понять, кто скрыл закупку. */
-  hideAiRejected: boolean;
-  onlyAiSelected: boolean;
-  // Фильтры по результатам ИИ-анализа (Этапы 5-6, раздел 5.6 ТЗ). Пока анализ по тендеру не
-  // выполнен, эти поля у него пустые — и он честно не попадает в такую выборку.
-  regionCodes: string[];
-  tenderTypes: string[];
-  meterKinds: string[];
-  statuses: string[];
-  relevanceStatuses: string[];
-  stages: string[];
-  /** Префиксы ОКПД2, выбранные деревом классификатора; закупка проходит по любому из них. */
-  okpd2: string[];
-  /** Личный профиль релевантности (раздел «Профили»); пусто — без профиля. */
-  /** Выбранные профили отбора; `null` — общие профили по умолчанию, `[]` — без профилей. */
-  relevanceProfileIds: string[] | null;
-  /** Как сочетаются несколько профилей на одной площадке: любой из них или все. */
-  relevanceProfileMode: "any" | "all";
-  winPercentMin: string;
-  winPercentMax: string;
-  aiScoreMin: string;
-  aiScoreMax: string;
-  /** Раздел «Избранное» (замечание тестировщика 16.09.2026): только отложенные текущим
-   * пользователем закупки — и вне фильтров по умолчанию (срок подачи, профиль), иначе
-   * отложенная закупка исчезала бы из раздела, как только у неё истекал срок. */
-  favouritesOnly: boolean;
-  /** Раздел «Минутки» (04.10.2026): срок подачи заявок истекает в день размещения. В отличие
-   * от «Избранного» остальные фильтры действуют: минутка интересна, пока на неё ещё можно
-   * успеть подать заявку. */
-  minutesOnly: boolean;
-  /** Разделы «Релевантные» и «Неактуальные» (06.10.2026): закупки, которые специалист уже
-   * отметил в карточке, — общие для всех. Как «Избранное», вне профилей, проверки моделью и
-   * скрытия просроченных: иначе у каждого был бы свой список, а смысл раздела в том, что
-   * коллеги видят одно и то же. */
-  markedList: MarkedList | null;
-  // «Завершённые» (01.12.2026) — тоже `markedList`, но это состояние закупки, а не отметка
-  // человека: профили и модель действуют, снимается только скрытие просроченных.
-  /** Только разобранные закупки (14.10.2026): ИИ-разбор уже извлёк требования. Обычный
-   * фильтр поверх текущей выборки — профили, срок подачи и раздел продолжают действовать. */
-  analyzedOnly: boolean;
-  /** Теги (замечание 17.09.2026): закупка проходит, если у неё есть хотя бы один из них. */
-  tagIds: string[];
-}
-
-type MarkedList = "relevant" | "rejected" | "finished";
-
-const MARKED_LISTS: MarkedList[] = ["relevant", "rejected", "finished"];
-
-const MARKED_LIST_LABELS: Record<MarkedList, string> = {
-  relevant: "Релевантные",
-  rejected: "Неактуальные",
-  finished: "Завершённые",
-};
-const MARKED_LIST_HINTS: Record<MarkedList, string> = {
-  relevant: "Закупки, которые специалисты отметили «Релевантна», — общий список для всех.",
-  rejected: "Закупки, которые специалисты отметили «Неактуально», — общий список для всех.",
-  finished:
-    "Закончившиеся закупки и их победители: договор в реестре ЕИС или итоговый протокол. " +
-    "Профили отбора действуют, срок подачи — нет.",
-};
-const MARKED_LIST_ICONS: Record<MarkedList, typeof CheckCircle2> = {
-  relevant: CheckCircle2,
-  rejected: Ban,
-  finished: Trophy,
-};
-const MARKED_LIST_ACTIVE_CLASSES: Record<MarkedList, string> = {
-  relevant: "border-emerald-400/40 bg-emerald-500/10 text-emerald-300",
-  rejected: "border-zinc-400/40 bg-zinc-500/10 text-zinc-300",
-  finished: "border-amber-400/40 bg-amber-500/10 text-amber-300",
-};
-
-function parseMarkedList(value: string | null): MarkedList | null {
-  return MARKED_LISTS.find((item) => item === value) ?? null;
-}
-
-// По умолчанию скрываем тендеры с истёкшим сроком подачи: собранные тендеры — это broad-поиск
-// по ключевым словам, не только активные закупки, поэтому без этого фильтра список на 90%+
-// состоит из уже завершённых/исторических записей и создаёт впечатление, что "все просрочены".
-const DEFAULT_FILTERS: TendersFilters = {
-  feed: "all",
-  search: "",
-  customer: "",
-  sourceKeys: [],
-  publishFrom: "",
-  publishTo: "",
-  deadlineFrom: "",
-  deadlineTo: "",
-  priceMin: "",
-  priceMax: "",
-  hideExpired: true,
-  hideAiRejected: true,
-  onlyAiSelected: false,
-  favouritesOnly: false,
-  minutesOnly: false,
-  markedList: null,
-  analyzedOnly: false,
-  tagIds: [],
-  regionCodes: [],
-  tenderTypes: [],
-  meterKinds: [],
-  statuses: [],
-  relevanceStatuses: [],
-  stages: [],
-  okpd2: [],
-  relevanceProfileIds: null,
-  relevanceProfileMode: "any",
-  winPercentMin: "",
-  winPercentMax: "",
-  aiScoreMin: "",
-  aiScoreMax: "",
-};
-
-const TENDER_TYPE_OPTIONS = [
-  { value: "supply_only", label: "Поставка ИПУ" },
-  { value: "complex", label: "Комплекс" },
-  { value: "works_only", label: "Работы" },
-  { value: "reverification", label: "Переповерка" },
-  { value: "other", label: "Прочее" },
-];
-
-// Типы приборов (файл «Параметры для ПУ»). Определяются по наименованию при сборе и по
-// требованиям после «Разобрать закупку»; закупка без определённого типа в выборку не
-// попадает, как и при других фильтрах по незаполненным полям.
-const METER_KIND_OPTIONS = METER_KINDS.map((kind) => ({
-  value: kind.value,
-  label: kind.short,
-  title: kind.label,
-}));
-
-const STATUS_OPTIONS = [
-  { value: "collecting_bids", label: "Сбор заявок" },
-  { value: "evaluation", label: "Оценка" },
-  { value: "completed", label: "Завершено" },
-  { value: "cancelled", label: "Отменено" },
-];
-
-const STAGE_OPTIONS = STAGE_ORDER.map((stage) => ({
-  value: stage,
-  label: STAGE_LABELS[stage],
-}));
-
-const RELEVANCE_OPTIONS = [
-  { value: "new", label: "Не проверен" },
-  { value: "confirmed", label: "Релевантный" },
-  { value: "rejected", label: "Неактуальный" },
-];
-
 const PAGE_SIZE = 50;
 
 // Сколько карточек грузим в одну колонку Kanban. Доска набирается не страницей списка, а
@@ -688,608 +508,10 @@ function buildExportQuery(
   return params.toString();
 }
 
-/** Группа переключателей «выбрано / не выбрано» — компактнее мультиселекта и не прячет
- * выбранное за схлопнутым списком. */
-function ChipGroup({
-  label,
-  options,
-  selected,
-  onToggle,
-}: {
-  label: string;
-  options: { value: string; label: string; title?: string }[];
-  selected: string[];
-  onToggle: (value: string) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="mr-1 text-xs text-zinc-500">{label}:</span>
-      {options.map((option) => {
-        const active = selected.includes(option.value);
-        return (
-          <button
-            key={option.value}
-            onClick={() => onToggle(option.value)}
-            title={option.title}
-            className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
-              active
-                ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-300"
-                : "border-white/10 text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            {option.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function dateInputClass(): string {
-  return "w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white outline-none focus:border-indigo-500";
-}
-
-/**
- * Панель фильтров (раздел 5.6 ТЗ).
- *
- * Разделена на две части сознательно. Сверху — то, чем пользуются каждый день: поиск, вилка
- * суммы и срок подачи; они видны всегда, без лишнего клика. Всё остальное — ОКПД2, регион,
- * AI-оценка, площадки, этапы — раскрывается кнопкой «Фильтры»: раньше эти четыре ряда чипов
- * занимали пол-экрана и отодвигали сам список тендеров за сгиб, хотя трогают их редко.
- */
-function FiltersPanel({
-  filters,
-  sources,
-  regions,
-  tags,
-  closedHidden,
-  onChange,
-  onReset,
-}: {
-  filters: TendersFilters;
-  sources: Source[];
-  regions: Region[];
-  tags: TenderTag[];
-  /** Сколько закупок спрятала галочка «Скрывать закрытые» (из воронки), `null` — ещё считаем. */
-  closedHidden: number | null;
-  onChange: (patch: Partial<TendersFilters>) => void;
-  onReset: () => void;
-}) {
-  const [isOkpdOpen, setIsOkpdOpen] = useState(false);
-  const toggleSource = (key: string) => {
-    const has = filters.sourceKeys.includes(key);
-    onChange({
-      sourceKeys: has
-        ? filters.sourceKeys.filter((k) => k !== key)
-        : [...filters.sourceKeys, key],
-    });
-  };
-
-  const toggleIn = (list: string[], value: string) =>
-    list.includes(value)
-      ? list.filter((item) => item !== value)
-      : [...list, value];
-
-  return (
-    <div className="mb-3 rounded-xl border border-white/[0.08] bg-white/[0.03] p-4">
-      {/* Раздел и теги — первым рядом: это не сужение выборки, а выбор, на что смотреть.
-          «Избранное» живёт здесь, а не отдельной кнопкой в шапке (замечание 17.09.2026):
-          у шапки и так не хватало места, а раздел — такой же фильтр, как и остальные. */}
-      <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-b border-white/[0.06] pb-4">
-        <div className="flex items-center gap-1.5">
-          <span className="mr-1 text-xs text-zinc-500">Раздел:</span>
-          <button
-            onClick={() => onChange({ favouritesOnly: false, minutesOnly: false, markedList: null })}
-            className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
-              !filters.favouritesOnly && !filters.minutesOnly && !filters.markedList
-                ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-300"
-                : "border-white/10 text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            Все закупки
-          </button>
-          <button
-            onClick={() => onChange({ favouritesOnly: true, minutesOnly: false, markedList: null })}
-            aria-pressed={filters.favouritesOnly}
-            title="Отложенные закупки: то, что отмечено звёздочкой в карточке. Показываются независимо от срока подачи и профиля."
-            className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
-              filters.favouritesOnly
-                ? "border-amber-400/40 bg-amber-500/10 text-amber-300"
-                : "border-white/10 text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            <Star size={11} fill={filters.favouritesOnly ? "currentColor" : "none"} />
-            Избранное
-          </button>
-          <button
-            onClick={() => onChange({ minutesOnly: true, favouritesOnly: false, markedList: null })}
-            aria-pressed={filters.minutesOnly}
-            title="Тендеры-минутки: срок подачи заявок истекает в день размещения."
-            className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
-              filters.minutesOnly
-                ? "border-rose-400/40 bg-rose-500/10 text-rose-300"
-                : "border-white/10 text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            <Timer size={11} />
-            Минутки
-          </button>
-          {MARKED_LISTS.map((value) => {
-            const Icon = MARKED_LIST_ICONS[value];
-            const active = filters.markedList === value;
-            return (
-              <button
-                key={value}
-                onClick={() => onChange({ markedList: value, favouritesOnly: false, minutesOnly: false })}
-                aria-pressed={active}
-                title={MARKED_LIST_HINTS[value]}
-                className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                  active ? MARKED_LIST_ACTIVE_CLASSES[value] : "border-white/10 text-zinc-500 hover:text-zinc-300"
-                }`}
-              >
-                <Icon size={11} />
-                {MARKED_LIST_LABELS[value]}
-              </button>
-            );
-          })}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 flex items-center gap-1 text-xs text-zinc-500">
-            <TagIcon size={12} />
-            Теги:
-          </span>
-          {tags.length === 0 ? (
-            <span className="text-xs text-zinc-600">
-              пока нет — заведите в карточке закупки кнопкой «Добавить тег»
-            </span>
-          ) : (
-            tags.map((tag) => (
-              <TagChip
-                key={tag.id}
-                tag={tag}
-                active={filters.tagIds.includes(tag.id)}
-                onClick={() => onChange({ tagIds: toggleIn(filters.tagIds, tag.id) })}
-                title={
-                  filters.tagIds.includes(tag.id)
-                    ? `${tag.name} — снять фильтр`
-                    : `Показать закупки с тегом «${tag.name}»`
-                }
-              />
-            ))
-          )}
-        </div>
-      </div>
-
-      {/* Поиск живёт в строке над панелью и здесь не дублируется: два поля с одним и тем же
-          значением на одном экране читаются как два разных фильтра. */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="sm:col-span-2">
-          <label className="mb-1 block text-xs text-zinc-500">Организация-заказчик</label>
-          <input
-            type="text"
-            value={filters.customer}
-            onChange={(e) => onChange({ customer: e.target.value })}
-            placeholder="Наименование организации"
-            maxLength={300}
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">Сумма: от</label>
-          <input
-            type="number"
-            min={0}
-            value={filters.priceMin}
-            onChange={(e) => onChange({ priceMin: e.target.value })}
-            placeholder="0"
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">Сумма: до</label>
-          <input
-            type="number"
-            min={0}
-            value={filters.priceMax}
-            onChange={(e) => onChange({ priceMax: e.target.value })}
-            placeholder="без ограничения"
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            Срок подачи: от
-          </label>
-          <input
-            type="date"
-            value={filters.deadlineFrom}
-            onChange={(e) => onChange({ deadlineFrom: e.target.value })}
-            className={dateInputClass()}
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            Срок подачи: до
-          </label>
-          <input
-            type="date"
-            value={filters.deadlineTo}
-            onChange={(e) => onChange({ deadlineTo: e.target.value })}
-            className={dateInputClass()}
-          />
-        </div>
-      </div>
-
-      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            Размещён: от
-          </label>
-          <input
-            type="date"
-            value={filters.publishFrom}
-            onChange={(e) => onChange({ publishFrom: e.target.value })}
-            className={dateInputClass()}
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            Размещён: до
-          </label>
-          <input
-            type="date"
-            value={filters.publishTo}
-            onChange={(e) => onChange({ publishTo: e.target.value })}
-            className={dateInputClass()}
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">Коды ОКПД2</label>
-          <button
-            type="button"
-            onClick={() => setIsOkpdOpen(true)}
-            title="Открыть классификатор: разделы раскрываются, ветки отмечаются точечно"
-            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
-              filters.okpd2.length > 0
-                ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-200"
-                : "border-white/10 bg-white/[0.03] text-zinc-500 hover:text-zinc-300"
-            }`}
-          >
-            <span className="min-w-0 truncate">
-              {filters.okpd2.length === 0
-                ? "Выбрать в классификаторе"
-                : filters.okpd2.length <= 3
-                  ? filters.okpd2.join(", ")
-                  : `${filters.okpd2.slice(0, 3).join(", ")} и ещё ${filters.okpd2.length - 3}`}
-            </span>
-            {filters.okpd2.length > 0 && (
-              <span
-                role="button"
-                aria-label="Сбросить коды ОКПД2"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onChange({ okpd2: [] });
-                }}
-                className="shrink-0 rounded p-0.5 text-indigo-300 hover:bg-white/10"
-              >
-                <X size={13} />
-              </span>
-            )}
-          </button>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            AI-оценка: от
-          </label>
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={filters.aiScoreMin}
-            onChange={(e) => onChange({ aiScoreMin: e.target.value })}
-            placeholder="0"
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            AI-оценка: до
-          </label>
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={filters.aiScoreMax}
-            onChange={(e) => onChange({ aiScoreMax: e.target.value })}
-            placeholder="100"
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            % соответствия: от
-          </label>
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={filters.winPercentMin}
-            onChange={(e) => onChange({ winPercentMin: e.target.value })}
-            placeholder="0"
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            % соответствия: до
-          </label>
-          <input
-            type="number"
-            min={0}
-            max={100}
-            value={filters.winPercentMax}
-            onChange={(e) => onChange({ winPercentMax: e.target.value })}
-            placeholder="100"
-            className="w-full rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">
-            Регион (заказчик или поставка)
-          </label>
-          <select
-            value={filters.regionCodes[0] ?? ""}
-            onChange={(e) =>
-              onChange({ regionCodes: e.target.value ? [e.target.value] : [] })
-            }
-            className="w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
-          >
-            <option value="">Любой регион</option>
-            {regions.map((region) => (
-              <option key={region.code} value={region.code}>
-                {region.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <div className="mt-4 space-y-2.5">
-        <ChipGroup
-          label="Тип конкурса"
-          options={TENDER_TYPE_OPTIONS}
-          selected={filters.tenderTypes}
-          onToggle={(value) =>
-            onChange({ tenderTypes: toggleIn(filters.tenderTypes, value) })
-          }
-        />
-        <ChipGroup
-          label="Тип прибора учёта"
-          options={METER_KIND_OPTIONS}
-          selected={filters.meterKinds}
-          onToggle={(value) =>
-            onChange({ meterKinds: toggleIn(filters.meterKinds, value) })
-          }
-        />
-        <ChipGroup
-          label="Статус"
-          options={STATUS_OPTIONS}
-          selected={filters.statuses}
-          onToggle={(value) =>
-            onChange({ statuses: toggleIn(filters.statuses, value) })
-          }
-        />
-        <ChipGroup
-          label="Этап"
-          options={STAGE_OPTIONS}
-          selected={filters.stages}
-          onToggle={(value) => onChange({ stages: toggleIn(filters.stages, value) })}
-        />
-        <ChipGroup
-          label="Релевантность"
-          options={RELEVANCE_OPTIONS}
-          selected={filters.relevanceStatuses}
-          onToggle={(value) =>
-            onChange({
-              relevanceStatuses: toggleIn(filters.relevanceStatuses, value),
-            })
-          }
-        />
-      </div>
-
-      {sources.length > 0 && (
-      <div className="mt-4 flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-xs text-zinc-500">Площадки:</span>
-        {sources.map((source) => {
-          const active = filters.sourceKeys.includes(source.key);
-          return (
-            <button
-              key={source.key}
-              onClick={() => toggleSource(source.key)}
-              className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
-                active
-                  ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-300"
-                  : "border-white/10 text-zinc-500 hover:text-zinc-300"
-              }`}
-            >
-              {source.name}
-            </button>
-          );
-        })}
-      </div>
-      )}
-
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-          <label className="flex items-center gap-2 text-sm text-zinc-300">
-            <input
-              type="checkbox"
-              checked={filters.hideExpired}
-              onChange={(e) => onChange({ hideExpired: e.target.checked })}
-              className="h-4 w-4 rounded border-white/20 bg-white/5 accent-indigo-500"
-            />
-            Скрывать закрытые: истёкший срок подачи, завершённые и отменённые
-            {/* Число спрятанного (08.12.2026): закупка с истёкшим сроком «не находилась», хотя
-                была в базе и в Excel, — без числа это выглядело как сломанный фильтр. */}
-            {filters.hideExpired && closedHidden !== null && closedHidden > 0 && (
-              <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-xs tabular-nums text-zinc-400">
-                скрыто {closedHidden.toLocaleString("ru-RU")}
-              </span>
-            )}
-          </label>
-          <label
-            className="flex items-center gap-2 text-sm text-zinc-300"
-            title="Модель проверяет каждую отобранную по словам закупку и отвечает, действительно ли она профильная. Непроверенные при включённой галочке не показываются."
-          >
-            <input
-              type="checkbox"
-              checked={filters.onlyAiSelected}
-              onChange={(e) => onChange({ onlyAiSelected: e.target.checked })}
-              className="h-4 w-4 rounded border-white/20 bg-white/5 accent-indigo-500"
-            />
-            Только подобранные ИИ
-          </label>
-          <label
-            className="flex items-center gap-2 text-sm text-zinc-300"
-            title="Модель читает название закупки и отсекает то, что похоже по словам, но не наше: «счётчик монет», «счётчик клеток». Скрывается только явное «нет»; непроверенное моделью остаётся. Профили отбора выбираются отдельно — в меню «Профиль»."
-          >
-            <input
-              type="checkbox"
-              checked={filters.hideAiRejected}
-              onChange={(e) => onChange({ hideAiRejected: e.target.checked })}
-              className="h-4 w-4 rounded border-white/20 bg-white/5 accent-indigo-500"
-            />
-            Скрывать отклонённые ИИ
-          </label>
-        </div>
-        <button
-          onClick={onReset}
-          className="flex items-center gap-1.5 text-xs text-zinc-500 hover:text-zinc-300"
-        >
-          <RotateCcw size={12} />
-          Сбросить фильтры
-        </button>
-      </div>
-      {isOkpdOpen && (
-        <OkpdPickerModal
-          value={filters.okpd2}
-          onApply={(codes) => {
-            onChange({ okpd2: codes });
-            setIsOkpdOpen(false);
-          }}
-          onCancel={() => setIsOkpdOpen(false)}
-        />
-      )}
-    </div>
-  );
-}
-
-/**
- * Пагинация (раздел 5.6 ТЗ). Показывает не только номера страниц, но и «N–M из K»:
- * пользователю важно знать, сколько всего нашлось по фильтрам, — это единственное место,
- * где видно, что выборка большая, а не «вот эти пятьдесят».
- */
-function Pagination({
-  total,
-  offset,
-  shown,
-  onChange,
-}: {
-  total: number;
-  offset: number;
-  shown: number;
-  onChange: (offset: number) => void;
-}) {
-  const page = Math.floor(offset / PAGE_SIZE) + 1;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const from = total === 0 ? 0 : offset + 1;
-  const to = offset + shown;
-  // Одна страница — листать нечего, строка только отнимала бы высоту.
-  if (pages <= 1) return null;
-
-  const arrow =
-    "flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-white/5 hover:text-zinc-200 disabled:pointer-events-none disabled:opacity-30";
-  return (
-    <div className="flex shrink-0 items-center justify-between gap-3 px-2 pt-2 text-xs text-zinc-500">
-      <span className="tabular-nums">
-        {from}–{to} из {total.toLocaleString("ru-RU")}
-      </span>
-      <div className="flex items-center gap-1">
-        <button
-          onClick={() => onChange(Math.max(0, offset - PAGE_SIZE))}
-          disabled={offset === 0}
-          title="Предыдущая страница"
-          className={arrow}
-        >
-          <ChevronLeft size={15} />
-        </button>
-        <span className="tabular-nums">
-          {page} / {pages}
-        </span>
-        <button
-          onClick={() => onChange(offset + PAGE_SIZE)}
-          disabled={page >= pages}
-          title="Следующая страница"
-          className={arrow}
-        >
-          <ChevronRight size={15} />
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // Три вида, а не пять (решение 04.09.2026: «Список» и «Таймплан» убраны как лишние).
 // «Список» дублировал левую колонку двухпанельного режима, только без карточки справа, а
 // «Таймплан» показывал те же сроки, что видно в таблице. Лишний выбор в переключателе
 // стоит внимания на каждом заходе и ничего не даёт взамен.
-/** Сколько фильтров отличаются от значений по умолчанию (без учёта строки поиска). */
-function countActiveFilters(filters: TendersFilters): number {
-  let count = 0;
-  const simpleKeys: Array<keyof TendersFilters> = [
-    "customer",
-    "priceMin",
-    "priceMax",
-    "deadlineFrom",
-    "deadlineTo",
-    "publishFrom",
-    "publishTo",
-    "aiScoreMin",
-    "aiScoreMax",
-    "winPercentMin",
-    "winPercentMax",
-  ];
-  for (const key of simpleKeys) {
-    const value = filters[key];
-    if (typeof value === "string" && value.trim() !== "") count += 1;
-  }
-  const listKeys: Array<keyof TendersFilters> = [
-    "sourceKeys",
-    "tenderTypes",
-    "meterKinds",
-    "statuses",
-    "stages",
-    "relevanceStatuses",
-    "regionCodes",
-    "okpd2",
-  ];
-  for (const key of listKeys) {
-    const value = filters[key];
-    if (Array.isArray(value) && value.length > 0) count += 1;
-  }
-  // Галочки считаем, только когда они отличаются от умолчания: включённые по умолчанию
-  // «скрывать закрытые» и «только релевантные» не должны выглядеть как ручная настройка.
-  if (!filters.hideExpired) count += 1;
-  if (!filters.hideAiRejected) count += 1;
-  if (filters.onlyAiSelected) count += 1;
-  if (filters.favouritesOnly) count += 1;
-  if (filters.minutesOnly) count += 1;
-  if (filters.markedList) count += 1;
-  if (filters.analyzedOnly) count += 1;
-  if (filters.tagIds.length > 0) count += 1;
-  if (filters.relevanceProfileIds !== null) count += 1;
-  return count;
-}
 
 type ViewKey = TenderViewKey;
 
@@ -1311,7 +533,6 @@ export function TendersPage() {
   const isSyncing = syncJob?.status === "queued" || syncJob?.status === "running";
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [isResourcesOpen, setIsResourcesOpen] = useState(false);
   const [isNewRequestOpen, setIsNewRequestOpen] = useState(false);
   // Личные профили релевантности: список для выпадающего выбора и окно управления.
@@ -1323,6 +544,9 @@ export function TendersPage() {
   // Свёрнуто по умолчанию: базовые поля видны и так, а редкие фильтры отодвигали список
   // тендеров за сгиб экрана.
   const [isFiltersOpen, setIsFiltersOpen] = useState(false);
+  // Классификатор ОКПД2 открывается из панели фильтров, но не поверх неё: панель на время
+  // выбора закрывается и возвращается после.
+  const [isOkpdOpen, setIsOkpdOpen] = useState(false);
   const [selectedSourceKeys, setSelectedSourceKeys] = useState<string[] | null>(
     null,
   );
@@ -1399,6 +623,29 @@ export function TendersPage() {
    * причиной пустого списка, и человек ищет ошибку в данных, а не в своих настройках. Поиск
    * не считается — он на виду в той же строке. */
   const activeFilterCount = countActiveFilters(filters);
+  // Справочник тегов перечитывается при открытии панели: тег, заведённый в карточке минуту
+  // назад, должен быть виден без перезагрузки.
+  const openFilters = () => {
+    setIsFiltersOpen(true);
+    void api.get<TenderTag[]>("/tags").then(setTags).catch(() => undefined);
+  };
+  // Путь в шапке: «Тендеры» или «Тендеры › Избранное». Нажатие на «Тендеры» выходит из раздела.
+  const sectionLabel = filters.favouritesOnly
+    ? "Избранное"
+    : filters.minutesOnly
+      ? "Минутки"
+      : filters.markedList
+        ? MARKED_LIST_LABELS[filters.markedList]
+        : null;
+  const crumbs: BreadcrumbItem[] = [
+    {
+      id: "tenders",
+      label: "Тендеры",
+      icon: FileText,
+      onPress: () => updateFilters({ favouritesOnly: false, minutesOnly: false, markedList: null }),
+    },
+    ...(sectionLabel ? [{ id: "section", label: sectionLabel }] : []),
+  ];
   const [openTender, setOpenTender] = useState<Tender | null>(null);
   // Выбранная закупка двухпанельного режима — отдельно от `openTender`: там карточка
   // открывается модалкой поверх списка, здесь живёт в правой панели постоянно.
@@ -1717,7 +964,6 @@ export function TendersPage() {
   const syncSources = async (keys: string[]) => {
     if (keys.length === 0) return;
     setError(null);
-    setNotice(null);
     try {
       setSyncJob(await api.post<BackgroundJob>("/sources/poll", { source_keys: keys }));
     } catch (err) {
@@ -1773,7 +1019,7 @@ export function TendersPage() {
             // плашку ошибки, и причина пропадала, не успев показаться.
             const message = job.message ?? "Синхронизация завершена";
             const failed = /ошибок \d/.test(message);
-            if (!failed) setNotice(message);
+            if (!failed) toast(message);
             void (activeView === "kanban"
               ? loadBoard(filters, sort)
               : loadTenders(filters, sort, offset)
@@ -1795,25 +1041,21 @@ export function TendersPage() {
    * пользователь только что отобрал нужное, и отчёт должен повторять именно этот срез. */
   const exportXlsx = async () => {
     setIsExporting(true);
-    setError(null);
-    setNotice(null);
     try {
       const query = buildExportQuery(filters, sort);
       const { fileName, rows } = await downloadFile(
         `/export/tenders.xlsx${query ? `?${query}` : ""}`,
         "sova-tenders.xlsx",
       );
-      setNotice(
+      // Итог — всплывающим сообщением (Toast BoardUI, 09.12.2026): зелёная плашка над списком
+      // сдвигала его и висела, пока её не закроют.
+      toast(
         rows === null
           ? `Файл ${fileName} выгружен`
           : `Выгружено ${new Intl.NumberFormat("ru-RU").format(rows)} строк — файл ${fileName}`,
       );
     } catch (err) {
-      setError(
-        err instanceof ApiError
-          ? err.message
-          : "Не удалось сформировать выгрузку",
-      );
+      toast(err instanceof ApiError ? err.message : "Не удалось сформировать выгрузку", "error");
     } finally {
       setIsExporting(false);
     }
@@ -1823,7 +1065,7 @@ export function TendersPage() {
    * доске) и сразу открываем карточку — там виден ход анализа и извлечённые требования. */
   const handleRequestCreated = (result: ManualRequestOut) => {
     setIsNewRequestOpen(false);
-    setNotice(
+    toast(
       result.job
         ? `Заявка ${result.tender.external_id} создана, ИИ-анализ документов запущен`
         : `Заявка ${result.tender.external_id} создана`,
@@ -1850,267 +1092,136 @@ export function TendersPage() {
           закупки. `min-h-0` обязателен: без него flex-потомок не сжимается и внутренний
           скролл не включается. */}
       <div className="flex h-full flex-col px-6 pb-4 pt-4">
-        {/* Шапка страницы (переделана 14.10.2026): заголовок, число закупок в списке и
-            действия. Поиск переехал в верхнюю полосу приложения (PageHeaderPortal), а
-            развёрнутая воронка отбора — в хинт у числа: тысячи «собрано/отсеяно» в работе не
-            нужны, нужен ответ «сколько передо мной и почему». */}
+        {/* Строка заголовка — в шапке приложения (09.12.2026, упрощение «Тендеров»): раньше в
+            шапке стоял поиск, а заголовок, число закупок и действия занимали под ней ещё строку.
+            Теперь шапка — это и есть заголовок страницы: путь («Тендеры › Избранное»), сколько
+            закупок в списке, сколько новых за сутки (зелёным) и сколько скрыто отбором
+            (красным), действия; справа от них остаются только Wiki и уведомления. Страница
+            поднялась на строку. */}
         <PageHeaderPortal>
-          <div className="relative w-full">
-            <Search
-              size={14}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-600"
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <Breadcrumbs items={crumbs} size="lg" className="shrink-0" />
+            <SelectionCounter
+              funnel={funnel}
+              isLoading={isLoading}
+              feedLabel={feedLabel}
+              profilesLabel={profilesLabel}
+              favouritesOnly={filters.favouritesOnly}
+              favouritesTotal={shownTotal}
+              onExitFavourites={() => updateFilters({ favouritesOnly: false })}
+              onClearProfiles={() => updateFilters({ relevanceProfileIds: [] })}
+              onDisableAi={() => updateFilters({ hideAiRejected: false })}
+              onShowClosed={() => updateFilters({ hideExpired: false })}
+              onResetFilters={() =>
+                updateFilters({
+                  ...DEFAULT_FILTERS,
+                  feed,
+                  hideExpired: false,
+                  relevanceProfileIds: filters.relevanceProfileIds,
+                  relevanceProfileMode: filters.relevanceProfileMode,
+                  hideAiRejected: filters.hideAiRejected,
+                  minutesOnly: filters.minutesOnly,
+                  markedList: filters.markedList,
+                })
+              }
+              onOpenGuide={() => setIsGuideOpen(true)}
+              onEditProfiles={() => setIsProfilesOpen(true)}
+              onOpenFilters={openFilters}
             />
-            <input
-              value={filters.search}
-              onChange={(e) => updateFilters({ search: e.target.value })}
-              placeholder="Название, заказчик, ИНН, номер, организатор, регион, ОКПД2…"
-              className="h-9 w-full rounded-lg border border-white/[0.08] bg-white/[0.03] pl-9 pr-8 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-            />
-            {filters.search && (
-              <button
-                onClick={() => updateFilters({ search: "" })}
-                title="Очистить поиск"
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-zinc-500 hover:text-zinc-200"
+
+            {/* «Новая заявка» и «Экспорт в Excel» — на виду, а не в меню «⋯» (09.12.2026): ими
+                пользуются каждый день. В «⋯» остался только выбор площадок для синхронизации. */}
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Button size="sm" icon={FilePlus2} aria-label="Новая заявка" onClick={() => setIsNewRequestOpen(true)} title="Новая заявка: завести закупку, которую заказчик прислал напрямую, и приложить документы">
+                <span className="header-label">Новая заявка</span>
+              </Button>
+              <Button size="sm" icon={Download} aria-label="Экспорт в Excel" busy={isExporting} onClick={() => void exportXlsx()} title="Экспорт в Excel: все закупки по текущим фильтрам, в порядке списка">
+                <span className="header-label">{isExporting ? "Формирую…" : "Экспорт в Excel"}</span>
+              </Button>
+              {(feed === "standard" || feed === "all") && (
+                <RowMenu
+                  alwaysVisible
+                  label="Ещё действия"
+                  items={[{ id: "resources", label: "Площадки для синхронизации", icon: Database, onAction: () => setIsResourcesOpen(true) }]}
+                />
+              )}
+              <Button
+                size="sm"
+                variant="primary"
+                icon={RefreshCw}
+                busy={isSyncing}
+                onClick={() =>
+                  // Имя внешнего канала — это и ключ его источника.
+                  // В «Всех» — выбранные площадки стандартного канала: внешние сервисы
+                  // собираются своей кнопкой в своём канале (запросы к их API платные/лимитные).
+                  feed !== "standard" && feed !== "all"
+                    ? void syncSources([feed])
+                    : selectedSourceKeys && void syncSources(selectedSourceKeys)
+                }
+                disabled={(feed === "standard" || feed === "all") && (!selectedSourceKeys || selectedSourceKeys.length === 0)}
+                title={
+                  feed !== "standard" && feed !== "all"
+                    ? `Собрать новые закупки через API: ${feedLabel}`
+                    : !selectedSourceKeys || selectedSourceKeys.length === 0
+                      ? "Сначала выберите площадки в меню «⋯»"
+                      : "Собрать новые закупки с выбранных площадок"
+                }
               >
-                <X size={14} />
-              </button>
-            )}
+                {isSyncing ? "Синхронизация…" : "Синхронизировать"}
+              </Button>
+            </div>
           </div>
         </PageHeaderPortal>
 
-        <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
-          <h1 className="text-xl font-semibold tracking-tight text-white">Тендеры</h1>
-
-          <SelectionCounter
-            funnel={funnel}
-            isLoading={isLoading}
-            feedLabel={feedLabel}
-            profilesLabel={profilesLabel}
-            favouritesOnly={filters.favouritesOnly}
-            favouritesTotal={shownTotal}
-            onExitFavourites={() => updateFilters({ favouritesOnly: false })}
-            onClearProfiles={() => updateFilters({ relevanceProfileIds: [] })}
-            onDisableAi={() => updateFilters({ hideAiRejected: false })}
-            onShowClosed={() => updateFilters({ hideExpired: false })}
-            onResetFilters={() =>
-              updateFilters({
-                ...DEFAULT_FILTERS,
-                feed,
-                hideExpired: false,
-                relevanceProfileIds: filters.relevanceProfileIds,
-                relevanceProfileMode: filters.relevanceProfileMode,
-                hideAiRejected: filters.hideAiRejected,
-                minutesOnly: filters.minutesOnly,
-                markedList: filters.markedList,
-              })
-            }
-            onOpenGuide={() => setIsGuideOpen(true)}
-            onEditProfiles={() => setIsProfilesOpen(true)}
+        {/* Над списком — поиск, сортировка и одна кнопка «Фильтры» (09.12.2026). Ресурсы,
+            профили, «Только разобранные» и остальные фильтры — в боковой панели
+            (`TenderFiltersDrawer`): четыре кнопки в ряд и раскрывающаяся над списком панель
+            отодвигали сам список. Цифра на кнопке — сколько фильтров сужают выдачу: спрятанный
+            фильтр иначе становится невидимой причиной пустого списка. */}
+        <div className="mb-3 flex shrink-0 items-center gap-2">
+          <SearchField
+            label="Поиск по закупкам"
+            value={filters.search}
+            onChange={(search) => updateFilters({ search })}
+            placeholder="Название, заказчик, ИНН, номер, организатор, регион, ОКПД2…"
+            className="min-w-0 flex-1"
           />
-
-          <div className="ml-auto flex items-center gap-2">
-          <DropdownMenu
-            title="Ещё действия"
-            trigger={<MoreHorizontal size={17} />}
-            items={[
-              {
-                key: "new-request",
-                label: "Новая заявка",
-                icon: <FilePlus2 size={14} />,
-                hint: "Завести закупку, которую заказчик прислал напрямую, и приложить документы",
-                onSelect: () => setIsNewRequestOpen(true),
-              },
-              ...(feed === "standard" || feed === "all"
-                ? [
-                    {
-                      key: "resources",
-                      label: "Площадки для синхронизации",
-                      icon: <Database size={14} />,
-                      onSelect: () => setIsResourcesOpen(true),
-                    },
-                  ]
-                : []),
-              {
-                key: "export",
-                label: isExporting ? "Формирую выгрузку…" : "Выгрузить в Excel",
-                icon: <Download size={14} />,
-                hint: "Все закупки по текущим фильтрам",
-                disabled: isExporting,
-                onSelect: () => void exportXlsx(),
-              },
-            ]}
-          />
-
+          <SortSelect sort={sort} onChange={changeSort} finished={filters.markedList === "finished"} />
           <button
-            onClick={() =>
-              // Имя внешнего канала — это и ключ его источника.
-              // В «Всех» — выбранные площадки стандартного канала: внешние сервисы
-              // собираются своей кнопкой в своём канале (запросы к их API платные/лимитные).
-              feed !== "standard" && feed !== "all"
-                ? void syncSources([feed])
-                : selectedSourceKeys && void syncSources(selectedSourceKeys)
-            }
-            disabled={
-              isSyncing ||
-              ((feed === "standard" || feed === "all") &&
-                (!selectedSourceKeys || selectedSourceKeys.length === 0))
-            }
-            title={
-              feed !== "standard" && feed !== "all"
-                ? `Собрать новые закупки через API: ${feedLabel}`
-                : !selectedSourceKeys || selectedSourceKeys.length === 0
-                  ? "Сначала выберите площадки в меню «⋯»"
-                  : "Собрать новые закупки с выбранных площадок"
-            }
-            className="flex h-9 items-center gap-1.5 rounded-lg bg-indigo-500 px-3 text-sm font-medium text-snow transition-colors hover:bg-indigo-400 disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={isSyncing ? "animate-spin" : ""} />
-            {isSyncing ? "Синхронизация…" : "Синхронизировать"}
-          </button>
-          </div>
-        </div>
-
-        {/* Вторая строка — всё, что управляет ВЫДАЧЕЙ: откуда закупки, по какому профилю,
-            какие фильтры и в каком порядке. Раньше всё это, плюс три вида списка, стояло в
-            одной строке с поиском и кнопкой синхронизации (05.10.2026). Виды переехали в
-            «Настройки → Интерфейс», каналы — в один выбор ресурсов. */}
-        <div className="mb-2 flex shrink-0 flex-wrap items-center gap-2">
-          <DropdownMenu
-            title="Выбор ресурсов: откуда показывать закупки"
-            align="left"
-            buttonClassName="flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-sm text-zinc-300 transition-colors hover:bg-white/5"
-            trigger={
-              <>
-                <Database size={14} />
-                <span className="text-zinc-500">Ресурсы:</span>
-                <span>{feedLabel}</span>
-                <ChevronDown size={13} className="text-zinc-500" />
-              </>
-            }
-            items={FEED_OPTIONS.map((option) => ({
-              key: option.value,
-              label: option.label,
-              hint: option.hint,
-              active: option.value === feed,
-              onSelect: () => changeFeed(option.value),
-            }))}
-          />
-
-          <ProfilePicker
-            profiles={relevanceProfiles}
-            selectedIds={selectedProfileIds}
-            isDefaultSelection={filters.relevanceProfileIds === null}
-            label={profilesLabel}
-            mode={filters.relevanceProfileMode}
-            onChange={applyProfileSelection}
-            onResetToDefault={() => updateFilters({ relevanceProfileIds: null })}
-            onModeChange={(mode) => updateFilters({ relevanceProfileMode: mode })}
-            onManage={() => setIsProfilesOpen(true)}
-            sourceNames={Object.fromEntries(sources.map((source) => [source.key, source.name]))}
-          />
-
-          <button
-            onClick={() => {
-              setIsFiltersOpen((v) => !v);
-              if (!isFiltersOpen) void api.get<TenderTag[]>("/tags").then(setTags).catch(() => undefined);
-            }}
-            className={`flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors ${
-              isFiltersOpen || activeFilterCount > 0
-                ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-300"
-                : "border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/5"
+            type="button"
+            onClick={openFilters}
+            aria-haspopup="dialog"
+            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[10px] border px-3 text-sm font-medium transition-colors ${
+              activeFilterCount > 0
+                ? "border-indigo-400/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/15"
+                : "border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]"
             }`}
           >
-            <Filter size={14} />
+            <ListFilter size={16} aria-hidden />
             Фильтры
             {activeFilterCount > 0 && (
-              <span className="rounded-full bg-indigo-500/25 px-1.5 text-[11px] leading-4 text-indigo-200">
-                {activeFilterCount}
-              </span>
+              <span className="rounded-md bg-indigo-500/25 px-1.5 text-xs leading-5 tabular-nums text-indigo-100">{activeFilterCount}</span>
             )}
           </button>
-
-          <SortMenu sort={sort} onChange={changeSort} finished={filters.markedList === "finished"} />
-
-          {/* «Разобранные» — переключатель в одном ряду с остальным управлением выдачей
-              (14.10.2026): раньше маленьким чипом у правого края под строкой фильтров, где
-              его не находили. Число — сколько закупок выборки уже разобрано. */}
-          <button
-            onClick={() => updateFilters({ analyzedOnly: !filters.analyzedOnly })}
-            aria-pressed={filters.analyzedOnly}
-            title={
-              filters.analyzedOnly
-                ? "Показать все закупки выборки"
-                : "Показать только разобранные: документация прочитана, требования извлечены"
-            }
-            className={`flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm transition-colors ${
-              filters.analyzedOnly
-                ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-300"
-                : "border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:bg-white/5"
-            }`}
-          >
-            <FileCheck2 size={14} />
-            Только разобранные
-            {activeView !== "kanban" && analyzedTotal !== null && (
-              <span
-                className={`rounded-full px-1.5 text-[11px] leading-4 tabular-nums ${
-                  filters.analyzedOnly ? "bg-indigo-500/25 text-indigo-200" : "bg-white/[0.08] text-zinc-400"
-                }`}
-              >
-                {analyzedTotal.toLocaleString("ru-RU")}
-              </span>
-            )}
-          </button>
-
-          {/* Активные разделы и метки — снимаются крестиком. */}
-          {filters.markedList && (() => {
-            const Icon = MARKED_LIST_ICONS[filters.markedList];
-            return (
-              <button
-                onClick={() => updateFilters({ markedList: null })}
-                className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] leading-none ${MARKED_LIST_ACTIVE_CLASSES[filters.markedList]}`}
-                title={`Выйти из раздела «${MARKED_LIST_LABELS[filters.markedList]}»`}
-              >
-                <Icon size={11} />
-                {MARKED_LIST_LABELS[filters.markedList]}
-                <X size={11} />
-              </button>
-            );
-          })()}
-          {filters.minutesOnly && (
-            <button
-              onClick={() => updateFilters({ minutesOnly: false })}
-              className="inline-flex items-center gap-1 rounded-full border border-rose-400/40 bg-rose-500/10 px-2 py-1 text-[11px] leading-none text-rose-300 hover:bg-rose-500/20"
-              title="Выйти из раздела «Минутки»: срок подачи в день размещения"
-            >
-              <Timer size={11} />
-              Минутки
-              <X size={11} />
-            </button>
-          )}
-          {filters.favouritesOnly && (
-            <button
-              onClick={() => updateFilters({ favouritesOnly: false })}
-              className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/10 px-2 py-1 text-[11px] leading-none text-amber-300 hover:bg-amber-500/20"
-              title="Выйти из раздела «Избранное»"
-            >
-              <Star size={11} fill="currentColor" />
-              Избранное
-              <X size={11} />
-            </button>
-          )}
-          {filters.tagIds.map((id) => {
-            const tag = tags.find((item) => item.id === id);
-            if (!tag) return null;
-            return (
-              <TagChip
-                key={id}
-                tag={tag}
-                onClick={() => updateFilters({ tagIds: filters.tagIds.filter((item) => item !== id) })}
-                title={`${tag.name} — снять фильтр`}
-              />
-            );
-          })}
         </div>
+
+        {/* Выбранные теги — на виду и снимаются крестиком: иначе их видно только в панели. */}
+        {filters.tagIds.length > 0 && (
+          <div className="-mt-1 mb-3 flex shrink-0 flex-wrap items-center gap-1.5">
+            {filters.tagIds.map((id) => {
+              const tag = tags.find((item) => item.id === id);
+              if (!tag) return null;
+              return (
+                <TagChip
+                  key={id}
+                  tag={tag}
+                  onClick={() => updateFilters({ tagIds: filters.tagIds.filter((item) => item !== id) })}
+                  title={`${tag.name} — снять фильтр`}
+                />
+              );
+            })}
+          </div>
+        )}
 
         {error && (
           <div className="mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm text-red-400">
@@ -2120,26 +1231,36 @@ export function TendersPage() {
             </button>
           </div>
         )}
-        {notice && (
-          <div className="mb-2 flex shrink-0 items-start gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-400">
-            <span className="min-w-0 flex-1">{notice}</span>
-            <button onClick={() => setNotice(null)} title="Скрыть" className="shrink-0 opacity-70 hover:opacity-100">
-              <X size={14} />
-            </button>
-          </div>
-        )}
 
-        {isFiltersOpen && (
-        <FiltersPanel
+        <TenderFiltersDrawer
+          isOpen={isFiltersOpen}
+          onOpenChange={setIsFiltersOpen}
           filters={filters}
-          sources={feed === "standard" ? standardSources : feed === "all" ? sources : []}
-          regions={regions}
-          tags={tags}
-          closedHidden={funnel?.closed_hidden ?? null}
           onChange={updateFilters}
           onReset={() => updateFilters({ ...DEFAULT_FILTERS, feed })}
+          onFeedChange={changeFeed}
+          profiles={relevanceProfiles}
+          selectedProfileIds={selectedProfileIds}
+          isDefaultProfileSelection={filters.relevanceProfileIds === null}
+          onProfilesChange={applyProfileSelection}
+          onProfilesReset={() => updateFilters({ relevanceProfileIds: null })}
+          onManageProfiles={() => {
+            // Окно управления не может стоять поверх панели (react-aria держит в ней фокус).
+            setIsFiltersOpen(false);
+            setIsProfilesOpen(true);
+          }}
+          sources={feed === "standard" ? standardSources : feed === "all" ? sources : []}
+          sourceNames={Object.fromEntries(sources.map((source) => [source.key, source.name]))}
+          regions={regions}
+          tags={tags}
+          onPickOkpd={() => {
+            setIsFiltersOpen(false);
+            setIsOkpdOpen(true);
+          }}
+          analyzedTotal={activeView === "kanban" ? null : analyzedTotal}
+          closedHidden={funnel?.closed_hidden ?? null}
+          shown={isLoading ? null : shownTotal}
         />
-        )}
 
         {/* Ход синхронизации — в центре уведомлений шапки (09.12.2026): полоса над списком
             дублировала его и съедала строку списка; кнопка «Синхронизация…» крутится, список
@@ -2251,12 +1372,14 @@ export function TendersPage() {
                 onSelect={setSelectedTender}
                 onChanged={replaceTender}
                 footer={
-                  <Pagination
-                    total={total}
-                    offset={offset}
-                    shown={tenders.length}
-                    onChange={setOffset}
-                  />
+                  <div className="shrink-0 px-2">
+                    <Pagination
+                      page={Math.floor(offset / PAGE_SIZE)}
+                      pageSize={PAGE_SIZE}
+                      total={total}
+                      onPage={(page) => setOffset(page * PAGE_SIZE)}
+                    />
+                  </div>
                 }
               />
             ) : (
@@ -2275,16 +1398,33 @@ export function TendersPage() {
             {/* Пагинация не участвует в растяжении: `shrink-0`, иначе при коротком списке
                 она уезжала бы к нижнему краю окна, оторвавшись от содержимого. */}
             {!isLoading && activeView === "table" && total > 0 && (
-              <Pagination
-                total={total}
-                offset={offset}
-                shown={tenders.length}
-                onChange={setOffset}
-              />
+              <div className="shrink-0 px-2">
+                <Pagination
+                  page={Math.floor(offset / PAGE_SIZE)}
+                  pageSize={PAGE_SIZE}
+                  total={total}
+                  onPage={(page) => setOffset(page * PAGE_SIZE)}
+                />
+              </div>
             )}
           </div>
         </div>
       </div>
+
+      {isOkpdOpen && (
+        <OkpdPickerModal
+          value={filters.okpd2}
+          onApply={(codes) => {
+            updateFilters({ okpd2: codes });
+            setIsOkpdOpen(false);
+            setIsFiltersOpen(true);
+          }}
+          onCancel={() => {
+            setIsOkpdOpen(false);
+            setIsFiltersOpen(true);
+          }}
+        />
+      )}
 
       {isNewRequestOpen && (
         <NewRequestModal
@@ -2352,46 +1492,31 @@ const RESULT_SORT_OPTIONS: { key: SortKey; direction: SortDirection; label: stri
   { key: "result_date", direction: "asc", label: "По дате итогов — сначала давние" },
 ];
 
-function SortMenu({
+function SortSelect({
   sort,
   onChange,
   finished = false,
 }: {
   sort: { key: SortKey; direction: SortDirection };
   onChange: (key: SortKey, direction: SortDirection) => void;
-  /** Раздел «Завершённые» — в меню добавляется сортировка по дате итогов. */
+  /** Раздел «Завершённые» — в списке добавляется сортировка по дате итогов. */
   finished?: boolean;
 }) {
   const options = finished ? [...RESULT_SORT_OPTIONS, ...SORT_OPTIONS] : SORT_OPTIONS;
-  const current = options.find(
-    (option) => option.key === sort.key && option.direction === sort.direction,
-  );
-  const Arrow = sort.direction === "asc" ? ArrowUp : ArrowDown;
+  const current = options.find((option) => option.key === sort.key && option.direction === sort.direction);
+  // Select BoardUI (09.12.2026) вместо самодельного меню. Сортировка щелчком по заголовку
+  // таблицы в списке не значится — тогда в поле «Своя сортировка».
   return (
-    <DropdownMenu
-      title="Порядок закупок в списке"
-      align="left"
-      buttonClassName="flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 text-sm text-zinc-300 transition-colors hover:bg-white/5"
-      trigger={
-        <>
-          <Arrow size={13} className="text-zinc-500" />
-          <span>
-            {current
-              ? current.key === "publish_date"
-                ? "По дате размещения"
-                : current.key === "result_date"
-                  ? "По дате итогов"
-                  : "По окончанию подачи"
-              : "Своя сортировка"}
-          </span>
-        </>
-      }
-      items={options.map((option) => ({
-        key: `${option.key}-${option.direction}`,
-        label: option.label,
-        active: option.key === sort.key && option.direction === sort.direction,
-        onSelect: () => onChange(option.key, option.direction),
-      }))}
+    <Select
+      ariaLabel="Порядок закупок в списке"
+      className="w-[340px] shrink-0"
+      placeholder="Своя сортировка"
+      value={current ? `${current.key}:${current.direction}` : null}
+      onChange={(id) => {
+        const [key, direction] = id.split(":") as [SortKey, SortDirection];
+        onChange(key, direction);
+      }}
+      options={options.map((option) => ({ id: `${option.key}:${option.direction}`, label: option.label }))}
     />
   );
 }

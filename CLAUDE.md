@@ -121,7 +121,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - `tests/` — pytest, ~77 файлов, против реальной БД `oraclet_test`.
 
 ### Frontend (`oracle-t/frontend/src`)
-- `pages/` — `Tenders.tsx` (главная, ~2000 строк: фильтры, профили, воронка, виды списка),
+- `pages/` — `Tenders.tsx` (главная: заголовок в шапке, поиск, воронка, виды списка; фильтры — боковая панель
+  `components/tenders/TenderFiltersDrawer.tsx` + модель `filtersModel.ts`, раздел 178),
   `TenderFull`, `Analytics`, `Catalog`, `Company`, `Apps` («Приложения»: внешние сервисы, новая
   интеграция — запись в `components/apps/appsCatalog.tsx`), `AiSettings` («Модели ИИ»), `Settings`, `Users`, `Logs`,
   `Home` («Что нового?»), `Changelog`.

@@ -1,4 +1,4 @@
-import { ChevronDown, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+import { BookOpen, ChevronDown, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -21,6 +21,7 @@ import { WhatsNewPill } from "./nav/WhatsNew";
 import { NAV_GROUPS, isNavItemActive, visibleNavItems } from "./nav/navConfig";
 import type { NavItem } from "./nav/navConfig";
 import { EditReasonHost } from "./meter-market/EditReason";
+import { FeedbackHost } from "./board/Feedback";
 
 const COLLAPSED_KEY = "nav.sidebarCollapsed";
 // Какие группы боковой панели раскрыты («Тендеры» → «Релевантные», «Неактуальные»).
@@ -74,11 +75,16 @@ export function AppLayout() {
       </PageHeaderSlotContext.Provider>
       {/* Окно причины правки «Рынка ПУ» (раздел 160): один хост на приложение — правки идут из разных экранов. */}
       <EditReasonHost />
+      {/* Всплывающие сообщения и подтверждения BoardUI — один хост на приложение (09.12.2026): раньше он
+          жил только в «Рынке ПУ», и на других страницах `toast()` молчал. */}
+      <FeedbackHost />
     </main>
   );
   // Тема переехала в меню аватара (14.10.2026): переключают её раз в жизни, а в шапке она
   // занимала место, которое теперь отдано поиску.
-  const slot = <div ref={setHeaderSlot} className="flex min-w-0 max-w-[640px] flex-1 items-center" />;
+  // Узел занимает всю ширину до правого края (09.12.2026): на «Тендерах» сюда встаёт вся строка
+  // заголовка страницы — путь, счётчики и действия, — а не одно поле поиска.
+  const slot = <div ref={setHeaderSlot} className="page-header-slot flex min-w-0 flex-1 items-center empty:hidden" />;
 
   if (layout === "header") {
     return (
@@ -93,6 +99,7 @@ export function AppLayout() {
           {slot}
           <div className="ml-auto flex items-center gap-4">
             <UpdateProgress />
+            <WikiLink />
             <NotificationCenter />
             <WhatsNewPill />
             <AccountMenu />
@@ -113,12 +120,30 @@ export function AppLayout() {
           {/* Учётная запись — карточкой внизу боковой панели (23.10.2026). */}
           <div className="ml-auto flex items-center gap-4">
             <UpdateProgress />
+            <WikiLink />
             <NotificationCenter />
           </div>
         </header>
         {main}
       </div>
     </div>
+  );
+}
+
+/**
+ * Сова Wiki — значком рядом с уведомлениями (09.12.2026). Раньше — пунктом в меню учётной записи, до
+ * которого надо было догадаться дойти; в шапке справа остались только Wiki и уведомления.
+ */
+function WikiLink() {
+  return (
+    <Link
+      to="/wiki"
+      title="Сова Wiki — гайды, разбор проблем, описание API"
+      aria-label="Сова Wiki"
+      className="flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 transition-[color,background-color,transform] duration-200 hover:bg-white/[0.06] hover:text-zinc-100 active:scale-95"
+    >
+      <BookOpen size={17} />
+    </Link>
   );
 }
 

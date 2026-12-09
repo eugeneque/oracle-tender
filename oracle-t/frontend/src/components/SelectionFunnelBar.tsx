@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { CircleHelp, Info, Loader2, Star } from "lucide-react";
+import { ArrowUp, CircleHelp, EyeOff, Info, Loader2, Star } from "lucide-react";
 
 import type { SelectionFunnel } from "../api/types";
 import { plural } from "../utils/format";
@@ -97,6 +97,7 @@ export function SelectionCounter({
   onShowClosed,
   onOpenGuide,
   onEditProfiles,
+  onOpenFilters,
 }: {
   funnel: SelectionFunnel | null;
   isLoading: boolean;
@@ -114,6 +115,8 @@ export function SelectionCounter({
   onShowClosed?: () => void;
   onOpenGuide: () => void;
   onEditProfiles: () => void;
+  /** Нажатие на красное число скрытых — открыть панель фильтров. */
+  onOpenFilters?: () => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const closeTimer = useRef<number | null>(null);
@@ -157,6 +160,36 @@ export function SelectionCounter({
   };
 
   const shown = favouritesOnly ? favouritesTotal : funnel?.shown ?? null;
+
+  // Зелёное и красное число у счётчика (09.12.2026, упрощение «Тендеров»): сколько из списка
+  // появилось за сутки и сколько собранного спрятано отбором — профилями, моделью и фильтрами.
+  // Детализация «чем именно» — в карточке по «ⓘ», красное число открывает панель фильтров.
+  const newRecent = !favouritesOnly && funnel ? funnel.new_recent ?? 0 : 0;
+  const hidden = !favouritesOnly && funnel ? Math.max(0, funnel.collected - funnel.shown) : 0;
+  const badges = (
+    <>
+      {newRecent > 0 && (
+        <span
+          title={`Новых за последние сутки: ${fmt(newRecent)} — из тех, что в списке`}
+          className="inline-flex items-center gap-0.5 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium tabular-nums text-emerald-400"
+        >
+          <ArrowUp size={12} strokeWidth={2.5} aria-hidden />
+          {fmt(newRecent)}
+        </span>
+      )}
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={onOpenFilters}
+          title={`Скрыто профилями, моделью и фильтрами: ${fmt(hidden)} из ${fmt(funnel?.collected ?? 0)} собранных. Нажмите, чтобы открыть фильтры`}
+          className="inline-flex items-center gap-1 rounded-md bg-rose-500/10 px-1.5 py-0.5 text-xs font-medium tabular-nums text-rose-400 transition-colors hover:bg-rose-500/20"
+        >
+          <EyeOff size={12} aria-hidden />
+          {fmt(hidden)}
+        </button>
+      )}
+    </>
+  );
 
   const counter = (
     <span className="flex items-baseline gap-1.5 text-sm text-zinc-400">
@@ -336,6 +369,7 @@ export function SelectionCounter({
       onMouseLeave={scheduleClose}
     >
       {counter}
+      {badges}
       <button
         type="button"
         onClick={() => (isOpen ? setIsOpen(false) : open())}

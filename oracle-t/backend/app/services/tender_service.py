@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Callable
 
@@ -1540,8 +1540,19 @@ def selection_funnel(db: Session, filters: TenderFilters) -> dict:
         if filters.hide_expired
         else 0
     )
+    # Новые за сутки (09.12.2026): зелёная стрелка у числа закупок в шапке «Тендеров» —
+    # сколько из списка появилось в системе за последние 24 часа. Считаем среди показанных:
+    # новая закупка, спрятанная фильтрами, человеку не «новая», он её не увидит.
+    new_query = select(func.count()).select_from(Tender).where(
+        Tender.created_at >= datetime.now(timezone.utc) - timedelta(hours=24)
+    )
+    shown_conditions = _build_conditions(filters)
+    if shown_conditions:
+        new_query = new_query.where(and_(*shown_conditions))
+    new_recent = db.scalar(new_query) or 0
     return {
         "collected": collected,
+        "new_recent": new_recent,
         "after_profiles": after_profiles,
         "profiles": per_profile,
         "untouched_by_profiles": untouched,

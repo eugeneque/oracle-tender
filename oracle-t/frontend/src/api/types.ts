@@ -2055,6 +2055,8 @@ export interface CollectionTerm {
 /** Воронка отбора (`GET /tenders/funnel`): число закупок на каждом слое. */
 export interface SelectionFunnel {
   collected: number;
+  /** Из показанных — появились в системе за последние 24 часа (зелёная стрелка в шапке). */
+  new_recent: number;
   after_profiles: number;
   profiles: {
     profile_id: string;

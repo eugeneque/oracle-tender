@@ -1,7 +1,7 @@
-import { ChevronRight } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLocation } from "react-router-dom";
 
+import { Breadcrumbs } from "../board/Breadcrumbs";
 import { NAV_GROUPS, NAV_ITEMS, isNavItemActive } from "./navConfig";
 import { WHATS_NEW_PATH } from "./WhatsNew";
 
@@ -11,8 +11,8 @@ import { WHATS_NEW_PATH } from "./WhatsNew";
  * страницы и отнимали у содержимого строку. Теперь место в разделе показывает шапка: группа
  * меню › раздел — те же подписи, что в боковой панели.
  *
- * На «Тендерах» в шапке стоит поиск по закупкам, а заголовок — в самой странице, поэтому
- * здесь там ничего не выводится.
+ * С 09.12.2026 — «хлебными крошками» BoardUI (Breadcrumb). На «Тендерах» шапку целиком занимает
+ * строка заголовка самой страницы (путь, счётчики, действия), поэтому здесь там ничего не выводится.
  */
 
 const EXTRA_TITLES: Record<string, string> = {
@@ -39,16 +39,14 @@ export function SectionTitle() {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -4 }}
         transition={{ duration: 0.18 }}
-        className="flex min-w-0 shrink-0 items-center gap-2 text-sm"
+        className="flex min-w-0 shrink-0 items-center"
       >
-        {Icon && <Icon size={16} className="shrink-0 text-zinc-500" />}
-        {group && group !== title && (
-          <>
-            <span className="whitespace-nowrap text-zinc-500">{group}</span>
-            <ChevronRight size={14} className="shrink-0 text-zinc-700" />
-          </>
-        )}
-        <span className="truncate font-medium text-zinc-100">{title}</span>
+        <Breadcrumbs
+          items={[
+            ...(group && group !== title ? [{ id: "group", label: group }] : []),
+            { id: "current", label: title, icon: Icon },
+          ]}
+        />
       </motion.div>
     </AnimatePresence>
   );
