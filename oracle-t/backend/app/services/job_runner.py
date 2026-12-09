@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 from loguru import logger
 from sqlalchemy import func, select
@@ -509,10 +509,10 @@ def _run_sources_poll(db: Session, job: BackgroundJob, actor: User | None) -> st
         db.commit()
         window_note = {"text": ""}
 
-        def window(start: date, end: date, count: int, prefix: str = prefix) -> None:
-            # Первый опрос канала с историей идёт по месяцам (раздел 171) — где он сейчас,
-            # видно в полосе прогресса.
-            window_note["text"] = f", история: дошли до {end:%d.%m.%Y}"
+        def step(label: str, prefix: str = prefix) -> None:
+            # Первый опрос канала с историей идёт по ключам и наборам (раздел 171) — где он
+            # сейчас, видно в полосе прогресса.
+            window_note["text"] = f", история: {label}"
             job.message = f"{prefix}{window_note['text']}…"
             db.commit()
 
@@ -530,7 +530,7 @@ def _run_sources_poll(db: Session, job: BackgroundJob, actor: User | None) -> st
             source,
             actor_id=actor.id if actor else None,
             on_progress=report,
-            on_window=window,
+            on_step=step,
         )
         results.append(
             {

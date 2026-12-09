@@ -23,12 +23,14 @@
 ОКПД2 приборов учёта и одиночным словам, как у Госплана. Окна «с даты» у поиска нет, поэтому
 каждый опрос проходит выборку «на приёме заявок» целиком.
 
-**История (08.12.2026).** Обычный опрос инкрементальный: первый — за `FIRST_POLL_DAYS`, дальше —
-с прошлого опроса. Канал подключили 30.09, поэтому закупок Тендерплана, размещённых раньше
-сентября, в базе не было вовсе, и профиль «с 01.01.2026» находил только осень. Теперь `poll_source` сам зовёт `list_history`, пока период
-с 1 января прошлого года не покрыт (`sources.history_from`, раздел 171); он проходит выдачу по ключам за период — окнами по месяцу (`fromPublicationDateTime` +
-`toPublicationDateTime`), чтобы предел страниц одного запроса не обрезал год. Без ключей —
-свой поиск по актуальным и по архиву (`set=closed`), пока закупки не станут старше начала периода.
+**История (08.12.2026, раздел 171).** Обычный опрос инкрементальный: первый — за `FIRST_POLL_DAYS`, дальше —
+с прошлого опроса. `poll_source` сам зовёт `list_history`, пока период с 1 января прошлого года не покрыт
+(`sources.history_from`). Выдача «по ключам» для истории не годится: проверено на живом API 09.12.2026 —
+ключи созданы 30.09, и Тендерплан заполнил их задним числом только с 10.03.2026 (январь–февраль — 0 закупок).
+Поэтому история берётся поиском (`/api/search/v2/list`) по условиям тех же ключей — актуальные и архив
+(`set=closed`), от новых к старым, до начала периода. Поиск отдаёт не больше 10 000 закупок на запрос (200
+страниц по 50); у ключа «Высоковольтное оборудование» это лишь до 17.11.2025 — тогда тот же ключ проходится по
+регионам.
 
 **Номер и документы.** Закупки ЕИС (44-ФЗ и 223-ФЗ) сохраняются под реестровым номером —
 карточка и документация берутся адаптером ЕИС, как у Госплана. У коммерческих площадок
@@ -43,6 +45,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import httpx
+from loguru import logger
 
 from app.adapters.base import (
     DocumentRef,
@@ -70,9 +73,18 @@ MAX_PAGES = 30
 MAX_KEY_PAGES = 100
 # Первый сбор по ключам — закупки, опубликованные за последний месяц.
 FIRST_POLL_DAYS = 30
-# Догрузка истории (08.12.2026): окно одного запроса по ключам. Месяц ключей — сотни закупок,
-# то есть единицы–десятки страниц, и `MAX_KEY_PAGES` его не обрезает.
-HISTORY_WINDOW_DAYS = 31
+# Поиск отдаёт не больше 10 000 закупок на запрос — 200 страниц по 50 (проверено 09.12.2026).
+SEARCH_PAGE_LIMIT = 200
+SEARCH_RESULT_CAP = 10_000
+# Поля ключа аккаунта, которые понимает поиск (`key` в OpenAPI `/api/search/v2/list`, `additionalProperties:
+# false`): остальное в ключе — служебное (`_id`, `name`, `firmId`, даты) и поиск с ним отвечает ошибкой.
+_SEARCH_KEY_FIELDS = frozenset({
+    "regions", "deliveryPlaces", "words", "docWords", "customers", "excludedCustomers", "participants",
+    "excludedParticipants", "classificators", "statuses", "placingWayNames", "types", "garDeliveryPlaces",
+    "minPrice", "maxPrice", "guaranteeAppMax", "guaranteeContractMax", "prepayment", "preference",
+    "excludedPreference", "kind", "condition", "classificatorCondition", "regionCondition", "inDocs",
+    "selectedDeliveryPlaces",
+})
 # Самое раннее начало истории: дальше двух лет закупки уже не нужны отбору, а опрос шёл бы часами.
 HISTORY_MAX_DAYS = 730
 
@@ -291,19 +303,14 @@ class TenderplanAdapter(SourceAdapter):
         client: httpx.Client,
         start: datetime,
         seen: dict[str, TenderSummary],
-        *,
-        until: datetime | None = None,
     ) -> int:
-        """Выдача ключей аккаунта, опубликованная с `start` (по `until`, если задано).
-        Возвращает, сколько записей пришло в этом окне."""
+        """Выдача ключей аккаунта, опубликованная с `start`. Возвращает, сколько записей пришло."""
 
         params = {
             "type": 0,
             "fromPublicationDateTime": int(start.timestamp() * 1000),
             "publicationDateTime": -1,
         }
-        if until is not None:
-            params["toPublicationDateTime"] = int(until.timestamp() * 1000)
         known: set[str] = set()
         for page in range(MAX_KEY_PAGES):
             data = self._request(
@@ -321,77 +328,35 @@ class TenderplanAdapter(SourceAdapter):
         return len(known)
 
     def _collect_by_search(
-        self,
-        client: httpx.Client,
-        seen: dict[str, TenderSummary],
-        outcome: PollOutcome,
-        *,
-        result_set: str = "actual",
-        published_from: datetime | None = None,
+        self, client: httpx.Client, seen: dict[str, TenderSummary], outcome: PollOutcome
     ) -> None:
-        """Свой поиск по ОКПД2 и словам. `result_set="closed"` — архив; там выдача идёт от
-        новых к старым (`submissionStartDateTime=-1`) и обрывается, как только страница целиком
-        старше `published_from`: иначе архив за все годы листался бы до предела страниц."""
-
-        params: dict = {"set": result_set}
-        if published_from is not None:
-            params["submissionStartDateTime"] = -1
         for label, key in self._queries():
             try:
                 known: set[str] = set()
-                for page in range(MAX_PAGES if published_from is None else MAX_KEY_PAGES):
+                for page in range(MAX_PAGES):
                     data = self._request(
                         client,
                         "POST",
                         "/api/search/v2/list",
-                        params={**params, "page": page},
+                        params={"set": "actual", "page": page},
                         json={"key": key},
                     )
                     items = (data or {}).get("tenders") or []
                     fresh = [item for item in items if item.get("_id") not in known]
                     if not fresh:
                         break
-                    older = 0
                     for item in fresh:
                         known.add(item.get("_id"))
-                        published = _from_millis(item.get("publicationDateTime"))
-                        if published_from is not None and published is not None and published < published_from:
-                            older += 1
-                            continue
                         summary = self._summary(item)
                         if summary is not None:
                             self._collect(seen, summary)
-                    if published_from is not None and older == len(fresh):
-                        break
                     total = (data or {}).get("count")
                     if isinstance(total, (int, float)) and len(known) >= total:
                         break
             except Exception as exc:  # noqa: BLE001 - сбой одного запроса не обнуляет остальные
-                where = "архив" if result_set == "closed" else "поиск"
-                outcome.errors.append(PollError(None, f"Тендерплан, {where} «{label}»: {exc}"))
+                outcome.errors.append(PollError(None, f"Тендерплан, «{label}»: {exc}"))
 
     def list_new_tenders(self, since: datetime | None) -> PollOutcome:
-        return self._list(since=since)
-
-    def list_history(self, date_from: date, *, on_window=None) -> PollOutcome:
-        """Закупки, размещённые с `date_from` по сегодня (08.12.2026) — догрузка периода,
-        которого не было в базе: обычный опрос идёт только вперёд от прошлого.
-
-        `on_window(начало окна, конец окна, записей)` — после каждого месяца, для хода задачи."""
-
-        today = datetime.now(timezone.utc)
-        earliest = (today - timedelta(days=HISTORY_MAX_DAYS)).date()
-        start = datetime.combine(max(date_from, earliest), datetime.min.time(), tzinfo=timezone.utc)
-        return self._list(history_start=start, until=today, on_window=on_window)
-
-    def _list(
-        self,
-        *,
-        since: datetime | None = None,
-        history_start: datetime | None = None,
-        until: datetime | None = None,
-        on_window=None,
-    ) -> PollOutcome:
         outcome = PollOutcome()
         try:
             self._ensure_token()
@@ -405,17 +370,14 @@ class TenderplanAdapter(SourceAdapter):
             keys = self._account_keys(client)
             by_keys_failed = False
             if keys != []:
+                # Сутки запаса — на расхождение часов и опрос, прерванный на середине.
+                start = (
+                    since - timedelta(days=1)
+                    if since is not None
+                    else datetime.now(timezone.utc) - timedelta(days=FIRST_POLL_DAYS)
+                )
                 try:
-                    if history_start is None:
-                        # Сутки запаса — на расхождение часов и опрос, прерванный на середине.
-                        start = (
-                            since - timedelta(days=1)
-                            if since is not None
-                            else datetime.now(timezone.utc) - timedelta(days=FIRST_POLL_DAYS)
-                        )
-                        self._collect_by_keys(client, start, seen)
-                    else:
-                        self._collect_history_by_keys(client, history_start, until, seen, on_window)
+                    self._collect_by_keys(client, start, seen)
                 except Exception as exc:  # noqa: BLE001 - без выдачи по ключам остаётся поиск
                     by_keys_failed = True
                     if keys is not None:
@@ -426,32 +388,146 @@ class TenderplanAdapter(SourceAdapter):
                         )
             if keys == [] or (keys is None and by_keys_failed):
                 self._collect_by_search(client, seen, outcome)
-                if history_start is not None:
-                    self._collect_by_search(
-                        client, seen, outcome, result_set="closed", published_from=history_start
-                    )
 
         outcome.tenders = list(seen.values())
         return outcome
 
-    def _collect_history_by_keys(
+    def list_history(self, date_from: date, *, on_step=None) -> PollOutcome:
+        """Закупки, размещённые с `date_from` по сегодня, — поиском по условиям ключей аккаунта
+        (без ключей — по своим словам и ОКПД2), актуальные и архив. `on_step(подпись)` — после
+        каждого ключа и набора, для хода задачи."""
+
+        outcome = PollOutcome()
+        try:
+            self._ensure_token()
+        except TenderplanNoTokenError as exc:
+            outcome.errors.append(PollError(None, str(exc)))
+            return outcome
+
+        today = datetime.now(timezone.utc)
+        earliest = (today - timedelta(days=HISTORY_MAX_DAYS)).date()
+        start = datetime.combine(max(date_from, earliest), datetime.min.time(), tzinfo=timezone.utc)
+        seen: dict[str, TenderSummary] = {}
+        with self._client() as client:
+            self._load_dictionaries(client)
+            keys = self._account_keys(client)
+            if keys:
+                queries = [
+                    (str(key.get("name") or key.get("_id") or "ключ"), self._search_key(key))
+                    for key in keys
+                    if isinstance(key, dict) and not key.get("isDeleted")
+                ]
+            else:
+                queries = self._queries()
+            for label, key in queries:
+                for result_set in ("actual", "closed"):
+                    try:
+                        self._search_history(client, key, result_set, start, seen, label)
+                    except Exception as exc:  # noqa: BLE001 - сбой одного ключа не обнуляет остальные
+                        outcome.errors.append(
+                            PollError(None, f"Тендерплан, история «{label}» ({result_set}): {exc}")
+                        )
+                    if on_step is not None:
+                        where = "архив" if result_set == "closed" else "актуальные"
+                        on_step(f"«{label[:40]}», {where}")
+
+        outcome.tenders = list(seen.values())
+        return outcome
+
+    @staticmethod
+    def _search_key(key: dict) -> dict:
+        return {field: value for field, value in key.items() if field in _SEARCH_KEY_FIELDS}
+
+    def _region_ids(self, client: httpx.Client) -> list[int]:
+        if getattr(self, "_regions", None) is None:
+            regions = self._request(client, "GET", "/api/tools/regions/list")
+            self._regions = [item["_id"] for item in regions if isinstance(item, dict) and "_id" in item]
+        return self._regions
+
+    def _search_history(
         self,
         client: httpx.Client,
+        key: dict,
+        result_set: str,
         start: datetime,
-        until: datetime,
         seen: dict[str, TenderSummary],
-        on_window=None,
+        label: str,
     ) -> None:
-        """Выдача ключей окнами по `HISTORY_WINDOW_DAYS`, от старых к новым. Окна стыкуются
-        без зазора: Тендерплан берёт обе границы включительно, повтор на стыке схлопывает `seen`."""
+        """Один ключ, один набор. Упёрлись в предел поиска раньше начала периода — тот же ключ
+        по регионам (если в ключе регионы не заданы); регион, который и сам упёрся, — в журнал."""
 
-        window_start = start
-        while window_start < until:
-            window_end = min(window_start + timedelta(days=HISTORY_WINDOW_DAYS), until)
-            count = self._collect_by_keys(client, window_start, seen, until=window_end)
-            if on_window is not None:
-                on_window(window_start.date(), window_end.date(), count)
-            window_start = window_end
+        if key.get("regions") or not self._hits_cap(client, key, result_set, start):
+            if self._search_pages(client, key, result_set, start, seen):
+                return
+        if key.get("regions"):
+            logger.warning(f"Тендерплан, «{label}»: история упёрлась в предел поиска, регионы заданы ключом")
+            return
+        for region in self._region_ids(client):
+            if not self._search_pages(client, {**key, "regions": [region]}, result_set, start, seen):
+                logger.warning(
+                    f"Тендерплан, «{label}», регион {region}: история упёрлась в предел поиска"
+                )
+
+    def _hits_cap(self, client: httpx.Client, key: dict, result_set: str, start: datetime) -> bool:
+        """Упрётся ли ключ в предел поиска раньше начала периода — по одной последней странице.
+        Иначе узнавали бы это, пролистав все 200: на большом ключе («Высоковольтное
+        оборудование», архив) страница отвечает до 25 с, то есть ~80 минут впустую (09.12.2026)."""
+
+        data = self._request(
+            client,
+            "POST",
+            "/api/search/v2/list",
+            params={"set": result_set, "page": SEARCH_PAGE_LIMIT - 1, "submissionStartDateTime": -1},
+            json={"key": key},
+        )
+        items = (data or {}).get("tenders") or []
+        if not items:
+            return False
+        last = _from_millis(items[-1].get("publicationDateTime"))
+        return last is not None and last >= start
+
+    def _search_pages(
+        self,
+        client: httpx.Client,
+        key: dict,
+        result_set: str,
+        start: datetime,
+        seen: dict[str, TenderSummary],
+    ) -> bool:
+        """Листает поиск от новых к старым. `True` — дошли до начала периода или выдача
+        кончилась; `False` — упёрлись в предел 10 000 раньше."""
+
+        known: set[str] = set()
+        for page in range(SEARCH_PAGE_LIMIT):
+            data = self._request(
+                client,
+                "POST",
+                "/api/search/v2/list",
+                params={"set": result_set, "page": page, "submissionStartDateTime": -1},
+                json={"key": key},
+            )
+            items = (data or {}).get("tenders") or []
+            fresh = [item for item in items if item.get("_id") not in known]
+            if not fresh:
+                return True
+            older = 0
+            for item in fresh:
+                known.add(item.get("_id"))
+                published = _from_millis(item.get("publicationDateTime"))
+                if published is not None and published < start:
+                    older += 1
+                    continue
+                summary = self._summary(item)
+                if summary is not None:
+                    self._collect(seen, summary)
+            # Порядок — по началу подачи, а период — по размещению: обрываем, только когда
+            # вся страница старше начала периода.
+            if older == len(fresh):
+                return True
+            total = (data or {}).get("count")
+            if isinstance(total, (int, float)) and total < SEARCH_RESULT_CAP and len(known) >= total:
+                return True
+        return False
 
     def _full_model(self, tp_id: str) -> dict:
         self._ensure_token()

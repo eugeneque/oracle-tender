@@ -320,7 +320,7 @@ def poll_source(
     *,
     actor_id: uuid.UUID | None = None,
     on_progress: Callable[[int, int, int], None] | None = None,
-    on_window: Callable[[date, date, int], None] | None = None,
+    on_step: Callable[[str], None] | None = None,
 ) -> SourcePollResult:
     """Опрашивает один источник. Ошибка этого источника не должна прерывать опрос
     остальных (раздел 5.1, 5.9 ТЗ) — вызывающий код (планировщик/CLI) может смело звать
@@ -334,8 +334,8 @@ def poll_source(
     История (08.12.2026, раздел 171): у адаптеров с `list_history` (Тендерплан) опрос сам
     проходит выдачу с `history_target()`, пока период не покрыт (`source.history_from`), —
     иначе закупки, размещённые до подключения канала, в базу не попадали, и фильтр по дате их
-    не находил. Без ручных кнопок: покрытие — забота сбора, а не пользователя. `on_window`
-    получает (начало, конец, записей) после каждого месяца истории — для хода задачи.
+    не находил. Без ручных кнопок: покрытие — забота сбора, а не пользователя. `on_step`
+    получает подпись шага истории («ключ, архив») — для хода задачи.
     """
 
     # Ключевые слова берутся из профиля релевантности (раздел 5.1.1 ТЗ), а не из констант
@@ -410,7 +410,7 @@ def poll_source(
         if history_from is None:
             outcome = adapter.list_new_tenders(since=source.last_polled_at)
         else:
-            outcome = list_history(history_from, on_window=on_window)
+            outcome = list_history(history_from, on_step=on_step)
     except Exception as exc:  # noqa: BLE001 - изоляция сбоя одного источника (раздел 5.1, 5.9 ТЗ)
         logger.exception(f"Опрос источника {source.key} завершился ошибкой")
         log_action(

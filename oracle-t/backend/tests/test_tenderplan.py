@@ -4,7 +4,7 @@
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
@@ -202,76 +202,112 @@ def test_without_keys_adapter_searches_itself():
 
 
 class _HistoryTenderplan(_FakeTenderplan):
-    """Выдача по ключам за окно: отдаёт по закупке на окно и запоминает параметры запросов."""
+    """Поиск для истории: в актуальных — свежая закупка, в архиве — свежая и старше начала
+    периода. `capped` — набор без регионов «упирается» в предел страниц (каждая страница полная
+    и свежая), а по региону отдаёт одну закупку."""
 
-    def __init__(self, keys):
+    def __init__(self, keys, *, capped: bool = False):
         super().__init__(keys)
+        self.capped = capped
         self.calls: list[tuple[str, dict, dict | None]] = []
+        now = datetime.now(timezone.utc)
+        self.fresh_ms = int((now - timedelta(days=10)).timestamp() * 1000)
+        self.old_ms = int((now - timedelta(days=900)).timestamp() * 1000)
 
     def _request(self, client, method, path, **kwargs):
         params = dict(kwargs.get("params") or {})
-        self.calls.append((path, params, kwargs.get("json")))
+        body = kwargs.get("json")
+        self.calls.append((path, params, body))
         if path == "/api/keys/getall":
             return self.keys
-        if params.get("page", 0) > 0:
-            return {"tenders": []}
+        if path == "/api/tools/regions/list":
+            return [{"_id": 1, "name": "Адыгея"}, {"_id": 77, "name": "Москва"}]
+        page = params.get("page", 0)
         if path == "/api/tenders/v2/getlist":
-            start = params["fromPublicationDateTime"]
-            return {"tenders": [{**ITEM_COMMERCIAL, "_id": f"w{start}", "publicationDateTime": start}]}
-        # Архив без ключей: две закупки — свежая и старше начала периода.
-        if params.get("set") == "closed":
+            return {"tenders": [ITEM_COMMERCIAL] if page == 0 else []}
+        key = (body or {}).get("key") or {}
+        result_set = params.get("set")
+        if self.capped and not key.get("regions"):
+            return {
+                "count": 10_000,
+                "tenders": [
+                    {**ITEM_COMMERCIAL, "_id": f"{result_set}-{page}-{n}", "publicationDateTime": self.fresh_ms}
+                    for n in range(50)
+                ],
+            }
+        if page > 0:
+            return {"tenders": []}
+        suffix = f"-r{key['regions'][0]}" if key.get("regions") else ""
+        if result_set == "closed":
             return {
                 "count": 2,
                 "tenders": [
-                    {**ITEM_COMMERCIAL, "_id": "fresh", "publicationDateTime": self.fresh_ms},
-                    {**ITEM_COMMERCIAL, "_id": "old", "publicationDateTime": self.old_ms},
+                    {**ITEM_COMMERCIAL, "_id": f"fresh{suffix}", "publicationDateTime": self.fresh_ms},
+                    {**ITEM_COMMERCIAL, "_id": f"old{suffix}", "publicationDateTime": self.old_ms},
                 ],
             }
-        return {"count": 1, "tenders": [ITEM_COMMERCIAL]}
+        return {"count": 1, "tenders": [{**ITEM_COMMERCIAL, "_id": f"act{suffix}", "publicationDateTime": self.fresh_ms}]}
+
+    def searches(self):
+        return [(params, body) for path, params, body in self.calls if path == "/api/search/v2/list"]
 
 
-def test_history_walks_keys_month_by_month():
-    """Догрузка истории (08.12.2026): окна по месяцу с обеими границами даты публикации — один
-    запрос за год упёрся бы в предел страниц."""
+def test_history_searches_by_key_conditions_in_actual_and_archive():
+    """Раздел 171 (09.12.2026): выдача по ключам Тендерплана заполнена задним числом только с
+    10.03.2026, поэтому история — поиском по условиям ключа: актуальные и архив, от новых к
+    старым; служебные поля ключа в поиск не уходят, закупки старше периода не сохраняются."""
 
-    from datetime import date, timedelta
+    from datetime import date
 
-    adapter = _HistoryTenderplan(keys=[{"_id": "k1"}])
-    windows = []
-    date_from = date.today() - timedelta(days=100)
-    outcome = adapter.list_history(date_from, on_window=lambda a, b, n: windows.append((a, b, n)))
+    key = {"_id": "k1", "name": "ВВ", "firmId": "f", "createdAt": 1, "words": [{"word": "КРУ"}], "regions": []}
+    adapter = _HistoryTenderplan(keys=[key])
+    steps = []
+    outcome = adapter.list_history(date.today() - timedelta(days=60), on_step=steps.append)
 
-    getlist = [params for path, params, _ in adapter.calls if path == "/api/tenders/v2/getlist" and params["page"] == 0]
-    assert len(getlist) == 4  # 100 дней — четыре окна по 31 дню
-    assert all("toPublicationDateTime" in params for params in getlist)
-    # Окна стыкуются: конец одного — начало следующего.
-    for prev, nxt in zip(getlist, getlist[1:]):
-        assert prev["toPublicationDateTime"] == nxt["fromPublicationDateTime"]
-    first = datetime.fromtimestamp(getlist[0]["fromPublicationDateTime"] / 1000, tz=timezone.utc)
-    assert first.date() == date_from
-    assert windows[0][0] == date_from and windows[-1][1] == date.today()
-    assert len(outcome.tenders) == 4
-    assert "/api/search/v2/list" not in [path for path, _, _ in adapter.calls]
+    ids = {t.external_id for t in outcome.tenders}
+    assert ids == {"tp-act", "tp-fresh"}
+    searches = adapter.searches()
+    assert {params["set"] for params, _ in searches} == {"actual", "closed"}
+    assert all(params["submissionStartDateTime"] == -1 for params, _ in searches)
+    assert all(set(body["key"]) == {"words", "regions"} for _, body in searches)
+    assert "/api/tenders/v2/getlist" not in [path for path, _, _ in adapter.calls]
+    assert len(steps) == 2 and "архив" in steps[1]
+    assert not outcome.errors
 
 
-def test_history_without_keys_reads_archive_until_period_start():
-    """Без ключей — свой поиск по актуальным и по архиву; архив обрывается на закупках старше
-    начала периода, а сами они не сохраняются."""
+def test_history_splits_capped_key_by_region(monkeypatch):
+    """Поиск отдаёт не больше 10 000 закупок — упёрлись раньше начала периода, тот же ключ
+    проходится по регионам."""
 
-    from datetime import date, timedelta
+    from datetime import date
 
-    adapter = _HistoryTenderplan(keys=[])
-    now = datetime.now(timezone.utc)
-    adapter.fresh_ms = int((now - timedelta(days=10)).timestamp() * 1000)
-    adapter.old_ms = int((now - timedelta(days=400)).timestamp() * 1000)
+    from app.adapters import tenderplan
+
+    monkeypatch.setattr(tenderplan, "SEARCH_PAGE_LIMIT", 3)
+    adapter = _HistoryTenderplan(keys=[{"_id": "k1", "words": [{"word": "КРУ"}]}], capped=True)
     outcome = adapter.list_history(date.today() - timedelta(days=60))
 
     ids = {t.external_id for t in outcome.tenders}
-    assert "tp-fresh" in ids and "tp-old" not in ids
-    closed = [params for path, params, _ in adapter.calls if params.get("set") == "closed"]
-    assert closed and all(params["submissionStartDateTime"] == -1 for params in closed)
-    # Страница архива оказалась не целиком старой — но выдача кончилась на ней (count = 2).
-    assert len(closed) == 1
+    assert {"tp-act-r1", "tp-act-r77", "tp-fresh-r1", "tp-fresh-r77"} <= ids
+    assert "tp-old-r1" not in ids
+    regional = [body["key"]["regions"] for _, body in adapter.searches() if body["key"].get("regions")]
+    assert sorted(map(tuple, regional)) == [(1,), (1,), (77,), (77,)]
+    # Предел виден по одной последней странице — весь ключ впустую не листается.
+    whole = [params["page"] for params, body in adapter.searches() if not body["key"].get("regions")]
+    assert whole == [2, 2]
+    assert not outcome.errors
+
+
+def test_history_without_keys_uses_own_queries():
+    """Без ключей аккаунта — свой поиск по словам профиля, тоже с архивом."""
+
+    from datetime import date
+
+    adapter = _HistoryTenderplan(keys=[])
+    outcome = adapter.list_history(date.today() - timedelta(days=60))
+
+    assert {"tp-act", "tp-fresh"} <= {t.external_id for t in outcome.tenders}
+    assert "closed" in {params["set"] for params, _ in adapter.searches()}
 
 
 def test_poll_backfills_history_once_then_goes_incremental(monkeypatch):
@@ -297,18 +333,16 @@ def test_poll_backfills_history_once_then_goes_incremental(monkeypatch):
         monkeypatch.setattr(
             "app.services.credentials_service.get_credentials_for_source", lambda *a, **k: []
         )
-        windows = []
-        first = poll_source(db, source, on_window=lambda a, b, n: windows.append(a))
+        steps = []
+        first = poll_source(db, source, on_step=steps.append)
         db.refresh(source)
-        target = tender_service.history_target()
-        assert source.history_from == target
-        assert windows[0] == target and len(windows) >= 12
-        assert first.created >= 12
+        assert source.history_from == tender_service.history_target()
+        assert steps and first.created >= 2
 
         adapter.calls.clear()
         poll_source(db, source)
-        getlist = [params for path, params, _ in adapter.calls if path == "/api/tenders/v2/getlist"]
-        assert getlist and all("toPublicationDateTime" not in params for params in getlist)
+        assert [path for path, _, _ in adapter.calls if path == "/api/tenders/v2/getlist"]
+        assert not adapter.searches()
     finally:
         db.rollback()
         db.execute(Tender.__table__.delete().where(Tender.source_id == source.id))
