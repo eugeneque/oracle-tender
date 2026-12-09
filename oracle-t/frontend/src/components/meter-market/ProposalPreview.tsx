@@ -1,14 +1,18 @@
-import { AlertTriangle, ArrowRight, Check, CheckCheck, Copy, GitCompareArrows, Inbox, Pencil, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, CheckCheck, CheckCircle2, Copy, GitCompareArrows, Inbox, Pencil, PenLine, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { ReactNode } from "react";
 
 import { ApiError, api } from "../../api/client";
 import type { MarketProposalDecision, MarketProposalGroup, MarketProposalItem, MarketProposalListing } from "../../api/types";
 import { Button } from "../board/Button";
 import { Chip } from "../board/Chip";
-import { Hint } from "../board/Field";
+import { InfoTip } from "../board/Field";
+import { RowMenu } from "../board/Menu";
+import type { RowMenuItem } from "../board/Menu";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "../board/Modal";
 import { Segmented } from "../board/Segmented";
 import { Banner, EmptyState } from "../board/Surface";
+import { TableFrame, Td, Th, THead, Tr } from "../board/Table";
 import { cx } from "../board/cx";
 import { ReasonFields } from "./EditReason";
 import { fmt } from "./format";
@@ -19,23 +23,23 @@ import type { EditReasonValue } from "./reasonPrompt";
 /**
  * «Предпросмотр исправлений» (07.12.2026, раздел 161).
  *
- * Автозаполнение (ИИ-разметка, «Расшифровать заново», «Пересчитать разметку») больше не пишет в справочник —
- * оно присылает предложения, и аналитик видит их как дифф в GitHub: красным зачёркнуто то, что было, зелёным —
- * что станет, синим — что заполнится впервые. Каждую строку можно отметить «Ошибка ИИ»; отклонение уходит
- * с причиной в журнал правок и в запросы ИИ-разметки. Её собственные значения — истина: если она уже
- * поставила то же — предложение «совпало», если другое — её значение остаётся, а предложение забывается.
+ * Автозаполнение (ИИ-разметка, «Расшифровать заново», «Пересчитать разметку») не пишет в справочник само — оно
+ * присылает предложения, а аналитик решает по каждому. Её собственные значения — истина: если она уже поставила
+ * то же — предложение «совпало», если другое — её значение остаётся, а предложение забывается.
  *
- * 08.12.2026 (замечания аналитика): у каждой отмеченной ошибки — своя причина, она пишется прямо под строкой
- * (или под заголовком таблицы для «Всё — ошибка») и закрепляется кнопкой «Готово». Раньше одна причина внизу
- * окна шла на все ошибки из разных таблиц, а следующий шаг был только «Применить к этому типу». Кнопки
- * применения называют, что произойдёт: «Принять 126 · отклонить 1». Окно — почти во весь экран.
+ * 09.12.2026 (раздел 174, замечание заказчика «не понял, что мы на что меняем, хоть убей»): одна таблица BoardUI
+ * на тип вместо карточек с чипами. В каждой строке — что правится (написание, характеристика, запись справочника),
+ * тип правки с причиной в подсказке (i), «Сейчас» — красным, «Предлагается» — зелёным. У переноса написания
+ * видно, какие характеристики сменятся вместе с записью; у новой модификации характеристики — текстом, как у
+ * остальных строк. Действия строки — в меню «⋯» при наведении: «Согласовать» (применить сразу) и «Исправить»
+ * (отметить ошибку с причиной — она уходит в журнал правок и в запросы ИИ-разметки).
  */
 
 type Filter = "all" | "change" | "fill";
 const GROUPS_STEP = 40;
 
 /** Отмеченная ошибка: какие предложения отклоняются и почему. `anchor` — строка, под которой пишется причина;
- *  `null` — «Всё — ошибка» у таблицы, причина под её заголовком. */
+ *  `null` — вся группа, причина под её заголовком. */
 interface Note {
   key: string;
   ids: number[];
@@ -48,6 +52,7 @@ interface Note {
 
 const EMPTY_REASON: EditReasonValue = { reason: "", reason_kind: "ai_wrong" };
 const kindLabel = (kind: string | null) => REASON_KINDS.find((item) => item.kind === kind)?.label ?? "Причина";
+const COLUMNS = 6;
 
 export function ProposalPreviewHost({ canEdit }: { canEdit: boolean }) {
   const run = useSyncExternalStore(subscribePreview, getPreviewRun);
@@ -106,21 +111,23 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
   const without = (list: Note[], ids: number[]) =>
     list.map((n) => ({ ...n, ids: n.ids.filter((id) => !ids.includes(id)) })).filter((n) => n.ids.length > 0);
 
-  const toggle = (item: MarketProposalItem, group: MarketProposalGroup) => {
+  /** Новая модификация тянет за собой привязки к ней: отклонили запись — отклонены и они (сервер делает то же). */
+  const withChildren = (item: MarketProposalItem, group: MarketProposalGroup) =>
+    item.kind === "mod_new" ? [item.id, ...group.items.filter((i) => i.kind === "mapping").map((i) => i.id)] : [item.id];
+
+  const markError = (item: MarketProposalItem, group: MarketProposalGroup) => {
     if (!typeId) return;
-    if (rejected.has(item.id)) {
-      // Вернули привязку к новой модификации — модификация тоже не ошибка (сервер делает то же).
-      const parent = item.kind === "mapping" ? group.items.find((i) => i.kind === "mod_new") : undefined;
-      setNotes((list) => without(list, parent ? [item.id, parent.id] : [item.id]));
-      return;
-    }
-    // Новая модификация отклонена — и привязки к ней.
-    const ids = item.kind === "mod_new" ? [item.id, ...group.items.filter((i) => i.kind === "mapping").map((i) => i.id)] : [item.id];
+    const ids = withChildren(item, group);
     const key = `i${item.id}`;
     setNotes((list) => [...without(list, ids), { key, ids, anchor: item.id, groupKey: group.key, typeId, value: EMPTY_REASON, done: false }]);
     setFocusNote(key);
   };
-  const toggleGroup = (group: MarketProposalGroup, reject: boolean) => {
+  const unmark = (item: MarketProposalItem, group: MarketProposalGroup) => {
+    // Вернули привязку к новой модификации — сама модификация тоже не ошибка.
+    const parent = item.kind === "mapping" ? group.items.find((i) => i.kind === "mod_new") : undefined;
+    setNotes((list) => without(list, parent ? [item.id, parent.id] : [item.id]));
+  };
+  const markGroup = (group: MarketProposalGroup, reject: boolean) => {
     if (!typeId) return;
     const ids = group.items.map((i) => i.id);
     if (!reject) {
@@ -152,12 +159,7 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
     return () => window.clearTimeout(timer);
   }, [focusNote, typeId]);
 
-  const apply = async (scope: "type" | "all") => {
-    if (!data) return;
-    const ids = scope === "type" ? items.map((i) => i.id) : allIds;
-    const inScope = new Set(ids);
-    const scoped = notes.filter((n) => n.ids.some((id) => inScope.has(id)));
-    const accept = ids.filter((id) => !rejected.has(id));
+  const send = async (accept: number[], scoped: Note[], inScope: Set<number>) => {
     setBusy(true);
     setError(null);
     try {
@@ -171,7 +173,6 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
       setResult(decision);
       setNotes((list) => list.filter((n) => !scoped.includes(n)));
       setRenames((map) => Object.fromEntries(Object.entries(map).filter(([id]) => !inScope.has(Number(id)))));
-      setShown(GROUPS_STEP);
       notifyProposalsChanged();
       load();
     } catch (err) {
@@ -179,6 +180,20 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Применить всё по типу или по окну: отмеченные ошибки — со своими причинами, остальное принимается. */
+  const apply = (scope: "type" | "all") => {
+    if (!data) return;
+    const ids = scope === "type" ? items.map((i) => i.id) : allIds;
+    const inScope = new Set(ids);
+    setShown(GROUPS_STEP);
+    void send(ids.filter((id) => !rejected.has(id)), notes.filter((n) => n.ids.some((id) => inScope.has(id))), inScope);
+  };
+  /** «Согласовать» в меню строки или группы — применить сразу, не дожидаясь остального. */
+  const agree = (ids: number[]) => {
+    const accept = ids.filter((id) => !rejected.has(id));
+    if (accept.length) void send(accept, [], new Set(accept));
   };
 
   const multi = (data?.types.length ?? 0) > 1;
@@ -200,14 +215,14 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
         onClose={busy ? undefined : onClose}
         description={
           data && data.total > 0
-            ? `Автозаполнение предлагает ${fmt(data.total)} изменений. Справочник не изменится, пока вы их не примете; ваши значения всегда главнее.`
+            ? `Автозаполнение предлагает ${fmt(data.total)} правок. Справочник изменится только после вашего решения; ваши значения главнее.`
             : "Автозаполнение присылает сюда предложения, а не меняет справочник само."
         }
       >
         {data && data.total > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="mt-3">
             <Segmented<Filter>
-              label="Какие изменения показать"
+              label="Какие правки показать"
               size="sm"
               value={filter}
               onChange={(v) => {
@@ -216,16 +231,15 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
               }}
               items={[
                 { id: "all", label: "Все", count: counts.all },
-                { id: "change", label: "Перезапись", count: counts.change },
-                { id: "fill", label: "Новые значения", count: counts.fill },
+                { id: "change", label: "Исправление", count: counts.change },
+                { id: "fill", label: "Заполнение", count: counts.fill },
               ]}
             />
-            <Legend />
           </div>
         )}
       </ModalHeader>
 
-      <ModalBody className="flex flex-col !py-3 md:flex-row md:gap-5">
+      <ModalBody className="flex flex-col !py-3 md:flex-row md:gap-4">
         {!data ? (
           <p className="m-auto text-sm text-zinc-500">{error ?? "Загружаю предложения…"}</p>
         ) : data.total === 0 ? (
@@ -259,9 +273,8 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
               </select>
             )}
             {multi && (
-              // Список типов закреплён: при прокрутке длинного типа он не уезжает и колонка слева не пустеет.
-              <nav aria-label="Типы СИ" className="hidden max-h-full w-64 shrink-0 space-y-0.5 overflow-y-auto md:sticky md:top-0 md:block md:self-start">
-
+              // Список типов — узкий и закреплённый: место отдано таблице.
+              <nav aria-label="Типы СИ" className="hidden max-h-full w-48 shrink-0 space-y-px overflow-y-auto md:sticky md:top-0 md:block md:self-start">
                 {data.types.map((t) => {
                   const typeIds = new Set(t.groups.flatMap((g) => g.items.map((i) => i.id)));
                   const bad = [...typeIds].filter((id) => rejected.has(id)).length;
@@ -270,22 +283,22 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
                     <button
                       key={t.type_id}
                       type="button"
+                      title={`${t.notation ?? t.mit_number} · ${t.mit_number}${t.manufacturer ? ` · ${t.manufacturer}` : ""}`}
                       onClick={() => {
                         setTypeId(t.type_id);
                         setShown(GROUPS_STEP);
                       }}
                       className={cx(
-                        "flex w-full flex-col rounded-lg px-3 py-2 text-left transition-colors",
+                        "flex w-full flex-col rounded-md px-2.5 py-1.5 text-left transition-colors",
                         t.type_id === typeId ? "bg-white/[0.07]" : "hover:bg-white/[0.04]",
                       )}
                     >
-                      <span className="flex items-center justify-between gap-2 text-sm text-zinc-100">
+                      <span className="flex items-center justify-between gap-2 text-[13px] text-zinc-100">
                         <span className="truncate">{t.notation ?? t.mit_number}</span>
                         <span className="tabular-nums text-xs text-zinc-500">{t.count}</span>
                       </span>
-                      <span className="text-xs leading-5 text-zinc-500">
+                      <span className="truncate text-[11px] leading-4 text-zinc-500">
                         {t.mit_number}
-                        {t.manufacturer ? ` · ${t.manufacturer}` : ""}
                         {bad ? <span className="text-red-300"> · ошибок {bad}</span> : null}
                         {open ? <span className="text-amber-300"> · без причины {open}</span> : null}
                       </span>
@@ -294,7 +307,7 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
                 })}
               </nav>
             )}
-            <div className="min-w-0 flex-1 space-y-3">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
               {result && <ResultBanner result={result} onDismiss={() => setResult(null)} />}
               {error && <Banner tone="error">{error}</Banner>}
               {current && (
@@ -308,24 +321,52 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
                   </p>
                 </div>
               )}
-              {visibleGroups.slice(0, shown).map((group) => (
-                <GroupCard
-                  key={group.key}
-                  group={group}
-                  rejected={rejected}
-                  notes={notesHere.filter((n) => n.groupKey === group.key)}
-                  lastDone={lastDone}
-                  canEdit={canEdit}
-                  onToggle={(item) => toggle(item, current!.groups.find((g) => g.key === group.key) ?? group)}
-                  onToggleGroup={(reject) => toggleGroup(current!.groups.find((g) => g.key === group.key) ?? group, reject)}
-                  onNoteChange={updateNote}
-                  onNoteDrop={dropNote}
-                  renames={renames}
-                  onRename={(id, name) => setRenames((map) => ({ ...map, [id]: name }))}
-                />
-              ))}
+              <TableFrame className="min-h-0 flex-1" busy={busy}>
+                <colgroup>
+                  <col className="w-[26%]" />
+                  <col className="w-[15%]" />
+                  <col className="w-[24%]" />
+                  <col className="w-[27%]" />
+                  <col className="w-[6%]" />
+                  <col className="w-10" />
+                </colgroup>
+                <THead>
+                  <tr>
+                    <Th>Что правится</Th>
+                    <Th>Тип правки</Th>
+                    <Th>Сейчас</Th>
+                    <Th>Предлагается</Th>
+                    <Th align="right">Поверок</Th>
+                    <Th>
+                      <span className="sr-only">Действия</span>
+                    </Th>
+                  </tr>
+                </THead>
+                {visibleGroups.slice(0, shown).map((group) => {
+                  const full = current!.groups.find((g) => g.key === group.key) ?? group;
+                  return (
+                    <GroupRows
+                      key={group.key}
+                      group={group}
+                      rejected={rejected}
+                      notes={notesHere.filter((n) => n.groupKey === group.key)}
+                      lastDone={lastDone}
+                      canEdit={canEdit && !busy}
+                      renames={renames}
+                      onRename={(id, name) => setRenames((map) => ({ ...map, [id]: name }))}
+                      onAgree={(item) => agree(withChildren(item, full))}
+                      onMark={(item) => markError(item, full)}
+                      onUnmark={(item) => unmark(item, full)}
+                      onAgreeGroup={() => agree(full.items.map((i) => i.id))}
+                      onMarkGroup={(reject) => markGroup(full, reject)}
+                      onNoteChange={updateNote}
+                      onNoteDrop={dropNote}
+                    />
+                  );
+                })}
+              </TableFrame>
               {visibleGroups.length > shown && (
-                <div className="flex justify-center pt-1">
+                <div className="flex justify-center">
                   <Button variant="ghost" size="sm" onClick={() => setShown(shown + GROUPS_STEP)}>
                     Показать ещё {Math.min(GROUPS_STEP, visibleGroups.length - shown)} из {visibleGroups.length - shown}
                   </Button>
@@ -351,7 +392,7 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
               </p>
             ) : (
               <p className="text-zinc-500">
-                Отклонённые уйдут с причинами в журнал правок и в запросы ИИ. Если вы уже поставили своё значение, оно останется.
+                Исправленные вами строки уйдут с причинами в журнал правок и в запросы ИИ. Если вы уже поставили своё значение, оно останется.
               </p>
             )}
           </div>
@@ -365,7 +406,7 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
                 icon={CheckCheck}
                 disabled={!canEdit || unfinishedAll.length > 0}
                 busy={busy}
-                onClick={() => void apply("all")}
+                onClick={() => apply("all")}
                 title="Все типы в окне: отмеченные ошибки отклоняются со своими причинами, остальное принимается"
               >
                 Все типы: {decisionLabel(acceptAll, rejectedAll)}
@@ -376,7 +417,7 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
               icon={Check}
               disabled={!canEdit || unfinishedHere.length > 0}
               busy={busy}
-              onClick={() => void apply("type")}
+              onClick={() => apply("type")}
               title={multi ? "Только этот тип: отмеченные ошибки отклоняются со своими причинами, остальное принимается" : undefined}
             >
               {multi ? `${current?.notation ?? current?.mit_number ?? "Тип"}: ` : ""}
@@ -389,29 +430,13 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
   );
 }
 
-function Legend() {
-  return (
-    <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500" aria-label="Обозначения">
-      <span className="inline-flex items-center gap-1.5">
-        <span className="rounded bg-red-500/15 px-1 font-mono text-red-300">−</span> было
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="rounded bg-emerald-500/15 px-1 font-mono text-emerald-300">+</span> станет
-      </span>
-      <span className="inline-flex items-center gap-1.5">
-        <span className="rounded bg-sky-500/15 px-1 font-mono text-sky-300">+</span> заполнится впервые
-      </span>
-    </div>
-  );
-}
-
 function ResultBanner({ result, onDismiss }: { result: MarketProposalDecision; onDismiss?: () => void }) {
   const parts = [
     result.accepted && `принято ${fmt(result.accepted)}`,
     result.agreed && `совпало с вашими значениями ${fmt(result.agreed)} — ИИ определил верно`,
     result.superseded && `оставлено ваше ${fmt(result.superseded)} — вы уже поставили другое`,
     result.rejected && `отклонено ${fmt(result.rejected)}`,
-    result.dropped && `удалено полных обозначений без написаний: ${fmt(result.dropped)}`,
+    result.dropped && `удалено записей без написаний (уборка справочника): ${fmt(result.dropped)}`,
   ].filter(Boolean);
   return (
     <Banner tone="success" icon={Check} title="Решения применены" onDismiss={onDismiss}>
@@ -483,122 +508,301 @@ function NoteEditor({
   );
 }
 
-function GroupCard({
+
+/** Группа строк — одна запись справочника: всё, что к ней приводит (новая модификация, привязки, характеристики). */
+function GroupRows({
   group,
   rejected,
   notes,
   lastDone,
   canEdit,
-  onToggle,
-  onToggleGroup,
-  onNoteChange,
-  onNoteDrop,
   renames,
   onRename,
+  onAgree,
+  onMark,
+  onUnmark,
+  onAgreeGroup,
+  onMarkGroup,
+  onNoteChange,
+  onNoteDrop,
 }: {
   group: MarketProposalGroup;
   rejected: Set<number>;
   notes: Note[];
   lastDone: Note | null;
   canEdit: boolean;
-  onToggle: (item: MarketProposalItem) => void;
-  onToggleGroup: (reject: boolean) => void;
-  onNoteChange: (key: string, patch: Partial<Note>) => void;
-  onNoteDrop: (key: string) => void;
   renames: Record<number, string>;
   onRename: (id: number, name: string) => void;
+  onAgree: (item: MarketProposalItem) => void;
+  onMark: (item: MarketProposalItem) => void;
+  onUnmark: (item: MarketProposalItem) => void;
+  onAgreeGroup: () => void;
+  onMarkGroup: (reject: boolean) => void;
+  onNoteChange: (key: string, patch: Partial<Note>) => void;
+  onNoteDrop: (key: string) => void;
 }) {
   const created = group.items.find((i) => i.kind === "mod_new");
   const label = (created && renames[created.id]?.trim()) || group.label;
   const allRejected = group.items.every((i) => rejected.has(i.id));
   const groupNote = notes.find((n) => n.anchor === null);
+  const groupMenu: RowMenuItem[] = allRejected
+    ? [{ id: "unmark", label: "Это не ошибки", icon: RotateCcw, onAction: () => onMarkGroup(false) }]
+    : [
+        { id: "agree", label: `Согласовать все (${group.items.length})`, icon: CheckCircle2, onAction: onAgreeGroup },
+        { id: "fix", label: "Исправить все", icon: PenLine, tone: "danger", onAction: () => onMarkGroup(true) },
+      ];
   return (
-    <section className="overflow-hidden rounded-xl border border-white/[0.08]">
-      <header className="flex items-center justify-between gap-3 border-b border-white/[0.06] bg-white/[0.03] px-4 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium text-zinc-100" title={label}>
-            {label}
+    <tbody>
+      <Tr className="bg-white/[0.025]">
+        <Td colSpan={4} className="!h-9">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="text-xs text-zinc-500">Модификация</span>
+            <span className="truncate font-medium text-zinc-100" title={label}>
+              {label}
+            </span>
+            {group.is_new && (
+              <Chip color="blue" size="sm">
+                новая
+              </Chip>
+            )}
           </span>
-          {group.is_new && <Chip color="blue" size="sm">новая модификация</Chip>}
-          {group.weight > 0 && <span className="shrink-0 text-xs tabular-nums text-zinc-500">{fmt(group.weight)} поверок</span>}
-        </div>
-        {canEdit && group.items.length > 1 && (
-          <Button variant="ghost" size="xs" onClick={() => onToggleGroup(!allRejected)}>
-            {allRejected ? "Вернуть всё" : "Всё — ошибка"}
-          </Button>
-        )}
-      </header>
-      {groupNote && <NoteEditor note={groupNote} lastDone={lastDone} onChange={onNoteChange} onDrop={onNoteDrop} />}
-      <ul className="divide-y divide-white/[0.05]">
-        {group.items.map((item) => {
-          const note = notes.find((n) => n.anchor === item.id);
-          return (
-            <li key={item.id}>
-              <DiffRow
-                item={item}
-                rejected={rejected.has(item.id)}
-                canEdit={canEdit}
-                onToggle={() => onToggle(item)}
-                name={item.kind === "mod_new" ? renames[item.id] ?? item.label : item.kind === "mapping" && created ? label : undefined}
-                onRename={item.kind === "mod_new" ? (name) => onRename(item.id, name) : undefined}
-              />
-              {note && <NoteEditor note={note} lastDone={lastDone} onChange={onNoteChange} onDrop={onNoteDrop} />}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
+        </Td>
+        <Td align="right" className="!h-9 text-xs text-zinc-500">
+          {group.weight > 0 ? fmt(group.weight) : ""}
+        </Td>
+        <Td className="!h-9">{canEdit && group.items.length > 1 && <RowMenu label="Действия с группой" items={groupMenu} />}</Td>
+      </Tr>
+      {groupNote && (
+        <tr>
+          <td colSpan={COLUMNS} className="p-0">
+            <NoteEditor note={groupNote} lastDone={lastDone} onChange={onNoteChange} onDrop={onNoteDrop} />
+          </td>
+        </tr>
+      )}
+      {group.items.map((item) => {
+        const note = notes.find((n) => n.anchor === item.id);
+        return (
+          <ProposalRows
+            key={item.id}
+            item={item}
+            rejected={rejected.has(item.id)}
+            canEdit={canEdit}
+            targetName={item.kind === "mapping" && created ? label : undefined}
+            name={item.kind === "mod_new" ? renames[item.id] ?? item.label : undefined}
+            onRename={item.kind === "mod_new" ? (name) => onRename(item.id, name) : undefined}
+            onAgree={() => onAgree(item)}
+            onMark={() => onMark(item)}
+            onUnmark={() => onUnmark(item)}
+            note={note ? <NoteEditor note={note} lastDone={lastDone} onChange={onNoteChange} onDrop={onNoteDrop} /> : null}
+          />
+        );
+      })}
+    </tbody>
   );
 }
 
 const WHY_TITLE: Record<string, string> = {
-  ai: "Почему так решил ИИ",
+  ai: "Решение ИИ-разметки",
   script: "Правило по описанию типа",
   rule: "Правило по коду обозначения",
-  auto: "Автопривязка по шаблону",
+  auto: "Привязка по шаблону названия",
   consequence: "Следствие новой привязки",
   import: "Из загруженного Excel",
   cleanup: "Уборка справочника",
 };
 const CONFIDENCE: Record<string, string> = { high: "высокая", medium: "средняя", low: "низкая" };
 
-/** «Почему» у предложения (08.12.2026): короткое объяснение модели или правила — подсказкой, чтобы не
- *  раздувать дифф. Аналитик спросил про «МИРТЕК-12-РУ D17-2 → …-MOD-P2-B-D»: «Зачем она додумывает?» —
- *  теперь видно, на какие коды сослалась модель. */
-function WhyTip({ item, className }: { item: MarketProposalItem; className?: string }) {
-  if (!item.why) return null;
+/** Причина правки — одна подсказка (i) у типа правки: кто решил, почему, уверенность, коды и листы описания. */
+function ReasonTip({ item }: { item: MarketProposalItem }) {
   const evidence = item.evidence.filter((e) => e.code || e.quote).slice(0, 3);
   const confidence = item.why_confidence ?? item.confidence;
   return (
-    <span className={cx("inline-flex", className)}>
-      <Hint
-        content={
-          <span className="block space-y-1.5 whitespace-normal">
-            <span className="block font-medium text-zinc-100">{WHY_TITLE[item.why_by ?? "ai"] ?? WHY_TITLE.ai}</span>
-            <span className="block">{item.why}</span>
-            {confidence && CONFIDENCE[confidence] && (
-              <span className="block text-zinc-400">Уверенность: {CONFIDENCE[confidence]}</span>
-            )}
-            {evidence.map((e, i) => (
-              <span key={i} className="block text-zinc-400">
-                {[e.code && `код ${e.code}`, e.page && `лист ${e.page}`].filter(Boolean).join(", ")}
-                {e.quote && e.quote !== item.why ? `${e.code || e.page ? ": " : ""}«${e.quote}»` : ""}
-              </span>
-            ))}
+    <InfoTip
+      icon="info"
+      label="Причина правки"
+      className="opacity-0 group-hover/row:opacity-100 data-[focus-visible]:opacity-100"
+    >
+      <span className="block space-y-1.5 whitespace-normal">
+        <span className="block font-medium text-zinc-100">{WHY_TITLE[item.why_by ?? "ai"] ?? WHY_TITLE.ai}</span>
+        <span className="block">{item.why ?? "Объяснение к этой правке не сохранено."}</span>
+        {confidence && CONFIDENCE[confidence] && <span className="block text-zinc-400">Уверенность: {CONFIDENCE[confidence]}</span>}
+        {evidence.map((e, i) => (
+          <span key={i} className="block text-zinc-400">
+            {[e.code && `код ${e.code}`, e.page && `лист ${e.page}`].filter(Boolean).join(", ")}
+            {e.quote && e.quote !== item.why ? `${e.code || e.page ? ": " : ""}«${e.quote}»` : ""}
           </span>
-        }
-      >
-        <span className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200">
-          <Sparkles size={12} aria-hidden />
-          Почему?
-        </span>
-      </Hint>
-    </span>
+        ))}
+      </span>
+    </InfoTip>
   );
 }
 
-/** Имя новой модификации: можно поправить до принятия (раздел 172) — «НАРТИС-И100-W113-2 (шкафное)» →
- *  как принято у аналитика. Ток и напряжение в имени сервер не примет: это полное обозначение, а не модификация. */
+/** Значение «сейчас» / «предлагается»: заголовок и строки характеристик, красным или зелёным. */
+function Value({
+  tone,
+  title,
+  lines,
+  empty,
+  muted,
+  struck,
+  extra,
+}: {
+  tone: "old" | "new";
+  title?: string | null;
+  lines?: { label: string; value: string | null }[];
+  empty?: string;
+  muted?: string | null;
+  struck?: boolean;
+  extra?: ReactNode;
+}) {
+  if (!title && !lines?.length && !extra) return <span className="text-xs text-zinc-600">{empty ?? "не задано"}</span>;
+  return (
+    <div
+      className={cx(
+        "min-w-0 rounded-md px-2 py-1",
+        tone === "old" ? "bg-red-500/[0.08] text-red-200" : "bg-emerald-500/[0.08] text-emerald-200",
+        struck && "bg-white/[0.03] text-zinc-500 line-through",
+      )}
+    >
+      {title && <div className="break-words font-medium">{title}</div>}
+      {extra}
+      {lines && lines.length > 0 && (
+        <dl className="mt-0.5 grid grid-cols-[auto_1fr] gap-x-2 text-xs">
+          {lines.map((line) => (
+            <div key={line.label} className="contents">
+              <dt className={cx("first-letter:uppercase", struck ? "text-zinc-600" : tone === "old" ? "text-red-300/60" : "text-emerald-300/60")}>{line.label}</dt>
+              <dd className="min-w-0 break-words">{line.value ?? "не задано"}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {muted && <div className="mt-0.5 text-xs text-zinc-500">{muted}</div>}
+    </div>
+  );
+}
+
+function ProposalRows({
+  item,
+  rejected,
+  canEdit,
+  targetName,
+  name,
+  onRename,
+  onAgree,
+  onMark,
+  onUnmark,
+  note,
+}: {
+  item: MarketProposalItem;
+  rejected: boolean;
+  canEdit: boolean;
+  targetName?: string;
+  name?: string;
+  onRename?: (name: string) => void;
+  onAgree: () => void;
+  onMark: () => void;
+  onUnmark: () => void;
+  note: ReactNode;
+}) {
+  const spelling = item.kind === "mapping" || item.kind === "variant_field";
+  const subject =
+    item.kind === "mod_new" ? (
+      <>
+        <div className="text-zinc-200">Справочник модификаций</div>
+        <div className="text-xs text-zinc-500">новая запись</div>
+      </>
+    ) : spelling ? (
+      <>
+        <div className="break-all font-mono text-[12px] leading-5 text-zinc-200">{item.label}</div>
+        <div className="text-xs text-zinc-500">
+          {item.kind === "mapping" ? "написание из поверок" : `написание · ${item.field_label}`}
+          {item.old_source && item.change === "change" ? ` · сейчас: ${item.old_source}` : ""}
+        </div>
+      </>
+    ) : (
+      <>
+        <div className="text-zinc-200">{item.field_label}</div>
+        <div className="text-xs text-zinc-500">характеристика модификации{item.old_source ? ` · сейчас: ${item.old_source}` : ""}</div>
+      </>
+    );
+
+  let before: ReactNode;
+  let after: ReactNode;
+  if (item.kind === "mod_new") {
+    before = <span className="text-xs text-zinc-600">записи нет</span>;
+    after = (
+      <Value
+        tone="new"
+        struck={rejected}
+        extra={<NewModName name={name ?? item.label} original={item.label} editable={canEdit && !rejected && !!onRename} onChange={onRename} />}
+        lines={(item.fields ?? []).map((f) => ({ label: f.label, value: f.value }))}
+      />
+    );
+  } else if (item.kind === "mapping") {
+    const diff = item.diff ?? [];
+    before =
+      item.change === "fill" ? (
+        <span className="text-xs text-zinc-600">не размечено</span>
+      ) : (
+        <Value
+          tone="old"
+          title={item.old}
+          lines={diff.map((d) => ({ label: d.label, value: d.old }))}
+          muted={item.old_junk ? "не модификация — запись удалится при уборке" : null}
+        />
+      );
+    after = (
+      <Value
+        tone="new"
+        struck={rejected}
+        title={targetName ?? item.new}
+        lines={diff.map((d) => ({ label: d.label, value: d.new }))}
+        muted={item.change === "change" && diff.length === 0 ? "характеристики те же" : null}
+      />
+    );
+  } else {
+    before = item.change === "fill" ? <span className="text-xs text-zinc-600">не задано</span> : <Value tone="old" title={item.old} />;
+    after = <Value tone="new" struck={rejected} title={item.new} />;
+  }
+
+  const menu: RowMenuItem[] = rejected
+    ? [{ id: "unmark", label: "Это не ошибка", icon: RotateCcw, onAction: onUnmark }]
+    : [
+        { id: "agree", label: item.kind === "mod_new" ? "Согласовать с привязками" : "Согласовать", icon: CheckCircle2, onAction: onAgree },
+        { id: "fix", label: "Исправить", icon: PenLine, tone: "danger", onAction: onMark },
+      ];
+
+  return (
+    <>
+      <Tr className={cx("align-top hover:bg-white/[0.02]", rejected && "bg-red-500/[0.04] hover:bg-red-500/[0.05]")}>
+        <Td className="!align-top">{subject}</Td>
+        <Td className="!align-top">
+          <span className="inline-flex items-center gap-1.5 text-zinc-300">
+            {item.type_label}
+            <ReasonTip item={item} />
+          </span>
+          {rejected && <div className="text-xs text-red-300">отмечено как ошибка</div>}
+        </Td>
+        <Td className="!align-top">{before}</Td>
+        <Td className="!align-top">{after}</Td>
+        <Td align="right" className="!align-top text-zinc-400">
+          {item.weight > 0 ? fmt(item.weight) : "—"}
+        </Td>
+        <Td className="!align-top">{canEdit && <RowMenu items={menu} />}</Td>
+      </Tr>
+      {note && (
+        <tr>
+          <td colSpan={COLUMNS} className="p-0">
+            {note}
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+/** Имя новой модификации: можно поправить до принятия (раздел 172) — как принято у аналитика. Ток и напряжение
+ *  в имени сервер не примет: это полное обозначение, а не модификация. */
 function NewModName({
   name,
   original,
@@ -613,142 +817,34 @@ function NewModName({
   const [editing, setEditing] = useState(false);
   if (editing && onChange) {
     return (
-      <div className="space-y-1">
-        <span className="text-xs text-zinc-500">Название новой модификации</span>
-        <input
-          autoFocus
-          value={name}
-          onChange={(event) => onChange(event.target.value)}
-          onBlur={() => setEditing(false)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === "Escape") setEditing(false);
-          }}
-          aria-label="Название новой модификации"
-          className="h-8 w-full rounded-md border border-white/[0.12] bg-white/[0.04] px-2 text-sm text-zinc-100 outline-none focus:border-sky-400/60"
-        />
-      </div>
+      <input
+        autoFocus
+        value={name}
+        onChange={(event) => onChange(event.target.value)}
+        onBlur={() => setEditing(false)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === "Escape") setEditing(false);
+        }}
+        aria-label="Название новой модификации"
+        className="h-8 w-full rounded-md border border-white/[0.12] bg-zinc-900 px-2 text-sm text-zinc-100 outline-none focus:border-emerald-400/60"
+      />
     );
   }
   return (
-    <div className="min-w-0">
-      <span className="text-zinc-300">Завести модификацию</span>
-      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-        <span className="break-all text-sm text-zinc-100">{name}</span>
-        {name !== original && <span className="text-xs text-zinc-500">было: {original}</span>}
-        {editable && (
-          <button
-            type="button"
-            onClick={() => setEditing(true)}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
-            title="Поправить название до принятия"
-          >
-            <Pencil size={12} aria-hidden />
-            Изменить имя
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function DiffRow({
-  item,
-  rejected,
-  canEdit,
-  onToggle,
-  name,
-  onRename,
-}: {
-  item: MarketProposalItem;
-  rejected: boolean;
-  canEdit: boolean;
-  onToggle: () => void;
-  name?: string;
-  onRename?: (name: string) => void;
-}) {
-  const subject =
-    item.kind === "mapping" || item.kind === "variant_field" ? (
-      <span className="break-all font-mono text-[12px] text-zinc-200">{item.label}</span>
-    ) : item.kind === "mod_new" ? (
-      <NewModName name={name ?? item.label} original={item.label} editable={canEdit && !rejected && !!onRename} onChange={onRename} />
-    ) : (
-      <span className="text-zinc-300">{item.field_label}</span>
-    );
-  const what = item.kind === "mapping" ? "модификация" : item.kind === "variant_field" ? item.field_label : null;
-  const fill = item.change === "fill";
-  return (
-    <div className={cx("grid grid-cols-1 gap-x-4 gap-y-1.5 px-4 py-2.5 text-sm md:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto]", rejected && "bg-red-500/[0.04]")}>
-      <div className="min-w-0">
-        {subject}
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
-          {what && <span>{what}</span>}
-          {item.kind !== "mod_new" && item.kind !== "mod_field" && item.weight > 0 && <span className="tabular-nums">{fmt(item.weight)} поверок</span>}
-          {item.old_source && !fill && <span>сейчас: {item.old_source}</span>}
-        </div>
-      </div>
-      <div className="min-w-0">
-        {item.kind === "mod_new" ? (
-          <div className="flex flex-wrap gap-1.5">
-            {(item.fields ?? []).length === 0 ? (
-              <span className="text-xs text-zinc-500">характеристики заполнятся позже</span>
-            ) : (
-              item.fields!.map((f) => (
-                <span
-                  key={f.field}
-                  title={f.why ?? undefined}
-                  className={cx("rounded-md px-1.5 py-0.5 text-xs", rejected ? "bg-white/[0.04] text-zinc-500 line-through" : "bg-sky-500/10 text-sky-200")}
-                >
-                  {f.label}: {f.value}
-                </span>
-              ))
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {fill ? (
-              <span className="text-xs text-zinc-600">{item.kind === "mapping" ? "не размечено" : "пусто"}</span>
-            ) : rejected ? (
-              <span className="rounded-md bg-white/[0.06] px-1.5 py-0.5 text-zinc-200" title="Останется как есть">
-                {item.old}
-              </span>
-            ) : (
-              <del className="rounded-md bg-red-500/10 px-1.5 py-0.5 text-red-200 decoration-red-300/50">
-                <span className="mr-1 select-none font-mono text-red-300/80" aria-hidden>−</span>
-                {item.old}
-              </del>
-            )}
-            <ArrowRight size={13} className="shrink-0 text-zinc-600" aria-hidden />
-            <ins
-              className={cx(
-                "rounded-md px-1.5 py-0.5 no-underline",
-                rejected ? "bg-white/[0.04] text-zinc-500 line-through" : fill ? "bg-sky-500/10 text-sky-200" : "bg-emerald-500/10 text-emerald-200",
-              )}
-            >
-              <span className={cx("mr-1 select-none font-mono", fill ? "text-sky-300/80" : "text-emerald-300/80")} aria-hidden>+</span>
-              {item.kind === "mapping" && name ? name : item.new}
-            </ins>
-            <WhyTip item={item} />
-          </div>
-        )}
-        {item.kind === "mod_new" && <WhyTip item={item} className="mt-1.5" />}
-      </div>
-      <div className="flex items-start md:justify-end">
-        {canEdit && (
-          <button
-            type="button"
-            onClick={onToggle}
-            aria-pressed={rejected}
-            className={cx(
-              "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs transition-colors",
-              rejected ? "bg-red-500/15 text-red-200 hover:bg-red-500/20" : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200",
-            )}
-            title={rejected ? "Вернуть: принять предложение" : "Отметить как ошибку ИИ — под строкой появится поле для причины"}
-          >
-            <X size={13} />
-            {rejected ? "Ошибка ИИ" : "Ошибка?"}
-          </button>
-        )}
-      </div>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+      <span className="break-words font-medium">{name}</span>
+      {editable && (
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="inline-flex h-6 items-center gap-1 rounded px-1 text-xs text-emerald-300/70 transition-colors hover:bg-white/[0.06] hover:text-emerald-100"
+          title="Поправить название до принятия"
+        >
+          <Pencil size={12} aria-hidden />
+          Изменить имя
+        </button>
+      )}
+      {name !== original && <span className="w-full text-xs text-zinc-500 no-underline">предложено ИИ: {original}</span>}
     </div>
   );
 }

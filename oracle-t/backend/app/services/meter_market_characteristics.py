@@ -647,10 +647,10 @@ def apply_script_to_type(
         # переводит: подобрать модификацию по совпавшим атрибутам — не значит узнать её («SP1-2» с ZigBee —
         # не «W112-2» с ZigBee). Фаза — по описанию типа, у всех написаний одна: расхождение правит модификацию.
         from app.services import meter_market_code_decoder as code_decoder
-        from app.services.meter_market_naming import raw_designation_ids, remember_why
+        from app.services.meter_market_naming import junk_ids, remember_why
 
         has_codebook = bool(code_decoder.load_codebooks(db.connection(), [meter_type.id]).get(meter_type.id))
-        raw_ids = raw_designation_ids(db, [meter_type.id])
+        raw_ids = junk_ids(db, [meter_type.id])
         variants = db.scalars(
             select(MeterMarketVariant).where(MeterMarketVariant.type_id == meter_type.id)
         ).all()

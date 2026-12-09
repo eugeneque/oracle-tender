@@ -779,7 +779,7 @@ def remap_auto(db: Session, type_id: int | None = None, *, recheck: bool = False
         )
     ).all()
     # Полные обозначения вместо модификаций (раздел 172) — не шаблон и не адрес для привязки.
-    raw_ids = naming.raw_designation_ids(db)
+    raw_ids = naming.junk_ids(db)
     known = {(t, k): m for t, k, m, _ in rows if m not in raw_ids}
     manual_keys = {(t, k) for t, k, _, by in rows if by == "manual"}
     modifications = [tuple(r) for r in db.execute(text("SELECT id, type_id, name FROM meter_market_modifications"))

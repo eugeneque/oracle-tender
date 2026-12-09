@@ -107,7 +107,12 @@ def _owned_ids(db: Session, mod_ids: list[int]) -> set[int]:
             "SELECT id FROM meter_market_modifications WHERE id = ANY(:ids) AND smart_890_source IN ('manual', 'import') "
             "UNION SELECT modification_id FROM meter_market_modification_attribute_reviews "
             "WHERE modification_id = ANY(:ids) AND source IN ('manual', 'import') "
-            "UNION SELECT modification_id FROM meter_market_edits WHERE modification_id = ANY(:ids) AND variant_id IS NULL"
+            "UNION SELECT modification_id FROM meter_market_edits WHERE modification_id = ANY(:ids) AND variant_id IS NULL "
+            # Новую модификацию аналитик принял в «Предпросмотре» — запись в журнале по имени, без id (раздел 161).
+            "UNION SELECT m.id FROM meter_market_modifications m JOIN meter_market_edits e ON e.type_id = m.type_id "
+            "AND e.action IN ('proposal_accept', 'proposal_agreed') AND e.user_id IS NOT NULL "
+            "AND e.modification_id IS NULL AND e.variant_id IS NULL AND e.changes -> 'name' ->> 'after' = m.name "
+            "WHERE m.id = ANY(:ids)"
         ),
         {"ids": mod_ids},
     ).scalars()
@@ -138,6 +143,91 @@ def raw_designation_ids(db: Session, type_ids: Iterable[int] | None = None) -> s
     return set(candidates) - _owned_ids(db, candidates)
 
 
+# Названия каналов связи — не коды обозначения: «НАРТИС-И300 SP31 RF ZigBee» ИИ собрал из расшифровки, в написании
+# их нет («…-SN-RF2400/1-RF433/1-…»). Ключи — `modification_key` (регистр, омоглифы, без пунктуации).
+_CHANNEL_KEYS = {"rf", "zigbee", "gsm", "rs", "bluetooth", "bt", "plc", "nbiot", "nbfi", "lorawan", "lora", "ethernet",
+                 "wifi", "mbus", "lte", "mod", "rs485", "rs232", "can"}
+_CHANNEL_PHRASES = re.compile(r"NB[-\s]?IoT|NB[-\s]?Fi|Wi[-\s]?Fi|M[-\s]?Bus|RS[-\s]?485|RS[-\s]?232", re.IGNORECASE)
+_SPELLING_SPLIT = re.compile(r"[\s\-–—/.,;()]+")
+_AI_COMMENT = ("Заведено ИИ", "Привязка ИИ")
+
+
+def _name_words(name: str) -> list[str]:
+    glued = _CHANNEL_PHRASES.sub(lambda m: re.sub(r"[-\s]", "", m.group(0)), name or "")
+    return [w for w in re.split(r"[\s,;]+", glued) if w and w.casefold() != "и"]
+
+
+def channel_words(name: str) -> list[str]:
+    """Слова-названия каналов в имени («RF», «ZigBee», «Bluetooth», «RS»)."""
+
+    return [w for w in _name_words(name) if modification_key(w) in _CHANNEL_KEYS]
+
+
+def without_channels(name: str) -> str:
+    return " ".join(w for w in _name_words(name) if modification_key(w) not in _CHANNEL_KEYS)
+
+
+def foreign_tokens(name: str, spelling: str, notation: str | None, clean_names: Iterable[str] = ()) -> list[str]:
+    """Части имени новой модификации, которых нет ни в написании, ни в обозначении типа и чистых записях
+    (09.12.2026, раздел 173). Название канала («RF», «ZigBee») допустимо, только если поверитель так и написал —
+    отдельным кодом, а не частью «RF433/1»: модификацию определяют коды корпуса и исполнения, интерфейс —
+    свойство написания (раздел 122), и ради другого канала запись не заводится."""
+
+    spelling_key = modification_key(spelling)
+    spelling_tokens = {modification_key(t) for t in _SPELLING_SPLIT.split(spelling or "") if t}
+    allowed: set[str] = set()
+    for source in [notation or "", *clean_names]:
+        allowed |= {modification_key(t) for t in _tokens(source) if modification_key(t) not in _CHANNEL_KEYS}
+    found = []
+    for word in _name_words(name):
+        for token in _tokens(word):
+            key = modification_key(token)
+            if not key:
+                continue
+            if key in _CHANNEL_KEYS:
+                if key not in spelling_tokens:
+                    found.append(token)
+            elif key not in allowed and key not in spelling_key:
+                found.append(token)
+    return found
+
+
+def interface_split_ids(db: Session, type_ids: Iterable[int] | None = None) -> dict[int, int]:
+    """Записи, которые ИИ завёл ради другого интерфейса: «НАРТИС-И300 SP31 RF» при записи аналитика
+    «НАРТИС-И300 SP31» (13.11.2026, до раздела 173). Признаки: комментарий ИИ («Заведено ИИ…», «Привязка ИИ…»),
+    человек её не принимал и не правил, а без названий каналов имя совпадает с другой записью типа — она и
+    родитель. {id записи: id родителя}. Записи аналитика с каналами в имени («SP31 RF RS» из Excel) не трогаем."""
+
+    where, params = "TRUE", {}
+    if type_ids is not None:
+        where, params = "type_id = ANY(:t)", {"t": list(type_ids)}
+    rows = db.execute(text(f"SELECT id, type_id, name, coalesce(comment, '') FROM meter_market_modifications WHERE {where}"),
+                      params).all()
+    by_key: dict[tuple[int, str], int] = {}
+    made_by_ai = set()
+    for mod_id, type_id, name, comment in rows:
+        if comment.startswith(_AI_COMMENT):
+            made_by_ai.add(mod_id)
+        else:
+            by_key.setdefault((type_id, modification_key(name)), mod_id)
+    found: dict[int, int] = {}
+    for mod_id, type_id, name, _comment in rows:
+        if mod_id not in made_by_ai or not channel_words(name):
+            continue
+        parent = by_key.get((type_id, modification_key(without_channels(name))))
+        if parent is not None and parent != mod_id:
+            found[mod_id] = parent
+    owned = _owned_ids(db, list(found))
+    return {mod_id: parent for mod_id, parent in found.items() if mod_id not in owned}
+
+
+def junk_ids(db: Session, type_ids: Iterable[int] | None = None) -> set[int]:
+    """Не модификации: полные обозначения и записи ИИ ради другого интерфейса. Не образец, не цель, не шаблон."""
+
+    type_ids = list(type_ids) if type_ids is not None else None
+    return raw_designation_ids(db, type_ids) | set(interface_split_ids(db, type_ids))
+
+
 def clean_modifications(mods: Iterable[Any], raw_ids: set[int]) -> list[Any]:
     return [mod for mod in mods if mod.id not in raw_ids]
 
@@ -156,9 +246,12 @@ def parent_of(name: str, candidates: Iterable[tuple[int, str]]) -> int | None:
 
 
 def merge_plan(db: Session, type_ids: Iterable[int] | None = None) -> list[dict[str, Any]]:
-    """Что уборка сделает: полное обозначение → запись аналитика, число написаний и поверок. Только чтение."""
+    """Что уборка сделает: полное обозначение или запись ИИ ради интерфейса → запись аналитика, число написаний и
+    поверок. `kind`: `raw` — полное обозначение, `interface` — запись ради другого канала связи. Только чтение."""
 
-    raw_ids = raw_designation_ids(db, type_ids)
+    type_ids = list(type_ids) if type_ids is not None else None
+    splits = interface_split_ids(db, type_ids)
+    raw_ids = raw_designation_ids(db, type_ids) | set(splits)
     if not raw_ids:
         return []
     rows = db.execute(
@@ -182,10 +275,11 @@ def merge_plan(db: Session, type_ids: Iterable[int] | None = None) -> list[dict[
     plan = []
     for row in rows:
         siblings = clean[row["type_id"]]
-        parent_id = parent_of(row["name"], [(m[0], m[1]) for m in siblings])
+        parent_id = splits.get(row["id"]) or parent_of(row["name"], [(m[0], m[1]) for m in siblings])
         parent = next((m for m in siblings if m[0] == parent_id), None)
         plan.append({
             **dict(row),
+            "kind": "interface" if row["id"] in splits else "raw",
             "variants": int(row["variants"]),
             "verifications": int(row["verifications"]),
             "parent_id": parent_id,
@@ -216,9 +310,14 @@ def merge(db: Session, type_ids: Iterable[int] | None = None) -> dict[str, int]:
             target = characteristics.design_sibling(db, parent, item["design"], reason=(
                 f"«{item['name']}» — полное обозначение, исполнение у него другое, чем у «{parent.name}»"
             ), by="cleanup")
+        what = (
+            f"«{item['name']}» — запись, которую ИИ завёл только ради другого канала связи; модификацию определяют "
+            "корпус и исполнение, а интерфейс берётся из кода в написании"
+            if item["kind"] == "interface"
+            else f"«{item['name']}» — полное обозначение прибора (с током и напряжением), а не модификация"
+        )
         reason = (
-            f"«{item['name']}» — полное обозначение прибора (с током и напряжением), а не модификация: "
-            f"написание переходит к «{target.name}»"
+            f"{what}: написание переходит к «{target.name}»"
             + (f", интерфейс «{item['interface']}» остаётся у написания" if item["interface"] else "")
         )
         variants = db.execute(
@@ -232,7 +331,7 @@ def merge(db: Session, type_ids: Iterable[int] | None = None) -> dict[str, int]:
             interface_sql = ""
             if item["interface"] and variant["interface"] is None and variant["interface_source"] not in ("manual", "import"):
                 interface_sql = ", interface = :i, interface_source = 'rule', interface_note = :n"
-                params |= {"i": item["interface"], "n": f"Из полного обозначения «{item['name']}» (уборка справочника)"[:1000]}
+                params |= {"i": item["interface"], "n": f"Из записи «{item['name']}» (уборка справочника)"[:1000]}
             db.execute(
                 text(f"UPDATE meter_market_variants SET modification_id = :m, mapped_by = 'auto'{interface_sql} WHERE id = :v"),
                 params,
@@ -246,7 +345,7 @@ def merge(db: Session, type_ids: Iterable[int] | None = None) -> dict[str, int]:
 def drop_empty(db: Session, type_ids: Iterable[int]) -> int:
     """Удалить полные обозначения, у которых не осталось написаний (после принятия уборки)."""
 
-    raw_ids = raw_designation_ids(db, type_ids)
+    raw_ids = junk_ids(db, type_ids)
     if not raw_ids:
         return 0
     dropped = db.execute(
@@ -255,7 +354,7 @@ def drop_empty(db: Session, type_ids: Iterable[int]) -> int:
         {"ids": list(raw_ids)},
     ).scalars().all()
     for name in dropped:
-        logger.info(f"Рынок ПУ: удалено полное обозначение «{name}» — написаний у него не осталось")
+        logger.info(f"Рынок ПУ: удалена запись «{name}» (уборка справочника) — написаний у неё не осталось")
     return len(dropped)
 
 

@@ -241,3 +241,110 @@ def test_fgis_sync_skips_full_designations_next_to_analyst_records(db_session):
     names = set(db_session.scalars(select(MeterMarketModification.name).where(MeterMarketModification.type_id == meter_type.id)))
     assert W112_2_RAW not in names and "НАРТИС-И100-W131" in names
     assert stats.skipped_designations == 1
+
+
+# ── 09.12.2026, раздел 173: записи ИИ ради другого канала связи ─────────────────────────────────────
+
+SP31_RAW = "НАРТИС-И300-SP31-A1R1-230-5-100A-SN-RF2400/1-RF433/1-P1-EHKMOQ1V3-D"
+
+
+def test_name_only_from_spelling_codes():
+    assert naming.foreign_tokens("НАРТИС-И300 SP31 RF ZigBee", SP31_RAW, "НАРТИС-И300") == ["RF", "ZigBee"]
+    assert naming.foreign_tokens("НАРТИС-И300 SP31", SP31_RAW, "НАРТИС-И300") == []
+    assert naming.foreign_tokens("НЕВА МТ 114 AS E4PC", "НЕВА МТ 114 AS E4PC 5(60)A", "НЕВА МТ 1") == []
+    assert naming.foreign_tokens("НЕВА СТ221 G3", "НЕВА СТ221.1 BCS-G3E", "НЕВА СТ2") == []
+    # Канал, который поверитель написал отдельным кодом, допустим («i-prom.3 …-M-RF-…»).
+    assert naming.foreign_tokens("i-prom.3 M-RF", "i-prom.3-1/2-M-RF-Y-Y", "i-prom.3") == []
+
+
+def _i300(db):
+    code = f"9{uuid.uuid4().int % 10000:04d}-22"
+    meter_type = MeterMarketType(mit_number=code, notation="НАРТИС-И300", in_report=True, mpi_years=16)
+    db.add(meter_type)
+    db.flush()
+    mods = {}
+    for name, interface, comment in [
+        ("НАРТИС-И300 SP31", "ZigBee", None),
+        ("НАРТИС-И300 SP31 RF RS", "RS, RF", None),  # запись аналитика с каналами в имени — его манера
+        ("НАРТИС-И300 SP31 RF", "RF", "Заведено ИИ по структуре условного обозначения (13.11.2026): SP31 — сплит; RF"),
+        ("НАРТИС-И300 SP31 RF ZigBee", "RF, ZigBee", "Заведено ИИ по структуре условного обозначения (08.12.2026): RF"),
+    ]:
+        mod = MeterMarketModification(type_id=meter_type.id, name=name, phase="3ф", design="split", interface=interface,
+                                      comment=comment, smart_890=True)
+        db.add(mod)
+        mods[name] = mod
+    db.flush()
+    return meter_type, mods
+
+
+def test_interface_split_records_found_and_merged(db_session):
+    meter_type, mods = _i300(db_session)
+    parent = mods["НАРТИС-И300 SP31"]
+    splits = naming.interface_split_ids(db_session, [meter_type.id])
+    assert splits == {mods["НАРТИС-И300 SP31 RF"].id: parent.id, mods["НАРТИС-И300 SP31 RF ZigBee"].id: parent.id}
+    assert mods["НАРТИС-И300 SP31 RF RS"].id not in naming.junk_ids(db_session, [meter_type.id])
+
+    variant = _variant(db_session, meter_type.id, "НАРТИС-И300-SP31-A1R1-230-5-100A-SN-RF433/1-P1-EHKMOQ1V3-D",
+                       mods["НАРТИС-И300 SP31 RF"], count=47_038)
+    naming.merge(db_session, [meter_type.id])
+    db_session.refresh(variant)
+    assert variant.modification_id == parent.id and variant.interface == "RF"
+    why = db_session.info["markup_why"][("variant", meter_type.id, variant.norm_key)]
+    assert why["by"] == "cleanup" and "ради другого канала" in why["reason"]
+
+
+def test_accepted_in_preview_is_analyst_decision(db_session):
+    from app.models.meter_market import MeterMarketEdit
+    from app.models.user import User
+
+    meter_type, mods = _i300(db_session)
+    user = User(username=f"mm_{uuid.uuid4().hex[:6]}", password_hash="x", full_name="Аналитик")
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(MeterMarketEdit(user_id=user.id, action="proposal_accept", type_id=meter_type.id,
+                                   changes={"name": {"before": None, "after": "НАРТИС-И300 SP31 RF"}}))
+    db_session.flush()
+    assert mods["НАРТИС-И300 SP31 RF"].id not in naming.interface_split_ids(db_session, [meter_type.id])
+
+
+def test_ai_does_not_create_record_for_another_channel(db_session):
+    meter_type, mods = _i300(db_session)
+    parent = mods["НАРТИС-И300 SP31"]
+    a = _variant(db_session, meter_type.id, SP31_RAW)
+    b = _variant(db_session, meter_type.id, "НАРТИС-И300-SP31-A1R1-230-5-100A-TN-RF433/1-P1-EHKMOQ1V3-D")
+    spellings = [{"id": v.id, "raw": v.raw, "norm_key": v.norm_key, "current": None, "count": 10} for v in (a, b)]
+    answer = markup.MarkupAnswer(items=[
+        {"id": a.id, "name": "НАРТИС-И300 SP31 Bluetooth ZigBee", "phase": "3ф", "design": "split",
+         "interface": "ZigBee", "confidence": "high"},
+        {"id": b.id, "modification_id": parent.id, "interface": "RF", "confidence": "high", "reason": "RF433 — радио 433"},
+    ])
+    stats = markup.apply_answer(db_session, meter_type, spellings, answer)
+    db_session.refresh(a)
+    db_session.refresh(b)
+    # Имя с каналами, которых нет в написании, не заводится; привязка к записи с другим интерфейсом — принимается,
+    # а канал записывается написанию.
+    assert a.modification_id is None and stats["created"] == 0
+    assert b.modification_id == parent.id and b.interface == "RF" and b.interface_source == "ai"
+    # Записи ИИ ради канала модель больше не видит образцом.
+    text_ = markup._user_text(meter_type, [m for m in mods.values()
+                                           if m.id not in naming.junk_ids(db_session, [meter_type.id])], spellings, None)
+    assert "SP31 RF ZigBee" not in text_ and "SP31 RF RS" in text_
+
+
+def test_listing_shows_what_changes_in_report(db_session):
+    """Раздел 174: у переноса написания — тип правки и характеристики, которые сменятся вместе с записью; интерфейс,
+    который у написания свой, от переноса не меняется и в разнице не показывается."""
+
+    meter_type, mods = _i300(db_session)
+    split = mods["НАРТИС-И300 SP31 RF"]
+    split.smart_890 = False
+    db_session.flush()
+    variant = _variant(db_session, meter_type.id, "НАРТИС-И300-SP31-A1R1-230-5-100A-SN-RF433/1-P1-EHKMOQ1V3-D", split)
+    run = proposals.start_run(db_session, kind="remap", label="тест", user_id=None)
+    proposals.preview(db_session, run.id, [meter_type.id], lambda s: naming.merge(s, [meter_type.id]))
+    items = [i for t in proposals.listing(db_session, run_id=run.id)["types"] for g in t["groups"] for i in g["items"]]
+    mapping = next(i for i in items if i["kind"] == "mapping" and i["label"] == variant.raw)
+    assert mapping["type_label"] == "Перенос написания" and mapping["old_junk"] is True
+    assert mapping["diff"] == [{"field": "smart_890", "label": "ПП 890", "old": "не соответствует", "new": "соответствует"}]
+    field = next(i for i in items if i["kind"] == "variant_field")
+    assert field["type_label"] == "Заполнение у написания" and field["new"] == "RF"

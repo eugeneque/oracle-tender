@@ -92,18 +92,19 @@ SYSTEM_PROMPT = """\
 Расшифровывай каждое написание по его собственным кодам, а не по похожей строке справочника.
 
 По каждому написанию (id) ответь:
-1. Если написание — это одна из уже заведённых модификаций (тот же корпус/модель, тот же вид
-   энергии и интерфейс; их имена — шаблоны поиска, слова в любом порядке), укажи её
-   modification_id и не заполняй name. Если модификация сводит несколько кодов («G4/G3»,
-   «G3E/G4E»), а у кода написания другой интерфейс или вид энергии, чем у неё, — не указывай её,
-   а дай name по коду написания («НЕВА СТ221 G3»). Если написание — ровно заведённая
-   модификация, но её интерфейс не совпадает с расшифровкой или «н/д», дай name, равное её имени,
-   и правильные атрибуты. «сейчас: …» у написания — текущая привязка, она может быть ошибочной.
-   interface заполняй всегда — по расшифровке написания.
-2. Иначе дай name — каноническое имя модификации: обозначение типа и значимые коды структуры
-   обозначения, определяющие корпус/исполнение, вид измеряемой энергии, интерфейс и опции, —
-   БЕЗ тока, напряжения и класса точности («НЕВА МТ 114 AS E4PC 5(60)A» → «НЕВА МТ 114 AS E4PC»).
-   name никогда не равно полному написанию поверителя: такое имя не примут.
+1. Модификацию определяют корпус/модель, исполнение и вид энергии. Интерфейс (каналы связи) —
+   свойство написания: отчёт берёт его из кода в написании, поэтому ради другого канала новую
+   модификацию НЕ заводят. Если написание — одна из заведённых модификаций по корпусу/модели,
+   исполнению и виду энергии (их имена — шаблоны поиска, слова в любом порядке), укажи её
+   modification_id и не заполняй name — даже если интерфейс у неё другой; interface верни по
+   расшифровке написания. «сейчас: …» у написания — текущая привязка: если она подходит по этим
+   признакам, укажи её же. interface заполняй всегда — по расшифровке написания.
+2. Иначе (другой корпус, исполнение или вид энергии) дай name — каноническое имя модификации:
+   обозначение типа и коды структуры обозначения, определяющие корпус/исполнение и вид энергии,
+   — только коды, которые есть в самом написании, БЕЗ тока, напряжения, класса точности и без
+   названий каналов («RF», «ZigBee», «GSM», «RS», «Bluetooth»), если их нет в написании отдельным
+   кодом («НЕВА МТ 114 AS E4PC 5(60)A» → «НЕВА МТ 114 AS E4PC»). Имя с чужими кодами не примут.
+   name никогда не равно полному написанию поверителя.
    Написания одного исполнения с опечатками, кириллицей вместо латиницы, лишними пробелами
    («Е4 РС» = «E4PC») называй одинаково. Имена пиши так же, как у уже заведённых модификаций,
    но без тока и напряжения, даже если поверитель их написал.
@@ -184,8 +185,10 @@ class CellAnswer(pydantic.BaseModel):
 MAPPING_SYSTEM_PROMPT = """\
 Ты — эксперт по приборам учёта. Нужна ТОЛЬКО привязка написания к модификации, без характеристик.
 Верни id написания, modification_id существующей модификации или каноническое name новой.
-Не возвращай phase, design, interface, smart_890, mpi_years и evidence. Название содержит только
-значимые коды исполнения, без тока, напряжения и класса точности. «Ручной справочник расшифровки
+Не возвращай phase, design, interface, smart_890, mpi_years и evidence. Модификацию определяют корпус/модель,
+исполнение и вид энергии; интерфейс — свойство написания, ради другого канала связи новую модификацию не заводят:
+укажи заведённую с тем же корпусом и исполнением. Название новой — только коды из самого написания, без тока,
+напряжения, класса точности и без названий каналов («RF», «ZigBee», «GSM», «RS»), которых нет в написании. «Ручной справочник расшифровки
 кодов» имеет наивысший приоритет над описанием, прежними заметками и твоими знаниями. confidence: high/medium/low;
 low используй при любой неоднозначности. reason — коротко, какие коды помогли сопоставлению; для нового
 name — ещё и почему не подошла ни одна заведённая модификация. reason аналитик видит в подсказке у предложения.
@@ -321,8 +324,46 @@ def _name_parameters(
     return naming.parameter_tokens(name, meter_type.notation, clean, code_entries)
 
 
+def _name_problems(
+    name: str,
+    spelling: dict[str, Any],
+    meter_type: MeterMarketType,
+    modifications: list[MeterMarketModification],
+    code_entries: list[dict[str, Any]] | None,
+    raw_ids: set[int],
+) -> list[str]:
+    """Почему имя новой модификации не принять: ток/напряжение (раздел 172) или части, которых нет в написании, —
+    чаще всего названия каналов («SP31 RF ZigBee» из «…-SN-RF2400/1-RF433/1-…», раздел 173)."""
+
+    clean = [m.name for m in modifications if m.id not in raw_ids]
+    return (_name_parameters(name, meter_type, modifications, code_entries, raw_ids)
+            or naming.foreign_tokens(name, spelling.get("raw") or "", meter_type.notation, clean))
+
+
 def _remember_why(db: Session, kind: str, type_id: int, key: str, reason: str | None, confidence: str | None) -> None:
     naming.remember_why(db, kind, type_id, key, reason, confidence, by="ai")
+
+
+def _spelling_interface(
+    db: Session, type_id: int, spelling: dict[str, Any], item: SpellingMarkup, target: MeterMarketModification, recheck: bool
+) -> None:
+    """Канал по расшифровке написания, если он не такой, как у модификации, — самому написанию (раздел 173):
+    отчёт берёт интерфейс написания раньше модификации (раздел 122). Только туда, где интерфейса у написания ещё
+    нет и его не ставил человек; правило по коду («Расшифровка кодов») его потом уточнит."""
+
+    decoded = _interface(item.interface)
+    if not _known(decoded) or normalize_interface(decoded) == normalize_interface(target.interface or ""):
+        return
+    scope = "mapped_by IS DISTINCT FROM 'manual'" if recheck else "TRUE"
+    db.execute(
+        sql_text(
+            "UPDATE meter_market_variants SET interface = :i, interface_source = 'ai', interface_note = :n "
+            f"WHERE type_id = :t AND {scope} AND (id = :v OR norm_key = :k) AND interface IS NULL "
+            "AND interface_source IS DISTINCT FROM 'manual' AND interface_source IS DISTINCT FROM 'import'"
+        ),
+        {"i": decoded, "n": f"ИИ по расшифровке написания: {(item.reason or '').strip()}"[:1000], "t": type_id,
+         "v": spelling["id"], "k": spelling["norm_key"]},
+    )
 
 
 def _same_execution(a: MeterMarketModification, b: MeterMarketModification) -> bool:
@@ -415,7 +456,7 @@ def apply_answer(
     mods = db.scalars(select(MeterMarketModification).where(MeterMarketModification.type_id == meter_type.id)).all()
     by_id_mod = {m.id: m for m in mods}
     # Полные обозначения вместо модификаций (раздел 172) — не цель привязки: ни по id, ни по имени.
-    raw_ids = naming.raw_designation_ids(db, [meter_type.id])
+    raw_ids = naming.junk_ids(db, [meter_type.id])
     by_key = {modification_key(m.name): m for m in mods if m.id not in raw_ids}
     own_ids = {m.id for m in mods if m.id not in raw_ids}
     existed = set(own_ids)
@@ -442,19 +483,16 @@ def apply_answer(
         target: MeterMarketModification | None = None
         if item.modification_id is not None and item.modification_id in own_ids:
             target = db.get(MeterMarketModification, item.modification_id)
-            decoded = _interface(item.interface)
-            if target is not None and _known(decoded) and _known(target.interface) and decoded != target.interface:
-                # Модель указала строку, чей интерфейс противоречит её же расшифровке, — скорее
-                # всего, сведённую «G4/G3»: такой привязке не верим.
-                stats["skipped"] += 1
-                continue
+            # 09.12.2026 (раздел 173): интерфейс — свойство написания. Раньше привязку к строке с другим
+            # интерфейсом отбрасывали (сведённая «G4/G3»), и модель заводила запись ради канала
+            # («НАРТИС-И300 SP31 RF ZigBee»); теперь написание идёт к своей модификации, а канал — ему самому.
         elif item.name.strip():
             name = re.sub(r"\s+", " ", item.name).strip()[:500]
             target = by_key.get(modification_key(name))
             if target is None and _foreign_modification(db, meter_type, name):
                 stats["skipped"] += 1
                 continue
-            if target is None and (extra := _name_parameters(name, meter_type, list(mods), code_entries, raw_ids)):
+            if target is None and (extra := _name_problems(name, spelling, meter_type, list(mods), code_entries, raw_ids)):
                 logger.info(f"Разметка ИИ {meter_type.mit_number}: «{name}» — не имя модификации ({', '.join(extra)}), пропущено")
                 stats["skipped"] += 1
                 continue
@@ -508,6 +546,7 @@ def apply_answer(
         if target is None:
             stats["skipped"] += 1
             continue
+        _spelling_interface(db, meter_type.id, spelling, item, target, recheck)
         if target.id == spelling.get("current"):
             continue  # перепроверка подтвердила привязку
         current_mod = by_id_mod.get(spelling.get("current")) if spelling.get("current") in existed else None
@@ -595,7 +634,7 @@ def _apply_mapping_answer(
     stats = {"mapped": 0, "created": 0, "skipped": 0}
     by_id = {spelling["id"]: spelling for spelling in spellings}
     modifications = db.scalars(select(MeterMarketModification).where(MeterMarketModification.type_id == meter_type.id)).all()
-    raw_ids = naming.raw_designation_ids(db, [meter_type.id])
+    raw_ids = naming.junk_ids(db, [meter_type.id])
     by_key = {modification_key(mod.name): mod for mod in modifications if mod.id not in raw_ids}
     own_ids = {mod.id for mod in modifications if mod.id not in raw_ids}
     for item in answer.items:
@@ -611,7 +650,7 @@ def _apply_mapping_answer(
         elif item.name.strip():
             name = re.sub(r"\s+", " ", item.name).strip()[:500]
             target = by_key.get(modification_key(name))
-            if target is None and _name_parameters(name, meter_type, list(modifications), code_entries, raw_ids):
+            if target is None and _name_problems(name, spelling, meter_type, list(modifications), code_entries, raw_ids):
                 stats["skipped"] += 1
                 continue
             if target is None and not _foreign_modification(db, meter_type, name):
@@ -828,7 +867,7 @@ def markup_type(
         ).all()
         # Полные обозначения вместо модификаций модель не видит: «имена пиши так же, как у заведённых» делало
         # их образцом, и она заводила новые «…-230-5-100A-…» (раздел 172).
-        raw_ids = naming.raw_designation_ids(db, [meter_type.id])
+        raw_ids = naming.junk_ids(db, [meter_type.id])
         mods = [mod for mod in mods if mod.id not in raw_ids]
         current_ids = {spelling.get("current") for spelling in chunk}
         current_mods = [mod for mod in mods if mod.id in current_ids]

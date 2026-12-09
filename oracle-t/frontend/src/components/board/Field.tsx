@@ -1,4 +1,4 @@
-import { Check, ChevronDown, HelpCircle } from "lucide-react";
+import { Check, ChevronDown, HelpCircle, Info } from "lucide-react";
 import { forwardRef } from "react";
 import type { InputHTMLAttributes, ReactNode } from "react";
 import {
@@ -197,11 +197,29 @@ export function Checkbox({
  * Значок «?» с подсказкой — вместо абзаца пояснений на экране (раздел 163): объяснение есть, но не занимает
  * место у тех, кто его уже знает.
  */
-export function InfoTip({ children, label = "Пояснение" }: { children: ReactNode; label?: string }) {
+export function InfoTip({
+  children,
+  label = "Пояснение",
+  icon = "help",
+  className,
+}: {
+  children: ReactNode;
+  label?: string;
+  /** `info` — «(i)»: пояснение к значению (причина правки), `help` — «?»: как пользоваться. */
+  icon?: "help" | "info";
+  className?: string;
+}) {
+  const Icon = icon === "info" ? Info : HelpCircle;
   return (
     <TooltipTrigger delay={250} closeDelay={100}>
-      <AriaButton aria-label={label} className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-zinc-500 outline-none hover:text-zinc-300 data-[focus-visible]:ring-2 data-[focus-visible]:ring-indigo-400/70">
-        <HelpCircle size={13} aria-hidden />
+      <AriaButton
+        aria-label={label}
+        className={cx(
+          "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-zinc-500 outline-none hover:text-zinc-300 data-[focus-visible]:ring-2 data-[focus-visible]:ring-indigo-400/70",
+          className,
+        )}
+      >
+        <Icon size={13} aria-hidden />
       </AriaButton>
       <Tooltip
         offset={6}

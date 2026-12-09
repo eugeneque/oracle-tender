@@ -48,7 +48,7 @@ from app.services import meter_market_characteristics as characteristics
 from app.services import meter_market_edits as edits
 from app.services import meter_market_naming as naming
 from app.services import meter_market_ownership as ownership
-from app.services.meter_market_normalize import modification_key
+from app.services.meter_market_normalize import modification_key, normalize_interface
 
 MOD_FIELDS = ("phase", "design", "interface", "mpi_years", "smart_890")
 # Поле написания → колонки «кто поставил» и пояснения, которые переносятся вместе со значением.
@@ -750,6 +750,42 @@ def _why(kind: str, meta: dict[str, Any], new_value: Any) -> dict[str, Any]:
     return {"why": None, "why_by": None, "why_confidence": None}
 
 
+_DIFF_FIELDS = ("phase", "design", "interface", "mpi_years", "smart_890", "in_rpp")
+_DIFF_LABELS = {"phase": "Тип ПУ", "design": "Исполнение", "interface": "Интерфейс", "mpi_years": "МПИ",
+                "smart_890": "ПП 890", "in_rpp": "РПП"}
+
+
+def _type_label(kind: str, change: str) -> str:
+    if kind == "mod_new":
+        return "Новая модификация"
+    if kind == "mapping":
+        return "Привязка написания" if change == "fill" else "Перенос написания"
+    if kind == "mod_field":
+        return "Заполнение характеристики" if change == "fill" else "Исправление характеристики"
+    return "Заполнение у написания" if change == "fill" else "Исправление у написания"
+
+
+def _attrs_diff(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:
+    """Характеристики, которые у написания поменяются вместе с записью. РПП у новой записи неизвестен до
+    ближайшего опроса ГИСП — не показываем, чтобы не пугать «да → нет»."""
+
+    result = []
+    for field in _DIFF_FIELDS:
+        if field not in after:
+            continue
+        old, new = before.get(field), after.get(field)
+        if field == "interface":
+            same = normalize_interface(old or "") == normalize_interface(new or "")
+        else:
+            same = _same(old, new) or (_empty(old) and _empty(new))
+        if same:
+            continue
+        shown = (lambda v: None if v is None else ("в реестре" if v else "нет")) if field == "in_rpp" else \
+            (lambda v, f=field: _display(f, v))
+        result.append({"field": field, "label": _DIFF_LABELS[field], "old": shown(old), "new": shown(new)})
+    return result
+
+
 def _display(field: str | None, value: Any) -> str | None:
     if value is None:
         return None
@@ -775,7 +811,8 @@ def listing(db: Session, *, run_id: int | None = None, type_id: int | None = Non
         params["t"] = type_id
     rows = db.execute(
         text(
-            "SELECT p.*, t.mit_number, t.notation, f.name AS manufacturer, v.modification_id AS variant_mod "
+            "SELECT p.*, t.mit_number, t.notation, f.name AS manufacturer, v.modification_id AS variant_mod, "
+            "v.interface AS variant_interface "
             "FROM meter_market_proposals p JOIN meter_market_types t ON t.id = p.type_id "
             "LEFT JOIN meter_market_manufacturers f ON f.id = t.manufacturer_id "
             "LEFT JOIN meter_market_variants v ON v.id = p.target_id AND p.kind IN ('mapping', 'variant_field') "
@@ -789,6 +826,20 @@ def listing(db: Session, *, run_id: int | None = None, type_id: int | None = Non
             {"ids": list({r["variant_mod"] for r in rows if r["variant_mod"]} | {r["target_id"] for r in rows if r["kind"] == "mod_field"})},
         ).all()
     }
+    # Что меняет перенос написания (раздел 174): характеристики старой и новой записи — из справочника, у новой
+    # модификации — из её предложения. Аналитик видел только «имя → имя» и не понимал, что исправляется.
+    mapping_rows = [r for r in rows if r["kind"] == "mapping"]
+    mod_ids = {(r["meta"] or {}).get(k) for r in mapping_rows for k in ("old_id", "target_id")} - {None}
+    mod_attrs = {
+        row["id"]: dict(row) for row in db.execute(
+            text(f"SELECT id, {', '.join(_DIFF_FIELDS)} FROM meter_market_modifications WHERE id = ANY(:ids)"),
+            {"ids": list(mod_ids)},
+        ).mappings()
+    } if mod_ids else {}
+    new_mods = {(r["type_id"], r["new_key"]): r["new_value"] or {} for r in rows if r["kind"] == "mod_new"}
+    junk = naming.junk_ids(db, list({r["type_id"] for r in mapping_rows})) if mapping_rows else set()
+    # Интерфейс в отчёте — сначала у написания (раздел 122): его же правка из этого запуска, иначе нынешний.
+    spelling_interface = {r["target_id"]: r["new_value"] for r in rows if r["kind"] == "variant_field" and r["field"] == "interface"}
     types: dict[int, dict[str, Any]] = {}
     for r in rows:
         entry = types.setdefault(r["type_id"], {
@@ -825,6 +876,17 @@ def listing(db: Session, *, run_id: int | None = None, type_id: int | None = Non
             "weight": r["weight"],
             "status": r["status"],
         }
+        item["type_label"] = _type_label(r["kind"], item["change"])
+        if r["kind"] == "mapping":
+            before = mod_attrs.get(meta.get("old_id")) or {}
+            after = mod_attrs.get(meta.get("target_id")) if meta.get("target_id") else \
+                new_mods.get((r["type_id"], meta.get("target_key")), {})
+            item["diff"] = _attrs_diff(before, after or {}) if before else []
+            own = spelling_interface.get(r["target_id"], r["variant_interface"])
+            if own:
+                # Интерфейс написания главнее записи: от переноса он не меняется.
+                item["diff"] = [d for d in item["diff"] if d["field"] != "interface"]
+            item["old_junk"] = meta.get("old_id") in junk
         if r["kind"] == "mod_new":
             values = r["new_value"] or {}
             reviews = meta.get("review") or {}

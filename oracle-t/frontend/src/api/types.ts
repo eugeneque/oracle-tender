@@ -2927,6 +2927,12 @@ export interface MarketProposalItem {
   weight: number;
   status: string;
   fields?: { field: string; label: string; value: string | null; why: string | null }[];
+  /** Тип правки для окна (09.12.2026, раздел 174): «Перенос написания», «Новая модификация», «Исправление характеристики»… */
+  type_label: string;
+  /** Перенос написания: какие характеристики сменятся вместе с записью (пусто — те же). */
+  diff?: { field: string; label: string; old: string | null; new: string | null }[];
+  /** Старая запись — полное обозначение или запись ИИ ради канала: уборка её удалит. */
+  old_junk?: boolean;
 }
 
 export interface MarketProposalGroup {
