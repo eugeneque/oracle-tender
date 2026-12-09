@@ -6,7 +6,6 @@ import {
   Database,
   Download,
   FilePlus2,
-  FileText,
   ListFilter,
   RefreshCw,
   Star,
@@ -14,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { ApiError, api, downloadFile } from "../api/client";
+import { NAV_ITEMS } from "../components/nav/navConfig";
 import type {
   BackgroundJob,
   ManualRequestOut,
@@ -641,7 +641,8 @@ export function TendersPage() {
     {
       id: "tenders",
       label: "Тендеры",
-      icon: FileText,
+      // Значок — тот же, что у «Тендеров» в меню (KanbanSquare), берётся из навигации, а не задаётся здесь.
+      icon: NAV_ITEMS.find((item) => item.to === "/tenders")?.icon,
       onPress: () => updateFilters({ favouritesOnly: false, minutesOnly: false, markedList: null }),
     },
     ...(sectionLabel ? [{ id: "section", label: sectionLabel }] : []),
@@ -1479,17 +1480,17 @@ export function TendersPage() {
  *  не сужение выдачи, поэтому живёт рядом с фильтрами и действует во всех видах. По
  *  умолчанию — по дате размещения, свежие сверху. Сортировка по другим столбцам включается
  *  щелчком по заголовку таблицы и в меню показана как «своя». */
-const SORT_OPTIONS: { key: SortKey; direction: SortDirection; label: string }[] = [
-  { key: "publish_date", direction: "desc", label: "По дате размещения — сначала новые" },
-  { key: "publish_date", direction: "asc", label: "По дате размещения — сначала старые" },
-  { key: "application_end", direction: "asc", label: "По окончанию подачи — сначала ближайшие" },
-  { key: "application_end", direction: "desc", label: "По окончанию подачи — сначала дальние" },
+const SORT_OPTIONS: { key: SortKey; direction: SortDirection; label: string; short: string }[] = [
+  { key: "publish_date", direction: "desc", label: "По дате размещения — сначала новые", short: "Сначала новые" },
+  { key: "publish_date", direction: "asc", label: "По дате размещения — сначала старые", short: "Сначала старые" },
+  { key: "application_end", direction: "asc", label: "По окончанию подачи — сначала ближайшие", short: "Срок подачи — ближайшие" },
+  { key: "application_end", direction: "desc", label: "По окончанию подачи — сначала дальние", short: "Срок подачи — дальние" },
 ];
 /** «Завершённые» (01.12.2026): по дате итога — договора, итогового протокола или окончания
  *  подачи; закупки с известным победителем — первыми. Раздел включает эту сортировку сам. */
-const RESULT_SORT_OPTIONS: { key: SortKey; direction: SortDirection; label: string }[] = [
-  { key: "result_date", direction: "desc", label: "По дате итогов — сначала свежие" },
-  { key: "result_date", direction: "asc", label: "По дате итогов — сначала давние" },
+const RESULT_SORT_OPTIONS: { key: SortKey; direction: SortDirection; label: string; short: string }[] = [
+  { key: "result_date", direction: "desc", label: "По дате итогов — сначала свежие", short: "Итоги — свежие" },
+  { key: "result_date", direction: "asc", label: "По дате итогов — сначала давние", short: "Итоги — давние" },
 ];
 
 function SortSelect({
@@ -1504,19 +1505,20 @@ function SortSelect({
 }) {
   const options = finished ? [...RESULT_SORT_OPTIONS, ...SORT_OPTIONS] : SORT_OPTIONS;
   const current = options.find((option) => option.key === sort.key && option.direction === sort.direction);
-  // Select BoardUI (09.12.2026) вместо самодельного меню. Сортировка щелчком по заголовку
-  // таблицы в списке не значится — тогда в поле «Своя сортировка».
+  // Select BoardUI строчного вида (10.12.2026): «Сортировка Сначала новые ⌄» — в строке суть, полные
+  // формулировки — в списке. Сортировка щелчком по заголовку таблицы в списке не значится — тогда «своя».
   return (
     <Select
       ariaLabel="Порядок закупок в списке"
-      className="w-[340px] shrink-0"
-      placeholder="Своя сортировка"
+      inlineLabel="Сортировка"
+      className="shrink-0"
+      placeholder="своя"
       value={current ? `${current.key}:${current.direction}` : null}
       onChange={(id) => {
         const [key, direction] = id.split(":") as [SortKey, SortDirection];
         onChange(key, direction);
       }}
-      options={options.map((option) => ({ id: `${option.key}:${option.direction}`, label: option.label }))}
+      options={options.map((option) => ({ id: `${option.key}:${option.direction}`, label: option.label, short: option.short }))}
     />
   );
 }

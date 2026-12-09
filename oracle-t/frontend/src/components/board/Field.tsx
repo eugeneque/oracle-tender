@@ -60,6 +60,8 @@ export interface SelectOption<T extends string> {
   /** Текст для поиска по первой букве и чтения с экрана, если `label` — не строка. */
   text?: string;
   hint?: ReactNode;
+  /** Короткая подпись для кнопки строчного вида (`inlineLabel`): в списке — полная, в строке — суть. */
+  short?: string;
 }
 
 /**
@@ -87,6 +89,7 @@ export function Select<T extends string>({
   size = "md",
   className,
   isDisabled,
+  inlineLabel,
 }: {
   value: T | null;
   onChange: (value: T) => void;
@@ -97,7 +100,13 @@ export function Select<T extends string>({
   size?: FieldSize;
   className?: string;
   isDisabled?: boolean;
+  /**
+   * Строчный вид (10.12.2026, «Сортировка» над списком тендеров): без рамки и фона — «Сортировка
+   * <значение цветом ссылки> ⌄», как подпись в тексте. Панель со списком — та же, BoardUI.
+   */
+  inlineLabel?: ReactNode;
 }) {
+  const selected = options.find((option) => option.id === value);
   return (
     <BoardSelect
       value={value as Key | null}
@@ -108,7 +117,20 @@ export function Select<T extends string>({
       isDisabled={isDisabled}
       size={size}
       className={cx("min-w-0", className)}
-      triggerClassName="[&_[data-placeholder]]:text-text-tertiary"
+      triggerClassName={
+        inlineLabel
+          ? // Сова: без рамки, фона и тени; при наведении — мягкая подложка, как у пройденной «крошки».
+            "gap-1.5 border-transparent bg-transparent shadow-none hover:border-transparent hover:bg-background-primary-hover [&>svg]:text-indigo-400"
+          : "[&_[data-placeholder]]:text-text-tertiary"
+      }
+      renderValue={
+        inlineLabel ? (
+          <>
+            <span className="text-body-semibold text-text-primary">{inlineLabel}</span>
+            <span className="truncate text-body-medium text-indigo-400">{selected ? (selected.short ?? selected.label) : placeholder}</span>
+          </>
+        ) : undefined
+      }
     >
       {options.map((option) => (
         <SelectItem key={option.id} id={option.id} textValue={option.text ?? (typeof option.label === "string" ? option.label : option.id)}>
