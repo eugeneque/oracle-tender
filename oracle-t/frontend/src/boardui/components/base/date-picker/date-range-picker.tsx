@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Button as AriaButton,
   Dialog,
@@ -215,6 +215,14 @@ function Footer({
   ));
 }
 
+/** Сова: дата левого месяца календаря для периода (см. `focusedDate`): начало периода, а у периода длиннее
+ *  двух месяцев («Этот год») — месяц перед концом, чтобы конец был виден справа. */
+function focusFor(range: DateRangeValue | null): CalendarDate {
+  if (!range) return today(getLocalTimeZone());
+  const months = (range.end.year - range.start.year) * 12 + range.end.month - range.start.month;
+  return months > 1 ? range.end.subtract({ months: 1 }) : range.start;
+}
+
 export function DateRangePicker({
   value,
   defaultValue = null,
@@ -234,6 +242,25 @@ export function DateRangePicker({
 
   const [pendingValue, setPendingValue] = useState<DateRangeValue | null>(committedValue);
 
+  // Сова: пресет или дата, набранная в поле, перелистывают календарь так, чтобы период стоял в левом
+  // месяце («Прошлый месяц» в декабре — ноябрь и декабрь). react-aria при переходе назад ставит нужный
+  // месяц правым, вперёд — левым; поэтому подходим «из прошлого»: сначала фокус на век раньше, сразу за
+  // ним (до отрисовки на экране) — на нужную дату.
+  const [focusedDate, setFocusedDate] = useState<CalendarDate>(() => focusFor(committedValue));
+  const jumpTo = useRef<CalendarDate | null>(null);
+  useLayoutEffect(() => {
+    const target = jumpTo.current;
+    if (!target) return;
+    jumpTo.current = null;
+    setFocusedDate(target);
+  }, [focusedDate]);
+  const selectRange = (range: DateRangeValue) => {
+    setPendingValue(range);
+    const target = focusFor(range);
+    jumpTo.current = target;
+    setFocusedDate(target.subtract({ years: 100 }));
+  };
+
   const commit = (next: DateRangeValue | null) => {
     if (!isControlled) setInternalValue(next);
     onChange?.(next);
@@ -251,7 +278,10 @@ export function DateRangePicker({
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!allowOpenChange(open)) return;
-        if (open) setPendingValue(committedValue);
+        if (open) {
+          setPendingValue(committedValue);
+          setFocusedDate(focusFor(committedValue));
+        }
         setIsOpen(open);
       }}
     >
@@ -269,12 +299,14 @@ export function DateRangePicker({
               visibleDuration={{ months: 2 }}
               value={pendingValue}
               onChange={setPendingValue}
+              focusedValue={focusedDate}
+              onFocusChange={setFocusedDate}
             >
               <div className="flex gap-3">
                 <div className="pt-4 ps-4">
                   <QuickSelect
                     value={pendingValue}
-                    onSelect={(range) => setPendingValue(range)}
+                    onSelect={selectRange}
                     presets={presets}
                   />
                 </div>
@@ -285,7 +317,7 @@ export function DateRangePicker({
                   </div>
                   <Footer
                     value={pendingValue}
-                    onChange={setPendingValue}
+                    onChange={selectRange}
                     onCancel={() => {
                       setPendingValue(committedValue);
                       close();

@@ -15,7 +15,7 @@ ARCHITECTURE.md). Наши обёртки с прежним API — `src/compone
 | `input/input.tsx` | `InputBase` обёрнут в `forwardRef` | в React 18 `ref` не доходит до функции как проп |
 | `search-field/search-field.tsx` | `transition-[opacity,scale…]` → `transition-[opacity,transform…]` | в Tailwind 3 `scale-*` — свойство `transform` |
 | `buttons/button.tsx`, `checkbox/checkbox-glyph.tsx` | `rounded-sm` → `rounded-[4px]` | `rounded-sm` в Tailwind 3 — 2 px, в 4 — 4 px |
-| `date-picker/date-range-picker.tsx` | проп `presets` (по умолчанию — их пресеты) | у срока подачи заявок периоды «вперёд» |
+| `date-picker/date-range-picker.tsx` | проп `presets` (по умолчанию — их пресеты); управляемый `focusedValue` — пресет и набранная дата перелистывают календарь к периоду | у срока подачи заявок периоды «вперёд»; в оригинале «Прошлый месяц» оставлял календарь на текущем |
 | `foundations/template-copy/template-copy.tsx` | массив детей после перевода — через `Children.toArray` | React 18 требует ключей |
 
 Перевод подписей — без правки файлов: `TemplateCopyProvider` в `components/board/BoardCopy.tsx`.

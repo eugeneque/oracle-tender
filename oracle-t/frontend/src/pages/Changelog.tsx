@@ -96,7 +96,7 @@ export function ChangelogPage() {
             const { day, month, year } = formatDate(release.date);
             return (
               <li
-                key={release.date}
+                key={`${release.date}-${release.title}`}
                 className="relative grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-6 pb-10 sm:grid-cols-[6rem_minmax(0,1fr)]"
               >
                 <div className="pt-1 text-right">
