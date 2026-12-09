@@ -10,7 +10,10 @@ import type { ActivityFeed, ActivityItem } from "../../api/types";
 import { dropdownVariants } from "../../utils/motion";
 import { Mira, moodFromProgress } from "../mira/Mira";
 import type { MiraMood } from "../mira/Mira";
-import { StepProgress } from "../ui/StepProgress";
+import { Chip } from "../board/Chip";
+import { ProgressBar } from "../board/Progress";
+import { StatCard } from "../board/Surface";
+import { parseStep } from "../ui/StepProgress";
 import { summarizeActivity } from "./activitySummary";
 import type { ActivitySummary } from "./activitySummary";
 
@@ -242,7 +245,7 @@ export function NotificationCenter() {
             animate="animate"
             exit="exit"
             style={{ transformOrigin: "top right" }}
-            className="nav-popover absolute right-0 top-12 z-50 w-[24rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[22px] p-2"
+            className="nav-popover absolute right-0 top-12 z-50 w-[30rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[22px] p-2"
           >
             <div className="flex items-center justify-between gap-3 px-3 pb-2 pt-1.5">
               <div className="min-w-0">
@@ -273,9 +276,13 @@ export function NotificationCenter() {
                 </div>
               )}
               {active.length > 0 && <SectionTitle>Сейчас идёт</SectionTitle>}
-              {active.map((item) => (
-                <ActivityRow key={item.id} item={item} onOpen={() => setIsOpen(false)} onChanged={load} />
-              ))}
+              {active.length > 0 && (
+                <div className="flex flex-col gap-2 px-1 pb-1">
+                  {active.map((item) => (
+                    <ActiveCard key={item.id} item={item} onOpen={() => setIsOpen(false)} onChanged={load} />
+                  ))}
+                </div>
+              )}
               {finished.length > 0 && <SectionTitle>За сутки</SectionTitle>}
               {finished.map((item) => (
                 <ActivityRow
@@ -322,26 +329,21 @@ function ActivityRow({
   item,
   isNew = false,
   onOpen,
-  onChanged,
 }: {
   item: ActivityItem;
   isNew?: boolean;
   onOpen: () => void;
-  onChanged?: () => void;
 }) {
-  const [isCancelling, setIsCancelling] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const running = isActive(item);
+  // Строка итога; идущие процессы — виджетом `ActiveCard` (09.12.2026).
   const meta = [
     item.subtitle,
     item.owner_name ? `запустил(а) ${item.owner_name}` : null,
-    running ? null : timeText(item.finished_at ?? item.started_at),
+    timeText(item.finished_at ?? item.started_at),
   ]
     .filter(Boolean)
     .join(" · ");
-  const percent = running && item.progress !== null ? ` · ${Math.round(item.progress * 100)}%` : "";
 
-  const summary = running ? null : summarizeActivity(item.message);
+  const summary = summarizeActivity(item.message);
   const isTender = item.link?.startsWith("/tenders/") ?? false;
   const dot = { ok: "bg-emerald-400", warn: "bg-amber-400", error: "bg-red-400" } as const;
 
@@ -361,19 +363,8 @@ function ActivityRow({
           <span className="truncate text-[13px] font-medium text-zinc-100">{item.title}</span>
           {isNew && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />}
         </span>
-        {meta && <span className="block truncate text-[11px] text-zinc-500">{meta}{percent}</span>}
-        {running ? (
-          <>
-            {item.message && (
-              <span className="mt-1 block truncate text-[11px] text-indigo-300/90">{item.message}</span>
-            )}
-            <StepProgress
-              text={item.message}
-              value={item.status === "queued" ? 0 : item.progress}
-              className="mt-2"
-            />
-          </>
-        ) : summary ? (
+        {meta && <span className="block truncate text-[11px] text-zinc-500">{meta}</span>}
+        {summary ? (
           // Итог полного разбора — по шагам, с точкой-светофором; целиком — в подсказке.
           <span className="mt-1.5 flex flex-col gap-1" title={item.message ?? undefined}>
             <span
@@ -402,26 +393,9 @@ function ActivityRow({
             </span>
           )
         )}
-        {error && <span className="mt-0.5 block text-[11px] text-red-300">{error}</span>}
       </span>
     </>
   );
-
-  const cancel = async () => {
-    if (!item.job_id) return;
-    setIsCancelling(true);
-    setError(null);
-    try {
-      await api.post(`/jobs/${item.job_id}/cancel`);
-    } catch (err) {
-      // 409 — задача успела закончиться сама: строка обновится при следующем опросе.
-      if (!(err instanceof ApiError && err.status === 409)) {
-        setError(err instanceof ApiError ? err.message : "Не удалось остановить");
-      }
-    }
-    setIsCancelling(false);
-    onChanged?.();
-  };
 
   const className =
     "flex min-w-0 flex-1 items-start gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-[background-color,transform] duration-200 hover:bg-white/[0.05] active:scale-[0.99]";
@@ -434,18 +408,6 @@ function ActivityRow({
           </Link>
         ) : (
           <div className={className}>{body}</div>
-        )}
-        {running && item.job_id && item.scope === "mine" && (
-          <button
-            type="button"
-            onClick={() => void cancel()}
-            disabled={isCancelling}
-            aria-label="Остановить"
-            title="Остановить — прервётся на ближайшем запросе к модели, сохранённое останется"
-            className="mt-2.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
-          >
-            {isCancelling ? <Loader2 size={12} className="animate-spin" /> : <X size={13} />}
-          </button>
         )}
       </div>
       {/* Общая причина сбоя — одной плашкой, а не повтором в каждом шаге; ведёт туда, где
@@ -465,6 +427,136 @@ function ActivityRow({
         </div>
       )}
     </div>
+  );
+}
+
+function elapsedText(iso: string): string {
+  const minutes = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (minutes < 1) return "идёт меньше минуты";
+  if (minutes < 60) return `идёт ${minutes} мин`;
+  if (minutes < 24 * 60) return `идёт ${Math.floor(minutes / 60)} ч ${minutes % 60} мин`;
+  return `идёт ${Math.floor(minutes / 1440)} дн ${Math.floor((minutes % 1440) / 60)} ч`;
+}
+
+/** Доля хода для шкалы: «Шаг N из M» в тексте разбора — середина текущего шага; иначе `progress`
+ *  с сервера; `null` — бегущий отрезок (опрос одной площадки: сколько записей впереди, неизвестно). */
+function progressValue(item: ActivityItem): number | null {
+  if (item.status === "queued") return 0;
+  const parsed = parseStep(item.message);
+  if (parsed) return Math.min(1, (parsed.step - 0.5) / parsed.total);
+  return item.progress;
+}
+
+/**
+ * Виджет идущего процесса (09.12.2026, на BoardUI: ProgressBar, StatCard, Chip). Раньше ход опроса
+ * площадок был полосой над списком закупок и строкой здесь, а шкала считала «площадок опрошено из
+ * всех» и при одной площадке стояла на нуле весь опрос. Теперь — где процесс сейчас, шкала (бегущая,
+ * если доля неизвестна) и сколько уже обработано: сохранено / новых / обновлено.
+ */
+function ActiveCard({ item, onOpen, onChanged }: { item: ActivityItem; onOpen: () => void; onChanged: () => void }) {
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const isTender = item.link?.startsWith("/tenders/") ?? false;
+  const value = progressValue(item);
+  const counters = item.counters ?? [];
+  const where = item.status === "queued" ? "В очереди — начнётся, когда освободится обработчик" : item.detail || item.message;
+  const meta = [item.subtitle !== item.title ? item.subtitle : null, item.owner_name ? `запустил(а) ${item.owner_name}` : null, elapsedText(item.started_at)]
+    .filter(Boolean)
+    .join(" · ");
+
+  const cancel = async () => {
+    if (!item.job_id) return;
+    setIsCancelling(true);
+    setError(null);
+    try {
+      await api.post(`/jobs/${item.job_id}/cancel`);
+    } catch (err) {
+      // 409 — задача успела закончиться сама: строка обновится при следующем опросе.
+      if (!(err instanceof ApiError && err.status === 409)) {
+        setError(err instanceof ApiError ? err.message : "Не удалось остановить");
+      }
+    }
+    setIsCancelling(false);
+    onChanged();
+  };
+
+  const head = (
+    <>
+      {isTender ? (
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center">
+          <Mira size={30} mood={miraMood(item, null)} busy={item.status === "running"} />
+        </span>
+      ) : (
+        <span className="nav-well flex h-9 w-9 shrink-0 items-center justify-center rounded-xl">
+          <StatusIcon item={item} />
+        </span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-zinc-100">{item.title}</span>
+        <span className="block truncate text-xs text-zinc-500">{meta}</span>
+      </span>
+    </>
+  );
+
+  return (
+    <section className="rounded-2xl border border-white/[0.08] bg-zinc-900/60 p-3">
+      <div className="flex items-start gap-2">
+        {item.link ? (
+          <Link
+            to={item.link}
+            onClick={onOpen}
+            className="-m-1 flex min-w-0 flex-1 items-center gap-3 rounded-xl p-1 transition-colors hover:bg-white/[0.04]"
+          >
+            {head}
+          </Link>
+        ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-3">{head}</div>
+        )}
+        {item.step && (
+          <Chip color="blue" className="mt-1.5 shrink-0">
+            {item.step}
+          </Chip>
+        )}
+        {item.job_id && item.scope === "mine" && (
+          <button
+            type="button"
+            onClick={() => void cancel()}
+            disabled={isCancelling}
+            aria-label="Остановить"
+            title="Остановить — прервётся на ближайшем запросе, сохранённое останется"
+            className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
+          >
+            {isCancelling ? <Loader2 size={13} className="animate-spin" /> : <X size={14} />}
+          </button>
+        )}
+      </div>
+
+      {where && (
+        <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-zinc-300" title={where}>
+          {where}
+        </p>
+      )}
+      <div className="mt-2.5 flex items-center gap-3">
+        <ProgressBar value={value} label={item.title} className="flex-1" />
+        {value !== null && (
+          <span className="w-9 shrink-0 text-right text-xs tabular-nums text-zinc-400">{Math.round(value * 100)}%</span>
+        )}
+      </div>
+      {counters.length > 0 && (
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          {counters.map((counter) => (
+            <StatCard
+              key={counter.key}
+              label={counter.label}
+              value={counter.value.toLocaleString("ru-RU")}
+              tone={counter.key === "created" && counter.value > 0 ? "good" : "default"}
+              compact
+            />
+          ))}
+        </div>
+      )}
+      {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
+    </section>
   );
 }
 

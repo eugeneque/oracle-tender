@@ -30,6 +30,11 @@ class SystemActivity:
     total: int | None = None
     message: str | None = None
     finished_at: datetime | None = None
+    # Счётчики хода (09.12.2026): «сохранено / новых / обновлено» планового опроса площадок —
+    # виджет в центре уведомлений показывает их числами, а не обрезанной строкой.
+    counters: dict | None = None
+    # Где процесс сейчас («Тендерплан · история: …») — отдельно от итоговой строки.
+    detail: str | None = None
 
 
 _lock = threading.Lock()
@@ -43,7 +48,15 @@ def start(key: str, title: str) -> None:
         _active[key] = SystemActivity(key=key, title=title, started_at=datetime.now(timezone.utc))
 
 
-def progress(key: str, *, done: int | None = None, total: int | None = None, message: str | None = None) -> None:
+def progress(
+    key: str,
+    *,
+    done: int | None = None,
+    total: int | None = None,
+    message: str | None = None,
+    counters: dict | None = None,
+    detail: str | None = None,
+) -> None:
     """Ход процесса. Вне `start` (тест, ручной вызов того же кода) ничего не делает."""
 
     with _lock:
@@ -55,6 +68,8 @@ def progress(key: str, *, done: int | None = None, total: int | None = None, mes
             done=done if done is not None else current.done,
             total=total if total is not None else current.total,
             message=message if message is not None else current.message,
+            counters=counters if counters is not None else current.counters,
+            detail=detail if detail is not None else current.detail,
         )
 
 

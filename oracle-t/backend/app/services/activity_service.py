@@ -21,7 +21,7 @@ from app.models.catalog_queue import CatalogLookupTask, CatalogQueueStatus
 from app.models.job import BackgroundJob, JobKind, JobStatus
 from app.models.tender import Tender
 from app.models.user import User
-from app.schemas.activity import ActivityFeed, ActivityItem
+from app.schemas.activity import ActivityCounter, ActivityFeed, ActivityItem
 from app.services.job_queue_service import KIND_LABELS
 
 # Итоги старше суток не нужны: центр уведомлений — про текущую работу, история — в журнале.
@@ -62,7 +62,48 @@ def _job_progress(job: BackgroundJob) -> float | None:
     done = len(payload.get("results") or [])
     if job.status not in _ACTIVE_JOB:
         return 1.0
-    return min(done / total, 1.0) if total else None
+    # Одна площадка — доля «0 из 1» до самого конца (09.12.2026: «прогрессбар не заполняется»).
+    # Сколько записей ещё впереди, площадка заранее не говорит, поэтому ход неизвестен —
+    # интерфейс показывает бегущий отрезок и счётчики сохранённого.
+    if total <= 1:
+        return None
+    return min(done / total, 1.0)
+
+
+COUNTER_LABELS = (("processed", "Сохранено"), ("created", "Новых"), ("updated", "Обновлено"))
+
+
+def _counters(raw: dict | None) -> list[ActivityCounter]:
+    if not raw:
+        return []
+    return [
+        ActivityCounter(key=key, label=label, value=int(raw.get(key) or 0))
+        for key, label in COUNTER_LABELS
+    ]
+
+
+def _poll_live(job: BackgroundJob) -> tuple[str | None, str | None, list[ActivityCounter]]:
+    """Ход опроса площадок числами: где сейчас, «Площадка N из M», счётчики (раздел 177)."""
+
+    if job.kind != JobKind.SOURCES_POLL.value:
+        return None, None, []
+    live = (job.payload or {}).get("live") or {}
+    if job.status not in _ACTIVE_JOB:
+        # Итог — суммой по площадкам, чтобы и закончившийся опрос показывал числа.
+        results = (job.payload or {}).get("results") or []
+        if not results:
+            return None, None, []
+        totals = {
+            "processed": sum(r.get("created", 0) + r.get("updated", 0) for r in results),
+            "created": sum(r.get("created", 0) for r in results),
+            "updated": sum(r.get("updated", 0) for r in results),
+        }
+        return None, None, _counters(totals)
+    if not live:
+        return None, None, []
+    detail = " · ".join(p for p in (live.get("source_name"), live.get("step")) if p) or None
+    step = f"Площадка {live['index']} из {live['total']}" if live.get("total") else None
+    return detail, step, _counters(live)
 
 
 def _job_items(db: Session, jobs: list[BackgroundJob], *, scope: str, names: dict) -> list[ActivityItem]:
@@ -82,6 +123,7 @@ def _job_items(db: Session, jobs: list[BackgroundJob], *, scope: str, names: dic
         tender = tenders.get(job.tender_id) if job.tender_id else None
         label = KIND_LABELS.get(job.kind, job.kind)
         is_poll = job.kind == JobKind.SOURCES_POLL.value
+        detail, step, counters = _poll_live(job)
         items.append(
             ActivityItem(
                 id=f"job:{job.id}",
@@ -99,6 +141,9 @@ def _job_items(db: Session, jobs: list[BackgroundJob], *, scope: str, names: dic
                 link=f"/tenders/{job.tender_id}" if job.tender_id else ("/tenders" if is_poll else None),
                 job_id=job.id if not is_poll else None,
                 owner_name=names.get(job.created_by_id) if scope == "system" else None,
+                detail=detail,
+                step=step,
+                counters=counters,
             )
         )
     return items
@@ -217,8 +262,13 @@ def _system(db: Session, user: User, since: datetime) -> list[ActivityItem]:
         progress = None
         if entry.status != "running":
             progress = 1.0 if entry.status == "success" else None
-        elif entry.total:
+        elif entry.total and entry.total > 1:
             progress = min((entry.done or 0) / entry.total, 1.0)
+        step = (
+            f"Площадка {min((entry.done or 0) + 1, entry.total)} из {entry.total}"
+            if entry.key == "poll_sources" and entry.status == "running" and entry.total
+            else None
+        )
         items.append(
             ActivityItem(
                 id=f"system:{entry.key}:{int(entry.started_at.timestamp())}",
@@ -232,6 +282,9 @@ def _system(db: Session, user: User, since: datetime) -> list[ActivityItem]:
                 started_at=entry.started_at,
                 finished_at=entry.finished_at,
                 link="/tenders" if entry.key == "poll_sources" else None,
+                detail=entry.detail if entry.status == "running" else None,
+                step=step,
+                counters=_counters(entry.counters),
             )
         )
 

@@ -517,15 +517,44 @@ def poll_all_active_sources(
     from app.core import activity
 
     sources = list_pollable_sources(db)
-    results = []
+    results: list[SourcePollResult] = []
     for index, source in enumerate(sources):
         # Ход планового опроса — в центр уведомлений шапки (14.10.2026); вне задания
-        # планировщика вызов ничего не делает.
+        # планировщика вызов ничего не делает. С 09.12.2026 — и счётчики порций, и шаг
+        # истории: опрос одной площадки с историей идёт десятки минут.
+        before = {
+            "processed": sum(r.created + r.updated for r in results),
+            "created": sum(r.created for r in results),
+            "updated": sum(r.updated for r in results),
+        }
         activity.progress(
-            "poll_sources", done=index, total=len(sources), message=f"Опрос: {source.name}"
+            "poll_sources",
+            done=index,
+            total=len(sources),
+            message=f"Опрос: {source.name}",
+            counters=dict(before),
+            detail=source.name,
         )
-        results.append(poll_source(db, source, actor_id=actor_id))
-    activity.progress("poll_sources", done=len(sources), message="ИИ-отбор новых закупок…")
+
+        def report(processed: int, created: int, updated: int, before: dict = before) -> None:
+            activity.progress(
+                "poll_sources",
+                counters={
+                    "processed": before["processed"] + processed,
+                    "created": before["created"] + created,
+                    "updated": before["updated"] + updated,
+                },
+            )
+
+        def step(label: str, name: str = source.name) -> None:
+            activity.progress("poll_sources", detail=f"{name} · история: {label}")
+
+        results.append(
+            poll_source(db, source, actor_id=actor_id, on_progress=report, on_step=step)
+        )
+    activity.progress(
+        "poll_sources", done=len(sources), message="ИИ-отбор новых закупок…", detail="ИИ-отбор новых закупок…"
+    )
     return results
 
 

@@ -15,7 +15,6 @@ import {
   FilePlus2,
   FileCheck2,
   Filter,
-  Loader2,
   MoreHorizontal,
   RefreshCw,
   RotateCcw,
@@ -2142,22 +2141,9 @@ export function TendersPage() {
         />
         )}
 
-        {/* Ход синхронизации — полосой над списком, а не оверлеем поверх него: опрос идёт
-            десятки минут, и всё это время со списком можно работать. Текст — прогресс
-            задачи с сервера («Опрос 3 из 9: Сбербанк-АСТ…»). */}
-        {isSyncing && (
-          <div className="mb-3 flex shrink-0 items-center gap-2.5 rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-4 py-2 text-sm text-indigo-200">
-            <Loader2 size={15} className="shrink-0 animate-spin" />
-            <span className="min-w-0 truncate">
-              {syncJob?.status === "queued"
-                ? "Синхронизация поставлена в очередь…"
-                : syncJob?.message || "Синхронизация с источниками…"}
-            </span>
-            <span className="ml-auto shrink-0 text-xs text-indigo-300/70">
-              список обновится по завершении
-            </span>
-          </div>
-        )}
+        {/* Ход синхронизации — в центре уведомлений шапки (09.12.2026): полоса над списком
+            дублировала его и съедала строку списка; кнопка «Синхронизация…» крутится, список
+            перечитывается после каждой порции. */}
 
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col">

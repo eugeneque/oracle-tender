@@ -2385,6 +2385,12 @@ export interface ActivityItem {
   link: string | null;
   job_id: string | null;
   owner_name: string | null;
+  /** Где процесс сейчас («Тендерплан · история: …»), отдельно от `message` (09.12.2026). */
+  detail?: string | null;
+  /** «Площадка 1 из 3». */
+  step?: string | null;
+  /** Счётчики хода: сохранено / новых / обновлено. */
+  counters?: { key: string; label: string; value: number }[];
 }
 
 export interface ActivityFeed {

@@ -5,6 +5,14 @@ from typing import Literal
 from pydantic import BaseModel
 
 
+class ActivityCounter(BaseModel):
+    """Число хода процесса для виджета «Сейчас идёт» (09.12.2026): «Сохранено 18 700»."""
+
+    key: str
+    label: str
+    value: int
+
+
 class ActivityItem(BaseModel):
     """Строка центра уведомлений в шапке: процесс, его ход и итог.
 
@@ -26,6 +34,11 @@ class ActivityItem(BaseModel):
     # Задача `background_jobs`, которую можно отменить из центра уведомлений.
     job_id: uuid.UUID | None = None
     owner_name: str | None = None
+    # Ход идущего процесса числами и где он сейчас (09.12.2026): опрос площадок — «Площадка
+    # 1 из 1», «Тендерплан · история: …», сохранено/новых/обновлено. Пусто — только `message`.
+    detail: str | None = None
+    step: str | None = None
+    counters: list[ActivityCounter] = []
 
 
 class ActivityFeed(BaseModel):

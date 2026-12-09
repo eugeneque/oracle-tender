@@ -46,12 +46,15 @@ export function StatCard({
   hint,
   tone = "default",
   onClick,
+  compact = false,
 }: {
   label: ReactNode;
   value: ReactNode;
   hint?: ReactNode;
   tone?: "default" | "good" | "bad" | "muted" | "warn";
   onClick?: () => void;
+  /** Плотнее (xl, отступ 12 px) — для узких мест вроде виджета в центре уведомлений. */
+  compact?: boolean;
 }) {
   const valueTone = {
     default: "text-white",
@@ -63,11 +66,16 @@ export function StatCard({
   const body = (
     <>
       <span className="text-xs text-zinc-500">{label}</span>
-      <span className={cx("mt-1 text-2xl font-semibold tabular-nums tracking-tight", valueTone)}>{value}</span>
+      <span className={cx("mt-1 truncate font-semibold tabular-nums tracking-tight", compact ? "text-xl" : "text-2xl", valueTone)}>
+        {value}
+      </span>
       {hint && <span className="mt-0.5 text-xs text-zinc-500">{hint}</span>}
     </>
   );
-  const base = "flex min-w-0 flex-col rounded-2xl border border-white/[0.08] bg-zinc-900/60 px-4 py-3.5 text-left";
+  const base = cx(
+    "flex min-w-0 flex-col rounded-2xl border border-white/[0.08] bg-zinc-900/60 text-left",
+    compact ? "px-3 py-2.5" : "px-4 py-3.5",
+  );
   return onClick ? (
     <button
       type="button"

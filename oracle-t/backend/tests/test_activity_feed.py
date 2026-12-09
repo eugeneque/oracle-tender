@@ -98,3 +98,47 @@ def test_activity_endpoint(client, admin_token):
     response = client.get("/activity", headers={"Authorization": f"Bearer {admin_token}"})
     assert response.status_code == 200, response.text
     assert "items" in response.json()
+
+
+def test_single_source_poll_shows_counters_not_frozen_zero(db_session):
+    """09.12.2026: опрос одной площадки (Тендерплан с историей) — шкала стояла на 0 % весь опрос.
+    Теперь доля неизвестна (бегущий отрезок), а ход виден счётчиками и шагом истории."""
+
+    me = _user(db_session, "Я")
+    db_session.add(
+        BackgroundJob(
+            kind=JobKind.SOURCES_POLL.value,
+            status="running",
+            created_by_id=me.id,
+            payload={
+                "source_keys": ["tenderplan"],
+                "live": {
+                    "index": 1,
+                    "total": 1,
+                    "source_name": "Тендерплан",
+                    "step": "история: «Приборы учёта газа»",
+                    "processed": 18700,
+                    "created": 12453,
+                    "updated": 6247,
+                },
+            },
+        )
+    )
+    db_session.flush()
+
+    item = next(i for i in activity_service.feed(db_session, me).items if i.scope == "mine")
+    assert item.progress is None
+    assert item.step == "Площадка 1 из 1"
+    assert item.detail == "Тендерплан · история: «Приборы учёта газа»"
+    assert {c.key: c.value for c in item.counters} == {"processed": 18700, "created": 12453, "updated": 6247}
+
+
+def test_scheduler_poll_counters(db_session):
+    me = _user(db_session, "Я")
+    activity.start("poll_sources", "Плановый опрос площадок")
+    activity.progress("poll_sources", done=0, total=1, message="Опрос: ЕИС", detail="ЕИС")
+    activity.progress("poll_sources", counters={"processed": 50, "created": 10, "updated": 40})
+
+    item = next(i for i in activity_service.feed(db_session, me).items if i.kind == "poll_sources")
+    assert item.progress is None and item.step == "Площадка 1 из 1" and item.detail == "ЕИС"
+    assert [c.value for c in item.counters] == [50, 10, 40]

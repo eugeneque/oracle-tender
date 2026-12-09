@@ -509,20 +509,51 @@ def _run_sources_poll(db: Session, job: BackgroundJob, actor: User | None) -> st
         db.commit()
         window_note = {"text": ""}
 
-        def step(label: str, prefix: str = prefix) -> None:
+        # Ход в структурном виде (09.12.2026) — для виджета в центре уведомлений: площадка,
+        # шаг истории и счётчики порций. Раньше были только строка `message` и доля «площадок
+        # опрошено / всего», и при опросе одной площадки шкала полчаса стояла на нуле, а
+        # сколько уже сохранено, было видно лишь в обрезанной строке.
+        before = {
+            "processed": sum(r["created"] + r["updated"] for r in results),
+            "created": sum(r["created"] for r in results),
+            "updated": sum(r["updated"] for r in results),
+        }
+        live = {
+            "index": index,
+            "total": len(sources),
+            "source_name": source.name,
+            "step": None,
+            "processed": before["processed"],
+            "created": before["created"],
+            "updated": before["updated"],
+        }
+        job.payload = {**(job.payload or {}), "live": live}
+        db.commit()
+
+        def step(label: str, prefix: str = prefix, live: dict = live) -> None:
             # Первый опрос канала с историей идёт по ключам и наборам (раздел 171) — где он
             # сейчас, видно в полосе прогресса.
             window_note["text"] = f", история: {label}"
             job.message = f"{prefix}{window_note['text']}…"
+            live["step"] = f"история: {label}"
+            job.payload = {**(job.payload or {}), "live": dict(live)}
             db.commit()
 
-        def report(processed: int, created: int, updated: int, prefix: str = prefix) -> None:
+        def report(
+            processed: int, created: int, updated: int, prefix: str = prefix, live: dict = live, before: dict = before
+        ) -> None:
             # После каждой порции: сколько уже сохранено — интерфейс показывает это в
-            # полосе прогресса и тут же перечитывает список.
+            # центре уведомлений и тут же перечитывает список.
             job.message = (
                 f"{prefix}{window_note['text']} — сохранено {processed} "
                 f"(новых {created}, обновлено {updated})"
             )
+            live.update(
+                processed=before["processed"] + processed,
+                created=before["created"] + created,
+                updated=before["updated"] + updated,
+            )
+            job.payload = {**(job.payload or {}), "live": dict(live)}
             db.commit()
 
         result = poll_source(
@@ -552,6 +583,8 @@ def _run_sources_poll(db: Session, job: BackgroundJob, actor: User | None) -> st
     errors = sum(r["errors"] for r in results)
     if created:
         job.message = "ИИ-отбор новых закупок…"
+        live = (job.payload or {}).get("live") or {}
+        job.payload = {**(job.payload or {}), "live": {**live, "source_name": None, "step": "ИИ-отбор новых закупок…"}}
         db.commit()
         check_pending_ai_relevance(db)
     summary = (
