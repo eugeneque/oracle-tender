@@ -182,3 +182,49 @@ def test_all_feed_marked_record_stays_representative():
         ) == 1
     finally:
         _cleanup(db, [first, second])
+
+
+def test_long_customer_name_is_cut_not_lost():
+    """Тендерплан склеивает заказчиков совместной закупки в одну строку длиннее колонки
+    (09.12.2026: 4 закупки 44-ФЗ 2024 года падали StringDataRightTruncation) — запись
+    сохраняется с обрезанным наименованием, а не теряется."""
+
+    db = SessionLocal()
+    source = _source(db, "long")
+    try:
+        long_name = "; ".join(["САНКТ-ПЕТЕРБУРГСКИЙ УНИВЕРСИТЕТ ГПС МЧС РОССИИ"] * 20)
+        row = Tender(
+            source_id=source.id,
+            external_id=f"L-{uuid.uuid4().hex[:8]}",
+            title="Поставка расходомера-счетчика",
+            customer_name=long_name,
+            procurement_method="Запрос цен " * 40,
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        assert len(row.customer_name) == 500
+        assert row.customer_name.endswith("…")
+        assert row.customer_name.startswith("САНКТ-ПЕТЕРБУРГСКИЙ")
+        assert len(row.procurement_method) <= 255
+        row.customer_name = "Короткое"
+        assert row.customer_name == "Короткое"
+    finally:
+        _cleanup(db, [source])
+
+
+def test_save_error_text_is_short():
+    """В баннер опроса — номер закупки и первая строка ошибки базы, не весь INSERT."""
+
+    from sqlalchemy.exc import DataError
+
+    from app.adapters.base import TenderSummary
+    from app.services.tender_service import _save_error_text
+
+    class Orig(Exception):
+        pass
+
+    exc = DataError("INSERT INTO tenders (...) VALUES (...)", {"a": 1}, Orig("value too long for type character varying(500)\n"))
+    summary = TenderSummary(external_id="0372100009524000161", title="x", source_url="https://example.test")
+    text = _save_error_text(summary, exc)
+    assert text == "закупка 0372100009524000161 не сохранена: value too long for type character varying(500)"

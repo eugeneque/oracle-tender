@@ -159,6 +159,19 @@ def _apply_structured_fields(db: Session, tender: Tender, summary: TenderSummary
             tender.federal_district_code = region.federal_district_code
 
 
+def _save_error_text(summary: TenderSummary, exc: Exception) -> str:
+    """Короткая причина, почему закупка не сохранилась (09.12.2026): раньше в баннер опроса
+    уходил `str(exc)` SQLAlchemy — весь INSERT с параметрами на пол-экрана. Для человека —
+    номер закупки и первая строка ошибки базы; полный текст остаётся в журнале сервера."""
+
+    from sqlalchemy.exc import DBAPIError
+
+    logger.warning(f"Закупка {summary.external_id} не сохранена: {exc}")
+    reason = exc.orig if isinstance(exc, DBAPIError) and exc.orig is not None else exc
+    first_line = (str(reason).strip().splitlines() or [type(reason).__name__])[0]
+    return f"закупка {summary.external_id} не сохранена: {first_line[:200]}"
+
+
 def _upsert_tender(
     db: Session,
     source: Source,
@@ -393,7 +406,7 @@ def poll_source(
                 else:
                     updated += 1
             except Exception as exc:  # noqa: BLE001 - ошибка одной записи не должна прервать остальные
-                errors.append(PollError(summary.external_id, str(exc)))
+                errors.append(PollError(summary.external_id, _save_error_text(summary, exc)))
             saved[summary.external_id] = summary
             processed += 1
         db.commit()

@@ -19,7 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.db.base import Base
 from app.models.source import Source
@@ -239,6 +239,27 @@ class Tender(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+    @validates(
+        "customer_name",
+        "customer_contact_name",
+        "customer_contact_phone",
+        "customer_contact_email",
+        "organizer_name",
+        "procurement_method",
+    )
+    def _fit_text_column(self, key: str, value: str | None) -> str | None:
+        # Описательные поля площадок обрезаются по длине колонки (09.12.2026): Тендерплан
+        # склеивает всех заказчиков совместной закупки через «; » — у 44-ФЗ 2024 года это
+        # 700+ символов, и INSERT падал StringDataRightTruncation, закупка не сохранялась.
+        # Обрезанное наименование лучше потерянной закупки; ключи (номер, external_id) не
+        # трогаем — там обрезка дала бы чужую запись.
+        if value is None:
+            return None
+        limit = self.__table__.c[key].type.length
+        if limit and len(value) > limit:
+            return value[: limit - 1].rstrip() + "…"
+        return value
 
     @hybrid_property
     def relevance_status(self) -> str:
