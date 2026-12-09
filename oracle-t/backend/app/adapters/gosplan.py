@@ -17,6 +17,9 @@
 одиночным словам, а отсев воды, газа и тепла делает профиль релевантности при сохранении —
 так же, как для остальных площадок.
 
+**История** (09.12.2026, раздел 176): `list_history` — по месяцам `published_after`/`published_before`,
+опрос сам вызывает её, пока период `history_target()` не покрыт (`sources.history_from`).
+
 **Документы.** Госплан отдаёт только реквизиты извещения, файлов у него нет. Реестровый
 номер тот же, что в ЕИС, поэтому карточка и документы берутся адаптером ЕИС.
 """
@@ -24,7 +27,7 @@
 from __future__ import annotations
 
 import time
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 
@@ -260,6 +263,75 @@ class GosplanAdapter(SourceAdapter):
 
         outcome.tenders = list(seen.values())
         return outcome
+
+    def list_history(
+        self, date_from: date, *, since: datetime | None = None, on_step=None
+    ) -> PollOutcome:
+        """Закупки, размещённые с `date_from` по сегодня (09.12.2026, раздел 176: данные — за
+        два прошлых года и текущий). Сначала — обычный опрос с `since`, чтобы свежие закупки не
+        ждали истории; затем по месяцам `published_after`/`published_before`. Окно, упёршееся
+        в предел глубины API (`MAX_SKIP`), делится пополам, пока не уложится. `on_step` —
+        после каждого месяца, для хода задачи."""
+
+        outcome = self.list_new_tenders(since)
+        seen: dict[str, TenderSummary] = {summary.external_id: summary for summary in outcome.tenders}
+        start = datetime.combine(date_from, datetime.min.time(), tzinfo=timezone.utc)
+        end = datetime.now(timezone.utc) + timedelta(days=1)
+        with self._client() as client:
+            month = start
+            while month < end:
+                following = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+                for law in LAWS:
+                    for query in self._queries():
+                        label = f"{law} {next(iter(query.values()))}, {month:%m.%Y}"
+                        try:
+                            self._history_window(client, law, query, month, min(following, end), seen)
+                        except Exception as exc:  # noqa: BLE001 - сбой одного окна не обнуляет остальные
+                            outcome.errors.append(
+                                PollError(None, f"Госплан ({self.tariff} тариф), история {label}: {exc}")
+                            )
+                if on_step is not None:
+                    on_step(f"{month:%m.%Y}")
+                month = following
+
+        outcome.tenders = list(seen.values())
+        return outcome
+
+    def _history_window(
+        self,
+        client: httpx.Client,
+        law: str,
+        query: dict,
+        start: datetime,
+        end: datetime,
+        seen: dict[str, TenderSummary],
+    ) -> None:
+        skip = 0
+        while True:
+            params = {
+                **query,
+                "published_after": start.strftime("%Y-%m-%dT%H:%M:%S"),
+                "published_before": end.strftime("%Y-%m-%dT%H:%M:%S"),
+                "limit": PAGE_SIZE,
+                "skip": skip,
+                "sort": "published_at_desc",
+            }
+            items = self._get(client, f"/{law}/purchases", params)
+            for item in items:
+                summary = self._summary(law, item)
+                if summary is not None:
+                    self._collect(seen, summary)
+            if len(items) < PAGE_SIZE:
+                return
+            skip += PAGE_SIZE
+            if skip > MAX_SKIP:
+                break
+        # Окно глубже предела API — пополам (собранное не теряется: `seen` дедуплицирует).
+        if end - start <= timedelta(hours=1):
+            raise ValueError(f"за час с {start:%d.%m.%Y %H:%M} больше {MAX_SKIP + PAGE_SIZE} закупок")
+        middle = start + (end - start) / 2
+        self._history_window(client, law, query, start, middle, seen)
+        self._history_window(client, law, query, middle, end, seen)
 
     def get_tender_details(self, external_id: str) -> TenderDetails:
         from app.adapters.eis import EisAdapter

@@ -322,3 +322,54 @@ def test_all_feed_merges_republished_procedure_without_eis_number():
         assert [source.id for source in labels] == [gpb.id, sber.id]
     finally:
         db.close()
+
+
+def test_history_walks_months_and_splits_deep_windows(monkeypatch):
+    """Раздел 176: история Госплана — по месяцам `published_after/published_before`; окно,
+    упёршееся в предел глубины API, делится пополам. Свежая выдача (`updated_after`) — первой."""
+
+    from datetime import date
+
+    from app.adapters import gosplan
+
+    monkeypatch.setattr(gosplan, "MAX_SKIP", 100)  # предел — две страницы по 100
+    adapter = GosplanAdapter(api_key="k", classifiers=("26.51.63",), words=(), sleep=lambda s: None)
+    calls = []
+
+    def fake_get(client, path, params):
+        calls.append(dict(params))
+        if "updated_after" in params or "published_forpast" in params:
+            return [{**ITEM_44, "purchase_number": "fresh-1"}]
+        after = datetime.fromisoformat(params["published_after"])
+        before = datetime.fromisoformat(params["published_before"])
+        # Январь 2026 «плотный»: пока окно длиннее 10 дней, каждая страница полная.
+        dense = after < datetime(2026, 2, 1) and before > datetime(2026, 1, 1) and (before - after).days > 10
+        if dense:
+            return [{**ITEM_44, "purchase_number": f"d-{after:%m%d}-{params['skip']}-{n}"} for n in range(100)]
+        if params["skip"] > 0:
+            return []
+        return [{**ITEM_44, "purchase_number": f"{path.split('/')[1]}-{after:%Y%m%d%H}"}]
+
+    adapter._get = fake_get
+    months = []
+    outcome = adapter.list_history(date(2025, 11, 1), since=None, on_step=months.append)
+
+    ids = {t.external_id for t in outcome.tenders}
+    assert "fresh-1" in ids
+    assert {"fz44-2025110100", "fz223-2025110100", "fz44-2025120100"} <= ids
+    assert months[:3] == ["11.2025", "12.2025", "01.2026"]
+    january = [c for c in calls if c.get("published_after", "").startswith("2026-01")]
+    # Январь поделён: окна короче месяца.
+    assert any(c["published_before"] < "2026-02-01" for c in january)
+    assert not outcome.errors
+
+
+def test_history_target_is_two_years_back():
+    """Данные — за два прошлых года и текущий: в 2026 — с начала 2024, в 2027 — с начала 2025."""
+
+    from datetime import date
+
+    from app.services.tender_service import history_target
+
+    assert history_target(date(2026, 12, 9)) == date(2024, 1, 1)
+    assert history_target(date(2027, 1, 1)) == date(2025, 1, 1)

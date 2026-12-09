@@ -49,7 +49,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   - `product_catalog_service`, `fgis_*`, `catalog_*`, `manufacturer_*` — справочник продукции.
 - `adapters/` — площадки (`eis*`, `roseltorg`, `sberbank_ast`, `fabrikant`, `tektorg`, `etpgpb`,
   `etprf`, `zakazrf`, `lot_online`, внешние каналы `gosplan`, `seldon`, `tenderplan` — у него
-  `list_history`: опрос сам покрывает период с 1 января прошлого года поиском по условиям ключей (выдача по ключам — только с 10.03.2026), `sources.history_from`, раздел 171) и каталоги
+  `list_history`: опрос сам покрывает период с 1 января позапрошлого года (`history_target`, раздел 176) поиском по условиям ключей (выдача по ключам — только с 10.03.2026), `sources.history_from`, раздел 171; у `gosplan` — тоже, по месяцам `published_after/before`) и каталоги
   (`fgis`, `mirtek_catalog`, `manufacturer_site`, `rusprofile`). Интерфейс — `adapters/base.py`,
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
