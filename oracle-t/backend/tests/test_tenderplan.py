@@ -265,12 +265,13 @@ def test_history_searches_by_key_conditions_in_actual_and_archive():
     outcome = adapter.list_history(date.today() - timedelta(days=60), on_step=steps.append)
 
     ids = {t.external_id for t in outcome.tenders}
-    assert ids == {"tp-act", "tp-fresh"}
+    # tp-518651_1 — из обычной выдачи по ключам: она идёт первой, свежее не ждёт истории.
+    assert ids == {"tp-act", "tp-fresh", "tp-518651_1"}
     searches = adapter.searches()
     assert {params["set"] for params, _ in searches} == {"actual", "closed"}
     assert all(params["submissionStartDateTime"] == -1 for params, _ in searches)
     assert all(set(body["key"]) == {"words", "regions"} for _, body in searches)
-    assert "/api/tenders/v2/getlist" not in [path for path, _, _ in adapter.calls]
+    assert [path for path, _, _ in adapter.calls].count("/api/tenders/v2/getlist") == 2  # стр. 0 и пустая 1
     assert len(steps) == 2 and "архив" in steps[1]
     assert not outcome.errors
 
@@ -296,6 +297,59 @@ def test_history_splits_capped_key_by_region(monkeypatch):
     whole = [params["page"] for params, body in adapter.searches() if not body["key"].get("regions")]
     assert whole == [2, 2]
     assert not outcome.errors
+
+
+def test_history_goes_by_region_when_last_page_times_out(monkeypatch):
+    """Последняя страница большого ключа не ответила — сразу по регионам, без ошибки."""
+
+    from datetime import date
+
+    import httpx
+
+    from app.adapters import tenderplan
+
+    monkeypatch.setattr(tenderplan, "SEARCH_PAGE_LIMIT", 3)
+    adapter = _HistoryTenderplan(keys=[{"_id": "k1", "words": [{"word": "КРУ"}]}])
+    plain = adapter._request
+
+    def slow_last_page(client, method, path, **kwargs):
+        body = kwargs.get("json") or {}
+        if path == "/api/search/v2/list" and kwargs["params"]["page"] == 2 and not body["key"].get("regions"):
+            raise httpx.ReadTimeout("The read operation timed out")
+        return plain(client, method, path, **kwargs)
+
+    adapter._request = slow_last_page
+    outcome = adapter.list_history(date.today() - timedelta(days=60))
+
+    assert {"tp-act-r1", "tp-act-r77", "tp-fresh-r77"} <= {t.external_id for t in outcome.tenders}
+    assert not outcome.errors
+
+
+def test_history_stops_when_search_is_down():
+    """Поиск лёг целиком (09.12.2026: 500 и таймауты на любом ключе) — после двух ключей подряд
+    история откладывается, а свежая выдача по ключам всё равно собрана."""
+
+    from datetime import date
+
+    import httpx
+
+    keys = [{"_id": f"k{n}", "name": f"Ключ {n}", "words": [{"word": "КРУ"}]} for n in range(5)]
+    adapter = _HistoryTenderplan(keys=keys)
+    plain = adapter._request
+
+    def search_down(client, method, path, **kwargs):
+        if path == "/api/search/v2/list":
+            adapter.calls.append((path, dict(kwargs.get("params") or {}), kwargs.get("json")))
+            raise httpx.HTTPStatusError("HTTP 500", request=None, response=None)
+        return plain(client, method, path, **kwargs)
+
+    adapter._request = search_down
+    outcome = adapter.list_history(date.today() - timedelta(days=60))
+
+    assert "tp-518651_1" in {t.external_id for t in outcome.tenders}
+    assert outcome.errors and "следующем опросе" in outcome.errors[-1].message
+    # Два шага по одной пробной странице и одной странице первого региона, не все 10 шагов.
+    assert len(adapter.searches()) <= 4
 
 
 def test_history_without_keys_uses_own_queries():

@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    FetchedValue,
     ForeignKey,
     Integer,
     Numeric,
@@ -219,6 +220,17 @@ class Tender(Base):
     )
     relevance_marked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    # Хранимые ключи (09.12.2026, раздел 175) — их пишет триггер `tenders_derived_keys` при
+    # каждой вставке и правке, приложение их не задаёт. Раньше оба вычислялись выражениями в
+    # каждом запросе по всей таблице: на 215 тыс. закупок подсчёт канала «Все» шёл 11 с, поиск — 6.
+    # `twin_key` — ключ перепубликации без номера ЕИС («название|заказчик|день», `_twin_key`);
+    # `search_text` — строка поиска по «Основному» (`search_word_condition`), под триграммным индексом.
+    twin_key: Mapped[str | None] = mapped_column(
+        Text, nullable=True, server_default=FetchedValue(), server_onupdate=FetchedValue()
+    )
+    search_text: Mapped[str | None] = mapped_column(
+        Text, nullable=True, server_default=FetchedValue(), server_onupdate=FetchedValue()
     )
 
     created_at: Mapped[datetime] = mapped_column(

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import io
+from copy import copy
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
@@ -411,6 +412,17 @@ def build_tenders_workbook(
         cell.border = _BORDER
 
     # --- Данные.
+    number_formats = {
+        _col("Начало приёма заявок"): "DD.MM.YYYY HH:MM",
+        _col("Окончание приёма заявок"): "DD.MM.YYYY HH:MM",
+        _col("Сумма"): "# ##0.00",
+        _col("Дата размещения"): "DD.MM.YYYY",
+        AI_SCORE_COLUMN: "0.0",
+        WIN_PERCENTAGE_COLUMN: "0.0",
+        **{column: "# ##0.00" for column in (*PRICE_VAT_COLUMNS, WINNER_PRICE_COLUMN)},
+    }
+    column_styles: dict = {}
+    link_font = Font(color="FF0563C1", underline="single")
     for offset, tender in enumerate(tenders):
         row_number = FIRST_DATA_ROW + offset
         values = _tender_row(
@@ -444,26 +456,27 @@ def build_tenders_workbook(
 
         for index, value in enumerate(values, start=1):
             cell = sheet.cell(row=row_number, column=index, value=value)
+            proto = column_styles.get(index)
+            if proto is not None:
+                # Оформление ячеек колонки одинаковое — копируется готовое (09.12.2026,
+                # раздел 175): новый `Alignment` на каждую ячейку openpyxl заново хеширует и
+                # ищет в таблице стилей — 5 из 8,5 с выгрузки на тысяче закупок.
+                cell._style = copy(proto)
+                continue
             cell.border = _BORDER
             cell.alignment = Alignment(vertical="top", wrap_text=index in _WRAPPED)
-
-        # Даты и деньги — форматами ячеек, а не строками: иначе в Excel по ним нельзя ни
-        # отсортировать, ни посчитать итог.
-        sheet.cell(row=row_number, column=_col("Начало приёма заявок")).number_format = "DD.MM.YYYY HH:MM"
-        sheet.cell(row=row_number, column=_col("Окончание приёма заявок")).number_format = "DD.MM.YYYY HH:MM"
-        sheet.cell(row=row_number, column=_col("Сумма")).number_format = "# ##0.00"
-        sheet.cell(row=row_number, column=_col("Дата размещения")).number_format = "DD.MM.YYYY"
-        sheet.cell(row=row_number, column=AI_SCORE_COLUMN).number_format = "0.0"
-        sheet.cell(row=row_number, column=WIN_PERCENTAGE_COLUMN).number_format = "0.0"
-        for column in (*PRICE_VAT_COLUMNS, WINNER_PRICE_COLUMN):
-            sheet.cell(row=row_number, column=column).number_format = "# ##0.00"
+            # Даты и деньги — форматами ячеек, а не строками: иначе в Excel по ним нельзя ни
+            # отсортировать, ни посчитать итог.
+            if index in number_formats:
+                cell.number_format = number_formats[index]
+            column_styles[index] = copy(cell._style)
 
         # Гиперссылка на закупку (REQ-5.7-08) — на самой ячейке со ссылкой.
         if tender.source_url:
             link_cell = sheet.cell(row=row_number, column=_col("Ссылка"))
             link_cell.hyperlink = tender.source_url
             link_cell.value = "Открыть закупку"
-            link_cell.font = Font(color="FF0563C1", underline="single")
+            link_cell.font = link_font
 
     last_row = max(FIRST_DATA_ROW + len(tenders) - 1, FIRST_DATA_ROW)
 

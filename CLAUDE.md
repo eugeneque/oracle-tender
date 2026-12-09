@@ -35,6 +35,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
     funnel). Список, Kanban, аналитика и Excel-выгрузка обязаны фильтровать одинаково — через
     общие `TenderFilters`/`apply_tender_filters`; эндпоинты — одной зависимостью `tender_filters`
     (`api/endpoints/tenders.py`), Excel — тоже через неё и `list_tenders` (раздел 171).
+    Скорость на сотни тысяч закупок (раздел 175): склейка «Все» — окно только по записям, отвечающим фильтру,
+    и отмеченным; ключ перепубликации и строка поиска хранятся (`tenders.twin_key`/`search_text`, триггер
+    `tenders_derived_keys`, поиск — триграммный индекс), воронка — один запрос с `FILTER` на профили.
   - `relevance_service.py` — движок отбора `match_profile` (исключения → слова → ОКПД2),
     `tokenize`/`tender_text` (title + customer_name + procurement_method), отметка
     `tenders.passed_relevance_filter` общими профилями, `backfill`.
@@ -51,7 +54,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0140_tenderplan_history_rerun`), докстринг миграции объясняет «зачем».
+  (последняя — `0141_tenders_search_keys`), докстринг миграции объясняет «зачем».
 - Учёт токенов ИИ — `ai_usage_service` (пишут клиенты моделей), окно контекста моделей —
   `ai_provider_service.get_model_limits`/`input_budget_chars`; см. раздел 52 ARCHITECTURE.md.
 - Центр уведомлений в шапке — `GET /activity` (`activity_service`, задания планировщика —

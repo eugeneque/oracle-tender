@@ -25,7 +25,7 @@ from decimal import Decimal
 from typing import Callable
 
 from loguru import logger
-from sqlalchemy import Date, String, and_, case, cast, func, or_, select, true
+from sqlalchemy import Date, String, and_, case, cast, func, or_, select, true, union_all
 from sqlalchemy.orm import Session, aliased
 
 from app.adapters.base import PollError, TenderSummary
@@ -410,7 +410,7 @@ def poll_source(
         if history_from is None:
             outcome = adapter.list_new_tenders(since=source.last_polled_at)
         else:
-            outcome = list_history(history_from, on_step=on_step)
+            outcome = list_history(history_from, since=source.last_polled_at, on_step=on_step)
     except Exception as exc:  # noqa: BLE001 - изоляция сбоя одного источника (раздел 5.1, 5.9 ТЗ)
         logger.exception(f"Опрос источника {source.key} завершился ошибкой")
         log_action(
@@ -815,37 +815,60 @@ def _all_feeds_representatives(prefer=None):
         (Source.type == SourceType.TENDERPLAN.value, 2),
         else_=0,
     )
-    passes = () if prefer is None else (case((prefer, 0), else_=1),)
-    order = (Tender.relevance_marked_at.is_(None), *passes, feed_rank, Tender.created_at, Tender.id)
+    passes = () if prefer is None else (case((prefer, 0), else_=1).label("passes"),)
+    order = (
+        Tender.relevance_marked_at.is_(None).label("unmarked"),
+        *passes,
+        feed_rank.label("feed_rank"),
+        Tender.created_at.label("created_at"),
+    )
     by_number = (
         select(
             Tender.id.label("id"),
+            Tender.source_id.label("source_id"),
+            # 64-битный хеш вместо самого ключа (~200 символов): строка набора узкая, и
+            # сортировки второй ступени не уходят на диск. Совпадение хешей у разных ключей
+            # при сотнях тысяч закупок — порядка 1e-10.
+            func.hashtextextended(_twin_key(), 0).label("twin_key"),
+            *order,
             func.row_number()
             .over(
                 partition_by=func.coalesce(Tender.registry_number, cast(Tender.id, String)),
-                order_by=order,
+                order_by=(*order, Tender.id),
             )
             .label("rn"),
         )
         .join(Source, Source.id == Tender.source_id)
-        .subquery()
     )
-    twin_key = _twin_key()
+    if prefer is not None:
+        # Скорость (09.12.2026, раздел 175): представителя ищем только среди записей, которые
+        # могут им стать и попасть в выдачу, — отвечающих фильтру и отмеченных человеком.
+        # Остальные ничего не меняют: запись, не отвечающая фильтру и без отметки, стоит в
+        # порядке после любой отвечающей и любой отмеченной — представителем (и победителем
+        # второй ступени) она становится, только когда в группе нет ни тех, ни других, а тогда
+        # группа в выдачу не попадает всё равно. Раньше окно шло по всей таблице на каждый
+        # подсчёт, и воронка (~20 подсчётов) на 21 тыс. закупок считалась 10 с.
+        by_number = by_number.where(or_(prefer, Tender.relevance_marked_at.is_not(None)))
+    by_number = by_number.cte("by_number")
+    # Вторая ступень — по тем же строкам первой, без повторного чтения таблицы: порядок
+    # записей уже посчитан там же (столбцы `unmarked`, `passes`, `feed_rank`, `created_at`).
+    # Окно — только по записям с ключом перепубликации; остальные представители проходят
+    # сразу (у большинства закупок номер ЕИС, ключа нет — сортировать их незачем).
+    stage_order = [by_number.c[column.name] for column in order] + [by_number.c.id]
     by_twin = (
         select(
-            Tender.id.label("id"),
-            Tender.source_id.label("source_id"),
-            twin_key.label("twin_key"),
-            func.first_value(Tender.source_id)
-            .over(partition_by=twin_key, order_by=order)
+            by_number.c.id,
+            by_number.c.source_id,
+            func.first_value(by_number.c.source_id)
+            .over(partition_by=by_number.c.twin_key, order_by=stage_order)
             .label("winner_source_id"),
         )
-        .join(Source, Source.id == Tender.source_id)
-        .join(by_number, and_(by_number.c.id == Tender.id, by_number.c.rn == 1))
+        .where(by_number.c.rn == 1, by_number.c.twin_key.is_not(None))
         .subquery()
     )
-    return select(by_twin.c.id).where(
-        or_(by_twin.c.twin_key.is_(None), by_twin.c.source_id == by_twin.c.winner_source_id)
+    return union_all(
+        select(by_number.c.id).where(by_number.c.rn == 1, by_number.c.twin_key.is_(None)),
+        select(by_twin.c.id).where(by_twin.c.source_id == by_twin.c.winner_source_id),
     )
 
 
@@ -868,7 +891,17 @@ def _twin_key(model=Tender):
     публикации — по ним и сводим. День обязателен: тот же заказчик повторяет закупку с тем
     же наименованием, и без даты прошлогодняя спряталась бы за свежей.
     У записи с номером ЕИС ключа нет (`NULL`): её дубли надёжно ловит сам номер, а две
-    закупки с разными номерами ЕИС — заведомо разные, как бы ни совпадали названия."""
+    закупки с разными номерами ЕИС — заведомо разные, как бы ни совпадали названия.
+
+    С 09.12.2026 (раздел 175) ключ хранится в `tenders.twin_key` — его пишет триггер
+    (миграция `0141_tenders_search_keys`) по выражению `_twin_key_expression`."""
+
+    return model.twin_key
+
+
+def _twin_key_expression(model=Tender):
+    """Ключ перепубликации, вычисленный выражением, — то же, что делает триггер
+    `tenders_derived_keys`; держится для сверки в тестах (`test_stored_keys_match_expressions`)."""
 
     title = _folded_key(model.title)
     customer = _folded_key(model.customer_name)
@@ -1012,32 +1045,39 @@ def search_word_condition(word: str):
     (223-ФЗ, «запрос котировок»), ОКПД2, регионы заказчика и поставки, площадка. Документация и
     разделы «Дополнительно» сюда не входят — по ним поиск нашёл бы почти всё.
 
-    Регион и площадка — через `IN (подзапрос)`, а не названием в общей строке: подзапрос по
-    справочнику выполняется один раз, а коррелированный — на каждую закупку (в 3,5 раза дольше
-    на 21 тыс. закупок)."""
+    Регион и площадка были веткой `IN (подзапрос)` (коррелированный подзапрос на каждую
+    закупку шёл в 3,5 раза дольше); с 09.12.2026 их названия — в общей хранимой строке."""
+
+    # 09.12.2026, раздел 175: все поля, включая названия регионов и площадки, — в хранимой
+    # строке `tenders.search_text` под триграммным индексом. Раньше регион и площадка были
+    # отдельными ветками OR с подзапросами, и Postgres перебирал всю таблицу (4–5 с на 215 тыс.).
+    return Tender.search_text.ilike(f"%{word}%")
+
+
+def _search_text_expression(model=Tender):
+    """Строка поиска, вычисленная выражением, — то же, что пишет триггер
+    `tenders_derived_keys` в `tenders.search_text`; для сверки в тестах."""
 
     from app.models.region import Region
 
-    pattern = f"%{word}%"
-    haystack = _folded(
+    def region_name(code):
+        return select(Region.name).where(Region.code == code).scalar_subquery()
+
+    return _folded(
         func.concat_ws(
             " ",
-            Tender.title,
-            Tender.customer_name,
-            Tender.customer_inn,
-            Tender.organizer_name,
-            Tender.procurement_method,
-            Tender.external_id,
-            Tender.registry_number,
-            Tender.okpd2_code,
+            model.title,
+            model.customer_name,
+            model.customer_inn,
+            model.organizer_name,
+            model.procurement_method,
+            model.external_id,
+            model.registry_number,
+            model.okpd2_code,
+            region_name(model.region_organizer_code),
+            region_name(model.region_delivery_code),
+            select(Source.name).where(Source.id == model.source_id).scalar_subquery(),
         )
-    )
-    regions = select(Region.code).where(_folded(Region.name).ilike(pattern))
-    return or_(
-        haystack.ilike(pattern),
-        Tender.region_organizer_code.in_(regions),
-        Tender.region_delivery_code.in_(regions),
-        Tender.source_id.in_(select(Source.id).where(_folded(Source.name).ilike(pattern))),
     )
 
 
@@ -1304,6 +1344,10 @@ def _ordering_keys(sort_by: str, descending: bool):
         keys.append(has_winner_expression().desc())
     keys.append(_ordering(sort_by, descending))
     keys.append(Tender.created_at.desc())
+    # Последний ключ — `id` (09.12.2026, раздел 175): записи с одинаковыми датой и временем
+    # создания (пачка сбора) шли в случайном порядке — от запроса к запросу по-разному, и при
+    # листании страниц одна закупка могла попасть на две страницы, а соседняя — ни на одну.
+    keys.append(Tender.id)
     return keys
 
 
@@ -1408,14 +1452,6 @@ def _profile_matched(scope: ProfileScope):
     )
 
 
-def _count_where(db: Session, base: TenderFilters, *extra) -> int:
-    query = select(func.count()).select_from(Tender)
-    conditions = _build_conditions(base) + list(extra)
-    if conditions:
-        query = query.where(and_(*conditions))
-    return db.scalar(query) or 0
-
-
 def selection_funnel(db: Session, filters: TenderFilters) -> dict:
     """Путь закупок от сбора до списка — с числом на каждом слое (05.10.2026).
 
@@ -1428,34 +1464,38 @@ def selection_funnel(db: Session, filters: TenderFilters) -> dict:
     from dataclasses import replace
 
     base = TenderFilters(feed=filters.feed, bookmarked_by_user_id=filters.bookmarked_by_user_id)
-    collected = count_tenders(db, filters=base)
-
     profiles_layer = replace(
         base,
         relevance_profiles=filters.relevance_profiles,
         relevance_profiles_mode=filters.relevance_profiles_mode,
         relevance_profiles_strict=filters.relevance_profiles_strict,
     )
-    after_profiles = (
-        count_tenders(db, filters=profiles_layer) if filters.relevance_profiles else collected
-    )
-    per_profile = []
-    for scope in filters.relevance_profiles:
-        in_scope = _count_where(db, base, _profile_applies(scope))
-        per_profile.append(
-            {
-                "profile_id": scope.profile_id,
-                "in_scope": in_scope,
-                "matched": _count_where(db, base, _profile_applies(scope), _profile_matched(scope))
-                if in_scope
-                else 0,
-            }
-        )
-    untouched = 0
-    if filters.relevance_profiles and any(s.source_ids is not None for s in filters.relevance_profiles):
-        untouched = _count_where(
-            db, base, and_(*(~_profile_applies(s) for s in filters.relevance_profiles))
-        )
+
+    # «Собрано», охват и отбор каждого профиля, «не тронуто профилями» — один проход по
+    # собранному (09.12.2026, раздел 175): условия профиля накладываются поверх того же
+    # набора, поэтому всё это — счётчики с FILTER одного запроса. Раньше было по два запроса
+    # на профиль, и каждый заново склеивал канал «Все»: 9 общих профилей — 20 проходов.
+    scopes = list(filters.relevance_profiles)
+    checks_untouched = bool(scopes) and any(s.source_ids is not None for s in scopes)
+    counters = [func.count()]
+    for scope in scopes:
+        counters.append(func.count().filter(_profile_applies(scope)))
+        counters.append(func.count().filter(and_(_profile_applies(scope), _profile_matched(scope))))
+    if checks_untouched:
+        counters.append(func.count().filter(and_(*(~_profile_applies(s) for s in scopes))))
+    query = select(*counters).select_from(Tender)
+    base_conditions = _build_conditions(base)
+    if base_conditions:
+        query = query.where(and_(*base_conditions))
+    row = db.execute(query).one()
+    collected = row[0]
+    per_profile = [
+        {"profile_id": scope.profile_id, "in_scope": row[1 + 2 * i], "matched": row[2 + 2 * i]}
+        for i, scope in enumerate(scopes)
+    ]
+    untouched = row[-1] if checks_untouched else 0
+
+    after_profiles = count_tenders(db, filters=profiles_layer) if scopes else collected
 
     ai_layer = replace(profiles_layer, hide_ai_rejected=filters.hide_ai_rejected)
     after_ai = count_tenders(db, filters=ai_layer) if filters.hide_ai_rejected else after_profiles

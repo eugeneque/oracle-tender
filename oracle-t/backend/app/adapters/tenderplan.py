@@ -76,6 +76,8 @@ FIRST_POLL_DAYS = 30
 # Поиск отдаёт не больше 10 000 закупок на запрос — 200 страниц по 50 (проверено 09.12.2026).
 SEARCH_PAGE_LIMIT = 200
 SEARCH_RESULT_CAP = 10_000
+# Сколько ключей подряд может не ответить, прежде чем история отложится до следующего опроса.
+HISTORY_MAX_FAILURES_IN_ROW = 2
 # Поля ключа аккаунта, которые понимает поиск (`key` в OpenAPI `/api/search/v2/list`, `additionalProperties:
 # false`): остальное в ключе — служебное (`_id`, `name`, `firmId`, даты) и поиск с ним отвечает ошибкой.
 _SEARCH_KEY_FIELDS = frozenset({
@@ -392,22 +394,28 @@ class TenderplanAdapter(SourceAdapter):
         outcome.tenders = list(seen.values())
         return outcome
 
-    def list_history(self, date_from: date, *, on_step=None) -> PollOutcome:
+    def list_history(
+        self, date_from: date, *, since: datetime | None = None, on_step=None
+    ) -> PollOutcome:
         """Закупки, размещённые с `date_from` по сегодня, — поиском по условиям ключей аккаунта
         (без ключей — по своим словам и ОКПД2), актуальные и архив. `on_step(подпись)` — после
-        каждого ключа и набора, для хода задачи."""
+        каждого ключа и набора, для хода задачи.
 
-        outcome = PollOutcome()
+        Сначала — обычный опрос с `since` (`list_new_tenders`): поиск Тендерплана бывает
+        недоступен часами (09.12.2026: 500 и таймауты даже на маленьком ключе, при живой выдаче
+        по ключам), и пока история не прошла, свежие закупки иначе не собирались бы вовсе."""
+
+        outcome = self.list_new_tenders(since)
         try:
             self._ensure_token()
-        except TenderplanNoTokenError as exc:
-            outcome.errors.append(PollError(None, str(exc)))
-            return outcome
+        except TenderplanNoTokenError:
+            return outcome  # ошибку «нет токена» уже записал обычный опрос
 
         today = datetime.now(timezone.utc)
         earliest = (today - timedelta(days=HISTORY_MAX_DAYS)).date()
         start = datetime.combine(max(date_from, earliest), datetime.min.time(), tzinfo=timezone.utc)
-        seen: dict[str, TenderSummary] = {}
+        seen: dict[str, TenderSummary] = {summary.external_id: summary for summary in outcome.tenders}
+        failures_in_row = 0
         with self._client() as client:
             self._load_dictionaries(client)
             keys = self._account_keys(client)
@@ -419,17 +427,26 @@ class TenderplanAdapter(SourceAdapter):
                 ]
             else:
                 queries = self._queries()
-            for label, key in queries:
-                for result_set in ("actual", "closed"):
-                    try:
-                        self._search_history(client, key, result_set, start, seen, label)
-                    except Exception as exc:  # noqa: BLE001 - сбой одного ключа не обнуляет остальные
-                        outcome.errors.append(
-                            PollError(None, f"Тендерплан, история «{label}» ({result_set}): {exc}")
-                        )
-                    if on_step is not None:
-                        where = "архив" if result_set == "closed" else "актуальные"
-                        on_step(f"«{label[:40]}», {where}")
+            steps = [(label, key, result_set) for label, key in queries for result_set in ("actual", "closed")]
+            for label, key, result_set in steps:
+                if failures_in_row >= HISTORY_MAX_FAILURES_IN_ROW:
+                    # Поиск лёг целиком — не ждать таймаутов по каждому ключу (по 3 попытки
+                    # по минуте); история не засчитается и пройдёт на следующем опросе.
+                    outcome.errors.append(
+                        PollError(None, "Тендерплан: поиск не отвечает — история продолжится на следующем опросе")
+                    )
+                    break
+                try:
+                    self._search_history(client, key, result_set, start, seen, label)
+                    failures_in_row = 0
+                except Exception as exc:  # noqa: BLE001 - сбой одного ключа не обнуляет остальные
+                    failures_in_row += 1
+                    outcome.errors.append(
+                        PollError(None, f"Тендерплан, история «{label}» ({result_set}): {exc}")
+                    )
+                if on_step is not None:
+                    where = "архив" if result_set == "closed" else "актуальные"
+                    on_step(f"«{label[:40]}», {where}")
 
         outcome.tenders = list(seen.values())
         return outcome
@@ -473,13 +490,20 @@ class TenderplanAdapter(SourceAdapter):
         Иначе узнавали бы это, пролистав все 200: на большом ключе («Высоковольтное
         оборудование», архив) страница отвечает до 25 с, то есть ~80 минут впустую (09.12.2026)."""
 
-        data = self._request(
-            client,
-            "POST",
-            "/api/search/v2/list",
-            params={"set": result_set, "page": SEARCH_PAGE_LIMIT - 1, "submissionStartDateTime": -1},
-            json={"key": key},
-        )
+        try:
+            data = self._request(
+                client,
+                "POST",
+                "/api/search/v2/list",
+                params={"set": result_set, "page": SEARCH_PAGE_LIMIT - 1, "submissionStartDateTime": -1},
+                json={"key": key},
+            )
+        except Exception as exc:  # noqa: BLE001 - глубокая страница большого ключа не отвечает
+            # Живой прогон 09.12.2026: 200-я страница архива «Высоковольтного оборудования»
+            # трижды не уложилась в 60 с. Такой ключ заведомо большой — идём по регионам, где
+            # поиск отвечает за доли секунды, а не роняем историю (её повторяли бы каждый опрос).
+            logger.warning(f"Тендерплан: последняя страница поиска не ответила ({exc}) — по регионам")
+            return True
         items = (data or {}).get("tenders") or []
         if not items:
             return False
