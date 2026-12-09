@@ -1,19 +1,11 @@
-import { Check, ChevronDown, HelpCircle, Info } from "lucide-react";
+import { HelpCircle, Info } from "lucide-react";
 import { forwardRef } from "react";
 import type { InputHTMLAttributes, ReactNode } from "react";
-import {
-  Button as AriaButton,
-  Checkbox as AriaCheckbox,
-  ListBox,
-  ListBoxItem,
-  Popover,
-  Select as AriaSelect,
-  SelectValue,
-  Tooltip,
-  TooltipTrigger,
-} from "react-aria-components";
+import { Button as AriaButton, Tooltip, TooltipTrigger } from "react-aria-components";
 import type { Key } from "react-aria-components";
 
+import { Checkbox as BoardCheckbox } from "@/components/base/checkbox/checkbox";
+import { Select as BoardSelect, SelectItem } from "@/components/base/select/select";
 import { cx } from "./cx";
 
 /**
@@ -70,7 +62,21 @@ export interface SelectOption<T extends string> {
   hint?: ReactNode;
 }
 
-/** Выпадающий список BoardUI (Select): своя панель вместо системной — одинаково в обеих темах. */
+/**
+ * Появление всплывающей панели — как `MENU_POPOVER_SURFACE` BoardUI (09.12.2026): 150 мс, прозрачность,
+ * масштаб 95 % и размытие 2 px на входе и выходе, растёт от края у кнопки.
+ */
+export const POPOVER_MOTION =
+  "transition duration-150 ease-out data-[entering]:opacity-0 data-[entering]:scale-95 data-[entering]:blur-[2px] " +
+  "data-[exiting]:opacity-0 data-[exiting]:scale-95 data-[exiting]:blur-[2px] " +
+  "data-[placement=bottom]:origin-top-left data-[placement=top]:origin-bottom-left";
+
+/**
+ * Выпадающий список — `Select` BoardUI 1:1 (`src/boardui`, раздел 179): кнопка с рамкой и тенью xs, стрелка
+ * разворачивается, панель меню BoardUI (150 мс: прозрачность, масштаб, размытие), выбранная строка — фоном,
+ * длинный список прокручивается под размытием сверху и открывается на выбранной строке. Здесь — только
+ * перевод нашего вида `options` в `SelectItem`.
+ */
 export function Select<T extends string>({
   value,
   onChange,
@@ -93,56 +99,36 @@ export function Select<T extends string>({
   isDisabled?: boolean;
 }) {
   return (
-    <AriaSelect
+    <BoardSelect
       value={value as Key | null}
       onChange={(key) => key !== null && onChange(String(key) as T)}
       aria-label={label ? undefined : ariaLabel}
+      label={label}
       placeholder={placeholder}
       isDisabled={isDisabled}
-      className={cx("flex min-w-0 flex-col gap-1.5", className)}
+      size={size}
+      className={cx("min-w-0", className)}
+      triggerClassName="[&_[data-placeholder]]:text-text-tertiary"
     >
-      {label && <span className="text-[13px] font-medium text-zinc-300">{label}</span>}
-      <AriaButton className={cx(CONTROL, CONTROL_SIZE[size], "flex items-center justify-between gap-2 text-left data-[focus-visible]:border-indigo-400/60")}>
-        <SelectValue className="truncate data-[placeholder]:text-zinc-500" />
-        <ChevronDown size={14} className="shrink-0 text-zinc-500" aria-hidden />
-      </AriaButton>
-      <Popover
-        offset={4}
-        className="min-w-[var(--trigger-width)] overflow-auto rounded-xl border border-white/10 bg-zinc-900 p-1 shadow-xl outline-none"
-      >
-        <ListBox className="max-h-72 outline-none">
-          {options.map((option) => (
-            <ListBoxItem
-              key={option.id}
-              id={option.id}
-              textValue={option.text ?? (typeof option.label === "string" ? option.label : option.id)}
-              className={({ isFocused, isSelected }) =>
-                cx(
-                  "flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] outline-none",
-                  isFocused ? "bg-white/[0.06] text-white" : "text-zinc-300",
-                  isSelected && "font-medium text-white",
-                )
-              }
-            >
-              {({ isSelected }) => (
-                <>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate">{option.label}</span>
-                    {option.hint && <span className="block truncate text-xs text-zinc-500">{option.hint}</span>}
-                  </span>
-                  {isSelected && <Check size={14} className="shrink-0 text-indigo-300" aria-hidden />}
-                </>
-              )}
-            </ListBoxItem>
-          ))}
-        </ListBox>
-      </Popover>
-    </AriaSelect>
+      {options.map((option) => (
+        <SelectItem key={option.id} id={option.id} textValue={option.text ?? (typeof option.label === "string" ? option.label : option.id)}>
+          {option.hint ? (
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{option.label}</span>
+              <span className="truncate text-caption-1-regular text-text-secondary">{option.hint}</span>
+            </span>
+          ) : (
+            option.label
+          )}
+        </SelectItem>
+      ))}
+    </BoardSelect>
   );
 }
 
 /**
- * Флажок BoardUI: квадрат 16 px с галочкой, подпись справа; вся строка нажимается.
+ * Флажок — `Checkbox` BoardUI 1:1: градиент акцента с внутренним бликом, светлее при наведении, галочка
+ * прорисовывается штрихом за 200 мс. Подпись — их Body 1/Medium; свою можно передать детьми.
  *
  * `relative` на подписи обязателен (08.12.2026): react-aria прячет настоящий `<input>` с `position: absolute`.
  * Без позиционированного предка он вставал туда, где была бы строка без прокрутки таблицы, — далеко под
@@ -157,6 +143,7 @@ export function Checkbox({
   children,
   ariaLabel,
   className,
+  size = "md",
 }: {
   isSelected: boolean;
   onChange: (selected: boolean) => void;
@@ -165,31 +152,20 @@ export function Checkbox({
   children?: ReactNode;
   ariaLabel?: string;
   className?: string;
+  size?: "sm" | "md";
 }) {
   return (
-    <AriaCheckbox
+    <BoardCheckbox
       isSelected={isSelected}
       onChange={onChange}
       isIndeterminate={isIndeterminate}
       isDisabled={isDisabled}
       aria-label={ariaLabel}
-      className={cx("group relative inline-flex cursor-pointer items-center gap-2 text-[13px] text-zinc-300 outline-none data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50", className)}
+      size={size}
+      className={cx("relative outline-none", isDisabled && "opacity-50", className)}
     >
-      {({ isSelected: on, isIndeterminate: mixed }) => (
-        <>
-          <span
-            className={cx(
-              "flex h-4 w-4 shrink-0 items-center justify-center rounded-[5px] border transition-colors",
-              "group-data-[focus-visible]:ring-2 group-data-[focus-visible]:ring-indigo-400/70",
-              on || mixed ? "border-indigo-500 bg-indigo-500 text-snow" : "border-white/20 bg-white/[0.03] group-hover:border-white/30",
-            )}
-          >
-            {mixed ? <span className="h-0.5 w-2 rounded bg-current" /> : on && <Check size={12} strokeWidth={3} aria-hidden />}
-          </span>
-          {children}
-        </>
-      )}
-    </AriaCheckbox>
+      {children}
+    </BoardCheckbox>
   );
 }
 

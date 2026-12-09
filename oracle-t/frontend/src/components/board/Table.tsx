@@ -1,6 +1,6 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from "react";
 
+import { Pagination as BoardPagination } from "@/components/base/pagination/pagination";
 import { Button } from "./Button";
 import { cx } from "./cx";
 
@@ -67,7 +67,12 @@ export function Td({ className, align = "left", ...props }: TdHTMLAttributes<HTM
   );
 }
 
-/** Страницы под таблицей: «1–50 из 7 883» слева, переключение справа. */
+/**
+ * Страницы — `Pagination` BoardUI 1:1 (`src/boardui`, раздел 179): «Назад»/«Вперёд» с подписями, номера,
+ * текущая — на плашке; в узкой колонке подписи и соседи прячутся сами. Над ними — «1–50 из 7 883»: этого
+ * в оригинале нет, а у нас это единственное место, где видна величина выборки. У нас страницы с 0, у
+ * BoardUI — с 1: переводим на входе и выходе.
+ */
 export function Pagination({
   page,
   pageSize,
@@ -83,43 +88,12 @@ export function Pagination({
   const from = total === 0 ? 0 : page * pageSize + 1;
   const to = Math.min(total, (page + 1) * pageSize);
   const fmt = (n: number) => n.toLocaleString("ru-RU");
-  // Номера как в BoardUI: первая, последняя и соседи текущей, пропуски — «…».
-  const numbers: (number | "gap")[] = [];
-  for (let i = 0; i < pages; i++) {
-    if (i === 0 || i === pages - 1 || Math.abs(i - page) <= 1) numbers.push(i);
-    else if (numbers[numbers.length - 1] !== "gap") numbers.push("gap");
-  }
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-[13px] text-zinc-500">
-      <span className="tabular-nums">
+    <div className="flex flex-col gap-2 pt-3">
+      <span className="text-body-2-regular tabular-nums text-text-tertiary">
         {fmt(from)}–{fmt(to)} из {fmt(total)}
       </span>
-      {pages > 1 && (
-        <nav className="flex items-center gap-1" aria-label="Страницы">
-          <Button size="sm" variant="ghost" iconOnly icon={ChevronLeft} disabled={page === 0} onClick={() => onPage(page - 1)} aria-label="Предыдущая страница" />
-          {numbers.map((n, index) =>
-            n === "gap" ? (
-              <span key={`gap-${index}`} className="w-6 text-center text-zinc-600">
-                …
-              </span>
-            ) : (
-              <button
-                key={n}
-                type="button"
-                onClick={() => onPage(n)}
-                aria-current={n === page ? "page" : undefined}
-                className={cx(
-                  "h-8 min-w-[2rem] rounded-lg px-2 tabular-nums transition-colors",
-                  n === page ? "bg-white/[0.08] font-medium text-white" : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200",
-                )}
-              >
-                {n + 1}
-              </button>
-            ),
-          )}
-          <Button size="sm" variant="ghost" iconOnly icon={ChevronRight} disabled={page >= pages - 1} onClick={() => onPage(page + 1)} aria-label="Следующая страница" />
-        </nav>
-      )}
+      {pages > 1 && <BoardPagination page={page + 1} totalPages={pages} onChange={(next) => onPage(next - 1)} />}
     </div>
   );
 }

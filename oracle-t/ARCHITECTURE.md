@@ -8150,3 +8150,35 @@ contextvars (пользователь, задача, модель). Подска
   `FeedbackHost` перенесён из «Рынка ПУ» в `AppLayout` — один на приложение. Даты кнопкой, не
   `<label>`-обёрткой `Field`: щелчок по подписи нажимал кнопку календаря второй раз.
 - Зависимость `@internationalized/date` объявлена явно (раньше приходила транзитивно с react-aria).
+
+## 179. Компоненты BoardUI — исходниками, а не похожими копиями (09.12.2026)
+
+Замечание заказчика к разделу 178: «зачем перерисовывать, если полез в репозиторий?» Прежние `components/board/*`
+были написаны «по мотивам» BoardUI (раздел 162) — похожие цвета и раскладка, но без их анимаций, теней и
+мелочей поведения. Теперь девять компонентов из списка заказчика взяты из исходников BoardUI (MIT) дословно.
+
+- **`src/boardui/`** — их файлы со своими импортами `@/…` (псевдоним в `vite.config.ts` и `tsconfig.app.json`):
+  checkbox, select, segmented-control, search-field, pagination, toast (+ notification), breadcrumb,
+  date-picker (date-range-picker, date-calendar) и то, от чего они зависят (button,
+  close-button, input, menu-styles, scroll-fade, template-copy, `cx` на tailwind-merge). Правки под
+  React 18 / Vite / Tailwind 3 — семь мелких правок, список с причинами — `src/boardui/PORTING.md`. Обновить из
+  оригинала = скопировать поверх и повторить их. Lint их не проверяет (правила у них — Next.js).
+- **Тема — `frontend/boardui.tailwind.js`.** BoardUI написан на Tailwind 4 (`@theme` в CSS), у нас Tailwind 3,
+  поэтому их `styles/theme.css` и `styles/typography.css` не подключаются, а читаются при загрузке конфига:
+  семантические цвета (`bg-background-primary-default`, `text-text-secondary`…), шкала шрифтов
+  (`text-body-medium` = размер + межстрочный + насыщенность), радиусы, тени, z-слои; переменные — тёмные на
+  `:root`, светлые на `:root[data-theme="light"]` (как вся тема Sova). Акцент BoardUI переведён на синий Sova
+  (#185DF1). Утилиты, которых нет в Tailwind 3 (`ease`, `bg-linear-to-b`, `min-w-(--trigger-width)`,
+  `button-press-motion`, градиенты кнопок, `animate-check-draw`), добавляет плагин оттуда же.
+  Подвох: `@keyframes` из `theme.keyframes` Tailwind 3 выводит только вместе с `animate-*` из темы —
+  кадры галочки поэтому кладутся через `addBase`, иначе галочка не прорисовывалась.
+- **Обёртки с прежним API** (`components/board/Field.tsx` Select/Checkbox, `Segmented`, `SearchField`,
+  `Breadcrumbs`, `Table.tsx` Pagination, `Feedback.tsx` toast, `DatePicker.tsx` DateRangePicker) —
+  только перевод наших пропсов (страницы с 0, ISO-строки дат, `options`), вызовы по приложению не менялись.
+  Сверх оригинала: «1–50 из N» над страницами, крестик сброса периода рядом с кнопкой календаря, пресеты
+  периода «вперёд» для срока подачи (проп `presets` — единственная функциональная правка их файла).
+- **Русский текст** — их же `TemplateCopyProvider` (`components/board/BoardCopy.tsx`, в `main.tsx`):
+  «Cancel/Apply», пресеты, «N days selected» → «Выбрано: N дней», «Previous/Next»; месяцы и дни недели —
+  `I18nProvider locale="ru-RU"`. Незнакомые строки (наши, уже русские) проходят как есть.
+- **Тосты** — `Toaster` BoardUI в `FeedbackHost` (внизу справа, до трёх, полоса отсчёта, пауза при наведении,
+  ошибки висят 9 с). `toast(text, tone)` по приложению прежний.

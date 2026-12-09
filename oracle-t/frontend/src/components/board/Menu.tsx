@@ -3,6 +3,7 @@ import type { LucideIcon } from "lucide-react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover } from "react-aria-components";
 
 import { cx } from "./cx";
+import { POPOVER_MOTION } from "./Field";
 
 /**
  * Меню действий строки BoardUI (Row Actions): «⋯» справа в строке таблицы, пункты — во всплывающем списке.
@@ -36,7 +37,7 @@ export function RowMenu({ items, label = "Действия", alwaysVisible }: { 
       <Popover
         placement="bottom end"
         offset={4}
-        className="min-w-44 rounded-xl border border-white/10 bg-zinc-900 p-1 shadow-xl outline-none"
+        className={cx("min-w-44 rounded-xl border border-white/10 bg-zinc-900 p-1 shadow-xl outline-none", POPOVER_MOTION, "data-[placement=bottom]:origin-top-right")}
       >
         <Menu
           className="outline-none"

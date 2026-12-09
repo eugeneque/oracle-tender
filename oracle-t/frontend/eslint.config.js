@@ -7,7 +7,8 @@ import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "*.config.js"] },
+  // src/boardui — дословный перенос BoardUI (раздел 179): правила у них свои (Next.js), правим только по необходимости.
+  { ignores: ["dist", "node_modules", "*.config.js", "boardui.tailwind.js", "src/boardui"] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ["**/*.{ts,tsx}"],

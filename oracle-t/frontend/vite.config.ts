@@ -5,9 +5,22 @@ import { defineConfig } from "vite";
 // транзитивно, а чистый `npm install` на сервере (update.sh, 14.10.2026) его не ставит —
 // и `tsc -b` падал на TS2580. Нам нужен один `process.env`, тащить ради него пакет незачем.
 declare const process: { env: Record<string, string | undefined> };
+// То же для псевдонима `@/` ниже: `URL` и `import.meta.url` описаны в lib.dom/@types/node, ни того ни другого
+// у конфига нет, а в Node оба есть.
+declare const URL: new (url: string, base: string) => { pathname: string };
+declare global {
+  interface ImportMeta {
+    url: string;
+  }
+}
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    // Исходники BoardUI (src/boardui, раздел 179) перенесены с их собственными импортами `@/…` —
+    // псевдоним держит их дословными, чтобы обновление из оригинала было простым копированием.
+    alias: [{ find: /^@\//, replacement: new URL("./src/boardui/", import.meta.url).pathname }],
+  },
   server: {
     port: 5173,
     // Без strictPort Vite при занятом 5173 молча уезжает на 5174, 5175 и дальше. Выглядит

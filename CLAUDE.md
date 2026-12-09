@@ -137,6 +137,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   Segmented, Chip, Card/StatCard/Banner, SearchField, Field (Input/Select/Checkbox/InfoTip), Table (+Pagination,
   SelectionBar), Feedback (`toast`, `confirmAction`); на них — весь раздел «Аналитика» (разделы 162–163):
   таблица для выбора, правка — в боковой панели. Окно поверх `Drawer` — только `board/Modal` (react-aria держит фокус).
+  Checkbox, Select, Segmented, SearchField, Breadcrumbs, Pagination, toast, DateRangePicker — тонкие обёртки над
+  исходниками BoardUI в `src/boardui/` (дословно, импорты `@/…`; правки — `src/boardui/PORTING.md`); их тема
+  Tailwind 4 переводится в Tailwind 3 в `frontend/boardui.tailwind.js`, русский текст — `board/BoardCopy.tsx`; раздел 179.
 
 ## Отбор тендеров (частый источник багов)
 

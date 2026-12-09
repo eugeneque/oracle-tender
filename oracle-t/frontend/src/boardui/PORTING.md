@@ -1,0 +1,21 @@
+# BoardUI в Sova — что изменено при переносе
+
+Исходники BoardUI (MIT, `LICENSE`) лежат здесь дословно, со своими импортами `@/…`
+(псевдоним — `vite.config.ts`, `tsconfig.app.json`). Обновление из оригинала — копирование
+файлов поверх и повтор правок ниже. Тема (`styles/theme.css`, `styles/typography.css`) не
+подключается как CSS: её читает `boardui.tailwind.js` и отдаёт Tailwind 3 (раздел 179
+ARCHITECTURE.md). Наши обёртки с прежним API — `src/components/board/*`.
+
+Правки (оригинал — React 19 + Next.js + Tailwind 4, у нас React 18 + Vite + Tailwind 3):
+
+| Файл | Правка | Почему |
+|---|---|---|
+| `breadcrumb/breadcrumb.tsx` | `next/link` → `Link` из `react-router-dom` | нет Next.js |
+| `segmented-control/segmented-control.tsx` | `useRef<HTMLDivElement \| null>` | в React 18 `RefObject` только для чтения |
+| `input/input.tsx` | `InputBase` обёрнут в `forwardRef` | в React 18 `ref` не доходит до функции как проп |
+| `search-field/search-field.tsx` | `transition-[opacity,scale…]` → `transition-[opacity,transform…]` | в Tailwind 3 `scale-*` — свойство `transform` |
+| `buttons/button.tsx`, `checkbox/checkbox-glyph.tsx` | `rounded-sm` → `rounded-[4px]` | `rounded-sm` в Tailwind 3 — 2 px, в 4 — 4 px |
+| `date-picker/date-range-picker.tsx` | проп `presets` (по умолчанию — их пресеты) | у срока подачи заявок периоды «вперёд» |
+| `foundations/template-copy/template-copy.tsx` | массив детей после перевода — через `Children.toArray` | React 18 требует ключей |
+
+Перевод подписей — без правки файлов: `TemplateCopyProvider` в `components/board/BoardCopy.tsx`.

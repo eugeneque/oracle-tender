@@ -1,9 +1,9 @@
-import { AlertTriangle, CheckCircle2, X, XCircle } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 
 import { Button } from "./Button";
-import { cx } from "./cx";
+import { Toaster, toast as boardToast } from "@/components/base/toast/toast";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "./Modal";
 
 /**
@@ -17,36 +17,18 @@ import { Modal, ModalBody, ModalFooter, ModalHeader } from "./Modal";
 // ── Toast ─────────────────────────────────────────────────────────────────────────────
 
 export type ToastTone = "success" | "error" | "info";
-interface ToastItem {
-  id: number;
-  tone: ToastTone;
-  text: ReactNode;
-}
 
-let toasts: ToastItem[] = [];
-let nextId = 1;
-const toastListeners = new Set<() => void>();
-const emitToasts = () => toastListeners.forEach((listener) => listener());
-
+/**
+ * Сообщение — `toast` BoardUI 1:1 (`src/boardui`, раздел 179): карточка со значком статуса и полосой
+ * обратного отсчёта, въезжает пружиной, при наведении отсчёт замирает, стопка — не больше трёх. Ошибку
+ * держим дольше: её надо успеть прочитать.
+ */
 export function toast(text: ReactNode, tone: ToastTone = "success"): void {
-  const id = nextId++;
-  toasts = [...toasts.slice(-3), { id, tone, text }];
-  emitToasts();
-  // Ошибку держим дольше: её надо успеть прочитать.
-  window.setTimeout(() => dismissToast(id), tone === "error" ? 9000 : 4500);
+  const duration = tone === "error" ? 9000 : 5000;
+  if (tone === "error") boardToast.error(text, { duration });
+  else if (tone === "info") boardToast.info(text, { duration });
+  else boardToast.success(text, { duration });
 }
-
-function dismissToast(id: number): void {
-  toasts = toasts.filter((item) => item.id !== id);
-  emitToasts();
-}
-
-const subscribeToasts = (listener: () => void) => {
-  toastListeners.add(listener);
-  return () => {
-    toastListeners.delete(listener);
-  };
-};
 
 // ── Confirm ───────────────────────────────────────────────────────────────────────────
 
@@ -84,11 +66,7 @@ const subscribeConfirm = (listener: () => void) => {
 
 // ── Host ──────────────────────────────────────────────────────────────────────────────
 
-const ICON = { success: CheckCircle2, error: XCircle, info: AlertTriangle } as const;
-const TONE = { success: "text-emerald-300", error: "text-red-300", info: "text-indigo-300" } as const;
-
 export function FeedbackHost() {
-  const items = useSyncExternalStore(subscribeToasts, () => toasts);
   const confirm = useSyncExternalStore(subscribeConfirm, () => confirmState);
   // Окно держим смонтированным, пока идёт анимация закрытия, — текст не пропадает раньше окна.
   const [shown, setShown] = useState<ConfirmOptions | null>(null);
@@ -98,24 +76,7 @@ export function FeedbackHost() {
 
   return (
     <>
-      <div className="pointer-events-none fixed left-1/2 top-4 z-[90] flex w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-2" aria-live="polite">
-        {items.map((item) => {
-          const Icon = ICON[item.tone];
-          return (
-            <div
-              key={item.id}
-              role={item.tone === "error" ? "alert" : "status"}
-              className="pointer-events-auto flex items-start gap-2.5 rounded-xl border border-white/10 bg-zinc-800 px-3.5 py-3 text-[13px] text-zinc-100 shadow-2xl"
-            >
-              <Icon size={16} className={cx("mt-px shrink-0", TONE[item.tone])} aria-hidden />
-              <div className="min-w-0 flex-1 break-words">{item.text}</div>
-              <button type="button" onClick={() => dismissToast(item.id)} className="shrink-0 text-zinc-500 hover:text-zinc-200" aria-label="Скрыть">
-                <X size={14} />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+      <Toaster aria-label="Уведомления" closeLabel="Скрыть уведомление" />
       <Modal isOpen={confirm !== null} onOpenChange={(open) => !open && settleConfirm(false)} size="sm">
         {shown && (
           <>

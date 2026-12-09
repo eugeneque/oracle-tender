@@ -1,6 +1,8 @@
 import defaultColors from "tailwindcss/colors";
 import plugin from "tailwindcss/plugin";
 
+import { boarduiExtend, boarduiPlugin } from "./boardui.tailwind.js";
+
 /*
  * Тёмная и светлая темы (28.09.2026).
  *
@@ -124,10 +126,18 @@ for (const hue of HUES) {
 export default {
   content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
-    colors,
-    extend: {},
+    colors: { ...colors, ...boarduiExtend.colors },
+    // Тема перенесённых компонентов BoardUI (src/boardui, раздел 179) — см. boardui.tailwind.js.
+    extend: {
+      fontSize: boarduiExtend.fontSize,
+      borderRadius: boarduiExtend.borderRadius,
+      boxShadow: boarduiExtend.boxShadow,
+      zIndex: boarduiExtend.zIndex,
+      opacity: boarduiExtend.opacity,
+    },
   },
   plugins: [
+    plugin(boarduiPlugin),
     plugin(({ addBase }) => {
       addBase({
         ":root": { ...darkVars, colorScheme: "dark" },
