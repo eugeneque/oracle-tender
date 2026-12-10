@@ -13,7 +13,11 @@ import { WHATS_NEW_PATH } from "./WhatsNew";
  *
  * С 09.12.2026 — «хлебными крошками» BoardUI (Breadcrumb). На «Тендерах» шапку целиком занимает
  * строка заголовка самой страницы (путь, счётчики, действия), поэтому здесь там ничего не выводится.
+ * С 10.12.2026 так же устроены «Пользователи» (счётчики и «Добавить пользователя» в шапке).
  */
+
+/** Разделы, которые ставят строку заголовка в шапку сами (`PageHeaderPortal`). */
+const OWN_HEADER_PATHS = ["/tenders", "/users"];
 
 const EXTRA_TITLES: Record<string, string> = {
   "/account": "Учётная запись",
@@ -23,7 +27,7 @@ const EXTRA_TITLES: Record<string, string> = {
 
 export function SectionTitle() {
   const { pathname, search } = useLocation();
-  if (pathname.startsWith("/tenders")) return null;
+  if (OWN_HEADER_PATHS.some((path) => pathname.startsWith(path))) return null;
 
   const item = NAV_ITEMS.find((candidate) => !candidate.headerOnly && isNavItemActive(candidate, pathname, search));
   const title = item?.label ?? EXTRA_TITLES[pathname];

@@ -1,9 +1,19 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
+from app.core.config import get_settings
 from app.models.user import UserRole
+
+
+def is_system_username(username: str) -> bool:
+    """Системный администратор — учётная запись, которую система создаёт сама при первом
+    запуске (`BOOTSTRAP_ADMIN_USERNAME` в `.env`). Его пароль живёт в `.env` и сбрасывается
+    `reset_admin.py`; из интерфейса его не меняют (10.12.2026), чтобы `.env` и база не
+    разошлись и доступ «последней надежды» не потерялся."""
+
+    return username == get_settings().bootstrap_admin_username
 
 
 class UserCreate(BaseModel):
@@ -32,6 +42,17 @@ class UserOut(BaseModel):
     avatar_updated_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_system(self) -> bool:
+        return is_system_username(self.username)
+
+
+class UserPasswordChange(BaseModel):
+    """Новый пароль пользователя, который задаёт администратор (10.12.2026)."""
+
+    password: str = Field(min_length=8, max_length=255)
 
 
 class MeOut(UserOut):

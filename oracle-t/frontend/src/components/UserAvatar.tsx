@@ -4,6 +4,8 @@ import { initials, useAvatarUrl } from "../utils/avatar";
 // Хук и инициалы вынесены в `utils/avatar.ts`: Fast Refresh в Vite работает только когда
 // файл экспортирует одни компоненты.
 const SIZE_CLASSES = {
+  // Строка таблицы BoardUI (44 px) — «Пользователи», 10.12.2026.
+  xs: "h-7 w-7 text-[11px]",
   sm: "h-9 w-9 text-xs",
   md: "h-10 w-10 text-sm",
   lg: "h-14 w-14 text-lg",

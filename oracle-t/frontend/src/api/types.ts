@@ -6,6 +6,8 @@ export interface User {
   full_name: string;
   role: UserRole;
   is_active: boolean;
+  /** Системный администратор — создан при первом запуске из `.env`; пароль ему из интерфейса не меняют. */
+  is_system?: boolean;
   /** Когда загружен аватар; `null` — аватара нет. Байты отдаёт `/auth/me/avatar`. */
   avatar_updated_at: string | null;
   /** Личный выбор модели ИИ; `null` — действует системная по умолчанию. Поле есть только

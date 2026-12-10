@@ -1,115 +1,268 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { Ban, CheckCircle2, Plus, Search, Trash2, Users as UsersIcon, X } from "lucide-react";
+import { Ban, CheckCircle2, Eye, EyeOff, KeyRound, Pencil, Trash2, UserPlus, Users as UsersIcon } from "lucide-react";
 
 import { ApiError, api } from "../api/client";
 import type { User, UserRole } from "../api/types";
 import { AppShell } from "../components/AppShell";
-import { PageHeader } from "../components/PageHeader";
 import { UserAvatar } from "../components/UserAvatar";
+import { Breadcrumbs } from "../components/board/Breadcrumbs";
+import { Button } from "../components/board/Button";
+import { Chip, StatusDot } from "../components/board/Chip";
+import { Drawer, DrawerBody, DrawerFooter, DrawerHeader } from "../components/board/Drawer";
+import { confirmAction, toast } from "../components/board/Feedback";
+import { Field, Input, Select } from "../components/board/Field";
+import type { SelectOption } from "../components/board/Field";
+import { RowMenu } from "../components/board/Menu";
+import type { RowMenuItem } from "../components/board/Menu";
+import { SearchField } from "../components/board/SearchField";
+import { Banner, EmptyState } from "../components/board/Surface";
+import { Pagination, TableFrame, Td, Th, THead, Tr } from "../components/board/Table";
+import { NAV_ITEMS } from "../components/nav/navConfig";
+import { PageHeaderPortal } from "../components/nav/PageHeaderSlot";
 import { useAuth } from "../context/useAuth";
 import { ROLE_HINTS, ROLE_LABELS } from "../utils/access";
+import { formatDate, plural } from "../utils/format";
 
+/**
+ * «Пользователи» на BoardUI (10.12.2026) — в одном стиле с «Тендерами»: заголовок и действие в шапке,
+ * поиск над таблицей, таблица BoardUI по 10 строк со страницами. Добавление, правка и смена пароля —
+ * в боковой панели (таблица остаётся перед глазами), действия строки — в меню «⋯» со значками, а не
+ * рядом кнопок в каждой строке.
+ */
+
+const PAGE_SIZE = 10;
 const ROLES: UserRole[] = ["user", "analyst", "admin"];
+// Подсказка роли — под полем, а не в пунктах: `Select` BoardUI показывает выбранный пункт целиком, и
+// с подсказкой кнопка становилась двухэтажной.
+const ROLE_OPTIONS: SelectOption<UserRole>[] = ROLES.map((role) => ({ id: role, label: ROLE_LABELS[role] }));
 
-function RoleOptions() {
+function RoleSelect({ value, onChange, lockedReason }: { value: UserRole; onChange: (role: UserRole) => void; lockedReason?: string }) {
   return (
-    <>
-      {ROLES.map((value) => (
-        <option key={value} className="bg-zinc-900" value={value} title={ROLE_HINTS[value]}>
-          {ROLE_LABELS[value]}
-        </option>
-      ))}
-    </>
+    <div className="flex flex-col gap-1.5">
+      <Select label="Роль" value={value} onChange={onChange} options={ROLE_OPTIONS} isDisabled={Boolean(lockedReason)} />
+      <span className="text-xs text-zinc-500">{lockedReason ?? `Доступ: ${ROLE_HINTS[value]}`}</span>
+    </div>
+  );
+}
+const ROLE_CHIP: Record<UserRole, "purple" | "blue" | "neutral"> = { admin: "purple", analyst: "blue", user: "neutral" };
+
+const errorText = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
+
+type Panel = { kind: "create" } | { kind: "edit"; user: User } | { kind: "password"; user: User } | null;
+
+/** Пароль с кнопкой «показать»: администратор задаёт его за пользователя и должен видеть, что вводит. */
+function PasswordInput({
+  value,
+  onChange,
+  autoFocus,
+  placeholder = "Не меньше 8 символов",
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  autoFocus?: boolean;
+  placeholder?: string;
+}) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <Input
+        type={visible ? "text" : "password"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        minLength={8}
+        required
+        autoFocus={autoFocus}
+        autoComplete="new-password"
+        className="pr-10"
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={visible ? "Скрыть пароль" : "Показать пароль"}
+        className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+      >
+        {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+      </button>
+    </div>
   );
 }
 
-const INPUT_CLASS =
-  "rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500";
-
-/** Подтверждение удаления (замечание 28.10.2026): удаление необратимо и освобождает логин,
- * поэтому не `window.confirm`, а окно с объяснением, что останется в системе. */
-function DeleteUserDialog({
-  user,
-  isDeleting,
-  onCancel,
-  onConfirm,
-}: {
-  user: User;
-  isDeleting: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isDeleting) onCancel();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [isDeleting, onCancel]);
-
+/** Строка «кто это» в шапке панели правки — чтобы не перепутать, чью запись меняешь. */
+function UserBadge({ user }: { user: User }) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
-      onClick={() => !isDeleting && onCancel()}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="delete-user-title"
-        className="w-full max-w-md rounded-xl border border-white/[0.08] bg-zinc-900 p-6 shadow-2xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <h2 id="delete-user-title" className="text-base font-semibold text-zinc-100">
-            Удалить пользователя?
-          </h2>
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isDeleting}
-            className="rounded-md p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-300"
-            aria-label="Закрыть"
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <div className="mb-4 flex items-center gap-3 rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
-          <UserAvatar user={user} size="sm" />
-          <div className="min-w-0">
-            <div className="truncate text-sm text-zinc-100">{user.full_name}</div>
-            <div className="truncate text-xs text-zinc-500">{user.username}</div>
-          </div>
-        </div>
-        <ul className="mb-6 space-y-1.5 text-sm text-zinc-400">
-          <li>• Учётная запись и логин удаляются, войти под ним больше нельзя.</li>
-          <li>• Логин освободится — его можно будет выдать заново.</li>
-          <li>
-            • Журнал, история тендеров и личные профили отбора останутся, но без подписи автора.
-          </li>
-          <li>• Действие нельзя отменить. Чтобы просто закрыть доступ — заблокируйте.</li>
-        </ul>
-        <div className="flex justify-end gap-2 whitespace-nowrap">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={isDeleting}
-            className="rounded-lg border border-white/10 px-3 py-2 text-sm text-zinc-300 hover:bg-white/5"
-          >
-            Отмена
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isDeleting}
-            className="flex items-center gap-1.5 rounded-lg bg-red-500 px-3 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
-          >
-            <Trash2 size={14} />
-            {isDeleting ? "Удаление…" : "Удалить навсегда"}
-          </button>
-        </div>
+    <div className="mb-5 flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+      <UserAvatar user={user} size="sm" />
+      <div className="min-w-0">
+        <div className="truncate text-sm text-zinc-100">{user.full_name}</div>
+        <div className="truncate text-xs text-zinc-500">{user.username}</div>
       </div>
     </div>
+  );
+}
+
+function CreateUserForm({ onCreated, onClose }: { onCreated: (user: User) => void; onClose: () => void }) {
+  const [username, setUsername] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [password, setPassword] = useState("");
+  const [role, setRole] = useState<UserRole>("user");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      const created = await api.post<User>("/users", { username: username.trim(), password, full_name: fullName.trim(), role });
+      onCreated(created);
+      toast(`Пользователь «${created.full_name}» добавлен`);
+      onClose();
+    } catch (err) {
+      setError(errorText(err, "Не удалось создать пользователя"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <DrawerBody className="space-y-4">
+        {error && <Banner tone="error">{error}</Banner>}
+        <Field label="ФИО">
+          <Input value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Иванов Иван Иванович" required autoFocus />
+        </Field>
+        <Field label="Логин" hint="Не меньше 3 символов — с ним пользователь входит в систему">
+          <Input value={username} onChange={(e) => setUsername(e.target.value)} minLength={3} required autoComplete="off" />
+        </Field>
+        <Field label="Пароль" hint="Передайте его пользователю — позже пароль можно сменить в меню «⋯»">
+          <PasswordInput value={password} onChange={setPassword} />
+        </Field>
+        <RoleSelect value={role} onChange={setRole} />
+      </DrawerBody>
+      <DrawerFooter>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
+          Отмена
+        </Button>
+        <Button type="submit" variant="primary" icon={UserPlus} busy={busy}>
+          Добавить
+        </Button>
+      </DrawerFooter>
+    </form>
+  );
+}
+
+function EditUserForm({
+  user,
+  roleLockedReason,
+  onSaved,
+  onClose,
+}: {
+  user: User;
+  roleLockedReason?: string;
+  onSaved: (user: User) => void;
+  onClose: () => void;
+}) {
+  const [fullName, setFullName] = useState(user.full_name);
+  const [role, setRole] = useState<UserRole>(user.role);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const changed = fullName.trim() !== user.full_name || role !== user.role;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!changed) return onClose();
+    setError(null);
+    setBusy(true);
+    try {
+      const payload: { full_name?: string; role?: UserRole } = {};
+      if (fullName.trim() !== user.full_name) payload.full_name = fullName.trim();
+      if (role !== user.role) payload.role = role;
+      onSaved(await api.patch<User>(`/users/${user.id}`, payload));
+      toast("Изменения сохранены");
+      onClose();
+    } catch (err) {
+      setError(errorText(err, "Не удалось сохранить изменения"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <DrawerBody className="space-y-4">
+        <UserBadge user={user} />
+        {error && <Banner tone="error">{error}</Banner>}
+        <Field label="ФИО">
+          <Input value={fullName} onChange={(e) => setFullName(e.target.value)} required autoFocus />
+        </Field>
+        <Field label="Логин" hint="Логин не меняется: под ним записаны действия в журнале">
+          <Input value={user.username} disabled readOnly />
+        </Field>
+        <RoleSelect value={role} onChange={setRole} lockedReason={roleLockedReason} />
+      </DrawerBody>
+      <DrawerFooter>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
+          Отмена
+        </Button>
+        <Button type="submit" variant="primary" busy={busy} disabled={!changed || !fullName.trim()}>
+          Сохранить
+        </Button>
+      </DrawerFooter>
+    </form>
+  );
+}
+
+function PasswordForm({ user, isSelf, onClose }: { user: User; isSelf: boolean; onClose: () => void }) {
+  const [password, setPassword] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mismatch = repeat.length > 0 && repeat !== password;
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (password !== repeat) return setError("Пароли не совпадают");
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post<User>(`/users/${user.id}/password`, { password });
+      toast(`Пароль пользователя «${user.full_name}» изменён`);
+      onClose();
+    } catch (err) {
+      setError(errorText(err, "Не удалось сменить пароль"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <DrawerBody className="space-y-4">
+        <UserBadge user={user} />
+        {error && <Banner tone="error">{error}</Banner>}
+        <Field label="Новый пароль">
+          <PasswordInput value={password} onChange={setPassword} autoFocus />
+        </Field>
+        <Field label="Повторите пароль" error={mismatch ? "Пароли не совпадают" : undefined}>
+          <PasswordInput value={repeat} onChange={setRepeat} placeholder="Ещё раз" />
+        </Field>
+        <p className="text-xs text-zinc-500">
+          {isSelf
+            ? "Это ваша учётная запись: после смены входите с новым паролем."
+            : "Старый пароль перестанет подходить сразу. Сообщите новый пользователю."}
+        </p>
+      </DrawerBody>
+      <DrawerFooter>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
+          Отмена
+        </Button>
+        <Button type="submit" variant="primary" icon={KeyRound} busy={busy} disabled={password.length < 8 || password !== repeat}>
+          Сменить пароль
+        </Button>
+      </DrawerFooter>
+    </form>
   );
 }
 
@@ -117,25 +270,22 @@ export function UsersPage() {
   const { user: me } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  // id строки, по которой идёт запрос, — чтобы не нажать дважды и показать, что идёт работа.
+  const [page, setPage] = useState(0);
+  // id строки, по которой идёт запрос, — чтобы не нажать дважды.
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [toDelete, setToDelete] = useState<User | null>(null);
-
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [fullName, setFullName] = useState("");
-  const [role, setRole] = useState<UserRole>("user");
-  const [isCreating, setIsCreating] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  // Панель закрывается с анимацией: содержимое держим до конца выезда, иначе она опустеет на глазах.
+  const [panelOpen, setPanelOpen] = useState(false);
 
   const loadUsers = async () => {
     setIsLoading(true);
     try {
       setUsers(await api.get<User[]>("/users"));
-      setError(null);
+      setLoadError(null);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось загрузить пользователей");
+      setLoadError(errorText(err, "Не удалось загрузить пользователей"));
     } finally {
       setIsLoading(false);
     }
@@ -149,289 +299,270 @@ export function UsersPage() {
   // доступ к этому разделу вернёт только `reset_admin.py` на сервере. Бэкенд проверяет то же.
   const activeAdmins = users.filter((u) => u.role === "admin" && u.is_active).length;
   const isLastAdmin = (user: User) => user.role === "admin" && user.is_active && activeAdmins <= 1;
+  const blockedCount = users.filter((u) => !u.is_active).length;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return users;
-    return users.filter(
-      (u) => u.full_name.toLowerCase().includes(q) || u.username.toLowerCase().includes(q),
-    );
+    return users.filter((u) => u.full_name.toLowerCase().includes(q) || u.username.toLowerCase().includes(q));
   }, [users, query]);
 
-  const replaceUser = (updated: User) =>
-    setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+  // Удалили последнего на странице или сузили поиск — страница не должна остаться пустой.
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageRows = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
 
-  const handleCreate = async (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    setIsCreating(true);
-    try {
-      const created = await api.post<User>("/users", {
-        username,
-        password,
-        full_name: fullName,
-        role,
-      });
-      setUsers((prev) => [...prev, created]);
-      setUsername("");
-      setPassword("");
-      setFullName("");
-      setRole("user");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось создать пользователя");
-    } finally {
-      setIsCreating(false);
-    }
+  const openPanel = (next: Exclude<Panel, null>) => {
+    setPanel(next);
+    setPanelOpen(true);
   };
+  const closePanel = () => setPanelOpen(false);
 
-  const changeRole = async (user: User, nextRole: UserRole) => {
-    if (nextRole === user.role) return;
-    setError(null);
-    setBusyId(user.id);
-    try {
-      replaceUser(await api.patch<User>(`/users/${user.id}`, { role: nextRole }));
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось изменить роль");
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const replaceUser = (updated: User) => setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
 
   const toggleActive = async (user: User) => {
-    setError(null);
     setBusyId(user.id);
     try {
       const action = user.is_active ? "block" : "unblock";
       replaceUser(await api.post<User>(`/users/${user.id}/${action}`));
+      toast(user.is_active ? `«${user.full_name}» заблокирован` : `«${user.full_name}» снова может войти`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось изменить статус пользователя");
+      toast(errorText(err, "Не удалось изменить статус пользователя"), "error");
     } finally {
       setBusyId(null);
     }
   };
 
-  const confirmDelete = async () => {
-    if (!toDelete) return;
-    setError(null);
-    setBusyId(toDelete.id);
+  /** Удаление необратимо и освобождает логин (замечание 28.10.2026) — поэтому окно с объяснением,
+   * что останется в системе, а не `window.confirm`. */
+  const deleteUser = async (user: User) => {
+    const ok = await confirmAction({
+      title: `Удалить «${user.full_name}»?`,
+      tone: "danger",
+      confirmLabel: "Удалить навсегда",
+      description: (
+        <ul className="space-y-1.5">
+          <li>• Учётная запись и логин «{user.username}» удаляются, войти под ним больше нельзя.</li>
+          <li>• Логин освободится — его можно будет выдать заново.</li>
+          <li>• Журнал, история тендеров и личные профили отбора останутся, но без подписи автора.</li>
+          <li>• Действие нельзя отменить. Чтобы просто закрыть доступ — заблокируйте.</li>
+        </ul>
+      ),
+    });
+    if (!ok) return;
+    setBusyId(user.id);
     try {
-      await api.delete<void>(`/users/${toDelete.id}`);
-      setUsers((prev) => prev.filter((u) => u.id !== toDelete.id));
-      setToDelete(null);
+      await api.delete<void>(`/users/${user.id}`);
+      setUsers((prev) => prev.filter((u) => u.id !== user.id));
+      toast(`Пользователь «${user.full_name}» удалён`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось удалить пользователя");
-      setToDelete(null);
+      toast(errorText(err, "Не удалось удалить пользователя"), "error");
     } finally {
       setBusyId(null);
     }
   };
 
-  const blockedCount = users.filter((u) => !u.is_active).length;
+  const menuItems = (user: User): RowMenuItem[] => {
+    const isSelf = user.id === me?.id;
+    const locked = isSelf || isLastAdmin(user) || busyId === user.id;
+    const items: RowMenuItem[] = [{ id: "edit", label: "Изменить данные и роль", icon: Pencil, onAction: () => openPanel({ kind: "edit", user }) }];
+    // Пароль системного администратора — только в `.env` и `reset_admin.py`: пункта нет вовсе.
+    if (!user.is_system) {
+      items.push({ id: "password", label: "Сменить пароль", icon: KeyRound, onAction: () => openPanel({ kind: "password", user }) });
+    }
+    items.push(
+      user.is_active
+        ? { id: "block", label: "Заблокировать", icon: Ban, disabled: locked, onAction: () => void toggleActive(user) }
+        : { id: "unblock", label: "Разблокировать", icon: CheckCircle2, disabled: busyId === user.id, onAction: () => void toggleActive(user) },
+      { id: "delete", label: "Удалить", icon: Trash2, tone: "danger", disabled: locked, onAction: () => void deleteUser(user) },
+    );
+    return items;
+  };
+
+  const roleLockedReason = (user: User) =>
+    user.id === me?.id
+      ? "Свою роль администратор не меняет — попросите другого администратора"
+      : isLastAdmin(user)
+        ? "Последний активный администратор — сначала назначьте другого"
+        : undefined;
+
+  const panelTitle = panel?.kind === "create" ? "Новый пользователь" : panel?.kind === "edit" ? "Изменить пользователя" : "Смена пароля";
 
   return (
     <AppShell>
-      <div className="px-6 py-8 lg:px-10">
-        <PageHeader
-          title="Пользователи"
-          icon={
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-400">
-              <UsersIcon size={18} />
-            </span>
-          }
-        />
+      <div className="flex h-full flex-col px-6 pb-4 pt-4">
+        <PageHeaderPortal>
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <Breadcrumbs
+              items={[
+                { id: "users", label: "Пользователи", icon: NAV_ITEMS.find((item) => item.to === "/users")?.icon ?? UsersIcon },
+              ]}
+              size="lg"
+              className="shrink-0"
+            />
+            {/* Счётчик — как «N закупок» у «Тендеров»; заблокированные — красной меткой, как скрытые отбором. */}
+            {!isLoading && (
+              <span className="flex min-w-0 items-center gap-2 text-sm text-zinc-400">
+                <span className="flex items-baseline gap-1.5">
+                  <span className="font-medium tabular-nums text-zinc-100">{users.length}</span>
+                  {plural(users.length, "пользователь", "пользователя", "пользователей")}
+                </span>
+                {blockedCount > 0 && (
+                  <Chip color="red" title="Заблокированы — войти не могут">
+                    <Ban size={11} aria-hidden />
+                    {blockedCount} заблок.
+                  </Chip>
+                )}
+              </span>
+            )}
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Button size="sm" variant="primary" icon={UserPlus} onClick={() => openPanel({ kind: "create" })}>
+                <span className="header-label">Добавить пользователя</span>
+              </Button>
+            </div>
+          </div>
+        </PageHeaderPortal>
 
-        {error && (
-          <div className="mb-4 rounded-lg border border-red-500/20 bg-red-500/10 px-4 py-2.5 text-sm text-red-400">
-            {error}
+        <div className="mb-3 flex shrink-0 items-center gap-2">
+          <SearchField
+            label="Поиск пользователей"
+            value={query}
+            onChange={(value) => {
+              setQuery(value);
+              setPage(0);
+            }}
+            placeholder="Имя или логин"
+            className="min-w-0 flex-1"
+          />
+        </div>
+
+        {loadError && (
+          <div className="mb-3">
+            <Banner
+              tone="error"
+              action={
+                <Button size="sm" onClick={() => void loadUsers()}>
+                  Повторить
+                </Button>
+              }
+            >
+              {loadError}
+            </Banner>
           </div>
         )}
 
-        <form
-          onSubmit={handleCreate}
-          className="mb-6 rounded-xl border border-white/[0.08] bg-white/[0.03] p-5"
-        >
-          <div className="mb-3 text-sm font-medium text-zinc-200">Новый пользователь</div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <input
-              className={INPUT_CLASS}
-              placeholder="Логин"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              minLength={3}
-              required
-            />
-            <input
-              className={INPUT_CLASS}
-              placeholder="ФИО"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              required
-            />
-            <input
-              type="password"
-              className={INPUT_CLASS}
-              placeholder="Пароль (от 8 символов)"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              minLength={8}
-              required
-            />
-            <select
-              className={INPUT_CLASS}
-              value={role}
-              onChange={(e) => setRole(e.target.value as UserRole)}
-              title={ROLE_HINTS[role]}
-            >
-              <RoleOptions />
-            </select>
-            <button
-              type="submit"
-              disabled={isCreating}
-              className="flex items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-indigo-500 to-indigo-400 px-3 py-2 text-sm font-medium text-snow transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <Plus size={16} />
-              {isCreating ? "Создание…" : "Добавить"}
-            </button>
-          </div>
-        </form>
-
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-sm text-zinc-500">
-            {users.length} всего · {activeAdmins} адм. · {blockedCount} заблок.
-          </div>
-          <label className="relative">
-            <Search
-              size={14}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
-            />
-            <input
-              className={`${INPUT_CLASS} w-64 pl-8`}
-              placeholder="Поиск по имени или логину"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-        </div>
-
-        <div className="overflow-x-auto rounded-xl border border-white/[0.08] bg-white/[0.03]">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-white/[0.08] text-zinc-500">
+        {/* Не `flex-1`: при коротком списке страницы прижаты к таблице, а не к низу окна. */}
+        <div className="min-h-0 shrink overflow-auto">
+          <TableFrame busy={isLoading && users.length > 0}>
+            <colgroup>
+              <col />
+              <col className="w-[30%]" />
+              <col className="w-[14%]" />
+              <col className="w-[12%]" />
+              <col className="w-12" />
+            </colgroup>
+            <THead>
               <tr>
-                <th className="px-5 py-3 font-medium">Пользователь</th>
-                <th className="px-5 py-3 font-medium">Роль</th>
-                <th className="px-5 py-3 font-medium">Статус</th>
-                <th className="px-5 py-3 text-right font-medium">Действия</th>
+                <Th>Пользователь</Th>
+                <Th>Роль</Th>
+                <Th>Статус</Th>
+                <Th>Добавлен</Th>
+                <Th aria-label="Действия" />
               </tr>
-            </thead>
+            </THead>
             <tbody>
-              {isLoading ? (
+              {isLoading && users.length === 0 ? (
                 <tr>
-                  <td className="px-5 py-4 text-zinc-500" colSpan={4}>
+                  <Td colSpan={5} className="text-zinc-500">
                     Загрузка…
-                  </td>
+                  </Td>
                 </tr>
-              ) : filtered.length === 0 ? (
+              ) : pageRows.length === 0 ? (
                 <tr>
-                  <td className="px-5 py-4 text-zinc-500" colSpan={4}>
-                    {query ? "Никого не нашлось" : "Пользователей нет"}
+                  <td colSpan={5}>
+                    <EmptyState
+                      icon={UsersIcon}
+                      title={query ? "Никого не нашлось" : "Пользователей нет"}
+                      description={query ? "Проверьте написание имени или логина" : undefined}
+                    />
                   </td>
                 </tr>
               ) : (
-                filtered.map((user) => {
+                pageRows.map((user) => {
                   const isSelf = user.id === me?.id;
-                  const isBusy = busyId === user.id;
-                  const lastAdmin = isLastAdmin(user);
-                  const roleLocked = isSelf || lastAdmin;
-                  const protectedHint = isSelf
-                    ? "Это ваша учётная запись"
-                    : lastAdmin
-                      ? "Последний активный администратор — сначала назначьте другого"
-                      : undefined;
                   return (
-                    <tr key={user.id} className="border-t border-white/[0.06]">
-                      <td className="px-5 py-3">
-                        <div className="flex items-center gap-3">
-                          <UserAvatar user={user} size="sm" />
+                    <Tr key={user.id} className={busyId === user.id ? "opacity-60" : undefined}>
+                      <Td>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <UserAvatar user={user} size="xs" />
                           <div className="min-w-0">
-                            <div className="truncate text-zinc-100">
-                              {user.full_name}
-                              {isSelf && <span className="ml-2 text-xs text-zinc-500">вы</span>}
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className="truncate font-medium text-zinc-100">{user.full_name}</span>
+                              {isSelf && <Chip size="sm">вы</Chip>}
+                              {user.is_system && (
+                                <Chip size="sm" color="amber" title="Создан при установке; пароль — в .env на сервере">
+                                  системный
+                                </Chip>
+                              )}
                             </div>
-                            <div className="truncate text-xs text-zinc-500">{user.username}</div>
+                            <div className="truncate text-[11px] text-zinc-500">{user.username}</div>
                           </div>
                         </div>
-                      </td>
-                      <td className="px-5 py-3">
-                        <select
-                          className={`${INPUT_CLASS} py-1.5 disabled:cursor-not-allowed disabled:opacity-60`}
-                          value={user.role}
-                          disabled={isBusy || roleLocked}
-                          title={roleLocked ? protectedHint : "Изменить роль"}
-                          onChange={(e) => void changeRole(user, e.target.value as UserRole)}
-                        >
-                          <RoleOptions />
-                        </select>
-                        <div className="mt-1 text-xs text-zinc-600">{ROLE_HINTS[user.role]}</div>
-                      </td>
-                      <td className="px-5 py-3">
-                        <span
-                          className={
-                            user.is_active
-                              ? "rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400"
-                              : "rounded-full bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-400"
-                          }
-                        >
-                          {user.is_active ? "активен" : "заблокирован"}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3">
-                        <div className="flex justify-end gap-2 whitespace-nowrap">
-                          <button
-                            onClick={() => void toggleActive(user)}
-                            disabled={isBusy || isSelf || lastAdmin}
-                            title={protectedHint}
-                            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            {user.is_active ? (
-                              <>
-                                <Ban size={13} />
-                                Заблокировать
-                              </>
-                            ) : (
-                              <>
-                                <CheckCircle2 size={13} />
-                                Разблокировать
-                              </>
-                            )}
-                          </button>
-                          <button
-                            onClick={() => setToDelete(user)}
-                            disabled={isBusy || isSelf || lastAdmin}
-                            title={protectedHint ?? "Удалить из системы вместе с логином"}
-                            className="flex items-center gap-1.5 rounded-lg border border-red-500/20 px-2.5 py-1.5 text-xs text-red-400 hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <Trash2 size={13} />
-                            Удалить
-                          </button>
+                      </Td>
+                      <Td>
+                        <div className="flex min-w-0 items-center gap-2" title={ROLE_HINTS[user.role]}>
+                          <Chip color={ROLE_CHIP[user.role]}>{ROLE_LABELS[user.role]}</Chip>
+                          <span className="hidden truncate text-[11px] text-zinc-500 xl:inline">{ROLE_HINTS[user.role]}</span>
                         </div>
-                      </td>
-                    </tr>
+                      </Td>
+                      <Td>
+                        <StatusDot color={user.is_active ? "green" : "red"}>{user.is_active ? "Активен" : "Заблокирован"}</StatusDot>
+                      </Td>
+                      <Td className="whitespace-nowrap tabular-nums text-zinc-500">{formatDate(user.created_at)}</Td>
+                      <Td align="right">
+                        <RowMenu label={`Действия: ${user.full_name}`} items={menuItems(user)} />
+                      </Td>
+                    </Tr>
                   );
                 })
               )}
             </tbody>
-          </table>
+          </TableFrame>
         </div>
+
+        {!isLoading && filtered.length > 0 && (
+          <div className="shrink-0 px-2">
+            <Pagination page={currentPage} pageSize={PAGE_SIZE} total={filtered.length} onPage={setPage} />
+          </div>
+        )}
       </div>
 
-      {toDelete && (
-        <DeleteUserDialog
-          user={toDelete}
-          isDeleting={busyId === toDelete.id}
-          onCancel={() => setToDelete(null)}
-          onConfirm={() => void confirmDelete()}
-        />
-      )}
+      <Drawer isOpen={panelOpen} onOpenChange={setPanelOpen} size="md" label={panelTitle} isDismissable={false}>
+        {(close) =>
+          panel && (
+            <>
+              <DrawerHeader
+                title={panelTitle}
+                description={
+                  panel.kind === "create"
+                    ? "Учётная запись для входа в систему"
+                    : panel.kind === "edit"
+                      ? "ФИО и права доступа"
+                      : "Новый пароль для входа"
+                }
+                onClose={close}
+              />
+              {panel.kind === "create" ? (
+                <CreateUserForm onCreated={(created) => setUsers((prev) => [...prev, created])} onClose={closePanel} />
+              ) : panel.kind === "edit" ? (
+                <EditUserForm key={panel.user.id} user={panel.user} roleLockedReason={roleLockedReason(panel.user)} onSaved={replaceUser} onClose={closePanel} />
+              ) : (
+                <PasswordForm key={panel.user.id} user={panel.user} isSelf={panel.user.id === me?.id} onClose={closePanel} />
+              )}
+            </>
+          )
+        }
+      </Drawer>
     </AppShell>
   );
 }

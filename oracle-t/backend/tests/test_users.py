@@ -1,3 +1,4 @@
+import os
 import uuid
 
 
@@ -169,3 +170,49 @@ def test_admin_cannot_demote_self(client, admin_token):
         f"/users/{me['id']}", json={"role": "user"}, headers=_auth_headers(admin_token)
     )
     assert response.status_code == 400
+
+
+def test_admin_can_change_user_password(client, admin_token):
+    """Смена пароля из «Пользователей» (10.12.2026): старый пароль перестаёт подходить."""
+
+    username = f"pwduser_{uuid.uuid4().hex[:8]}"
+    created = client.post(
+        "/users",
+        json={"username": username, "password": "OldPass123", "full_name": "Pwd User"},
+        headers=_auth_headers(admin_token),
+    ).json()
+    assert created["is_system"] is False
+
+    resp = client.post(
+        f"/users/{created['id']}/password",
+        json={"password": "NewPass456"},
+        headers=_auth_headers(admin_token),
+    )
+    assert resp.status_code == 200, resp.text
+    assert client.post("/auth/login", json={"username": username, "password": "OldPass123"}).status_code == 401
+    assert client.post("/auth/login", json={"username": username, "password": "NewPass456"}).status_code == 200
+
+    short = client.post(
+        f"/users/{created['id']}/password", json={"password": "short"}, headers=_auth_headers(admin_token)
+    )
+    assert short.status_code == 422
+
+
+def test_system_admin_password_cannot_be_changed(client, admin_token):
+    """Пароль системного администратора — только `.env`/`reset_admin.py`, ни новым
+    эндпоинтом, ни через PATCH."""
+
+    users = client.get("/users", headers=_auth_headers(admin_token)).json()
+    system = next(u for u in users if u["username"] == os.environ["BOOTSTRAP_ADMIN_USERNAME"])
+    assert system["is_system"] is True
+
+    resp = client.post(
+        f"/users/{system['id']}/password", json={"password": "Whatever123"}, headers=_auth_headers(admin_token)
+    )
+    assert resp.status_code == 400
+    assert "системного администратора" in resp.json()["detail"]
+
+    patch = client.patch(
+        f"/users/{system['id']}", json={"password": "Whatever123"}, headers=_auth_headers(admin_token)
+    )
+    assert patch.status_code == 400

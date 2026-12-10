@@ -8,7 +8,13 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_admin
 from app.db.session import get_db
 from app.models.user import User, UserRole
-from app.schemas.user import UserCreate, UserOut, UserUpdate
+from app.schemas.user import (
+    UserCreate,
+    UserOut,
+    UserPasswordChange,
+    UserUpdate,
+    is_system_username,
+)
 from app.services.user_service import (
     create_user,
     delete_user,
@@ -52,6 +58,17 @@ def _get_user_or_404(db: Session, user_id: uuid.UUID) -> User:
     return user
 
 
+def _ensure_password_changeable(user: User) -> None:
+    if is_system_username(user.username):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Пароль системного администратора задаётся в .env на сервере "
+                "и сбрасывается командой reset_admin.py"
+            ),
+        )
+
+
 @router.patch("/{user_id}", response_model=UserOut)
 def patch_user(
     user_id: uuid.UUID,
@@ -60,6 +77,8 @@ def patch_user(
     admin: User = Depends(require_admin),
 ) -> User:
     user = _get_user_or_404(db, user_id)
+    if payload.password:
+        _ensure_password_changeable(user)
     demotes_admin = (
         payload.role is not None
         and payload.role != UserRole.ADMIN
@@ -98,6 +117,22 @@ def remove_user(
         )
     delete_user(db, user, admin)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{user_id}/password", response_model=UserOut)
+def change_user_password(
+    user_id: uuid.UUID,
+    payload: UserPasswordChange,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> User:
+    """Смена пароля администратором (10.12.2026): пользователь сам пароль не меняет (см.
+    `MeUpdate`), а забытый раньше восстанавливался только удалением и созданием заново.
+    Системному администратору — нельзя, см. `is_system_username`."""
+
+    user = _get_user_or_404(db, user_id)
+    _ensure_password_changeable(user)
+    return update_user(db, user, UserUpdate(password=payload.password), admin)
 
 
 @router.post("/{user_id}/block", response_model=UserOut)
