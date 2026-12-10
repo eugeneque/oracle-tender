@@ -257,7 +257,7 @@ def test_all_feed_merges_republished_procedure_without_eis_number():
     (кавычки разные) и день публикации — карточка одна, на метке обе площадки, фильтр по
     второй площадке её не теряет. Записи одной площадки и другой день не склеиваются."""
 
-    from datetime import date
+    from datetime import date, datetime, timezone
 
     import app.services.tender_service as tender_service_module
     from app.db.session import SessionLocal
@@ -282,7 +282,11 @@ def test_all_feed_merges_republished_procedure_without_eis_number():
         db.add_all([gpb, sber])
         db.flush()
 
+        created = iter(range(10))
+
         def tender(source, number, customer, day):
+            # Время создания — явно по порядку: в одной транзакции `now()` у всех записей
+            # одинаковый, и представителя решал бы случайный UUID (тест падал через раз).
             row = Tender(
                 source_id=source.id,
                 external_id=f"{number}-{marker}",
@@ -291,6 +295,7 @@ def test_all_feed_merges_republished_procedure_without_eis_number():
                 customer_name=customer,
                 publish_date=day,
                 source_url="https://example.test/p",
+                created_at=datetime(2026, 11, 9, 10, next(created), tzinfo=timezone.utc),
             )
             db.add(row)
             db.flush()

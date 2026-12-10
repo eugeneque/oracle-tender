@@ -219,6 +219,8 @@ def _upsert_tender(
         # (переключатель «Стандартные ресурсы | Госплан»), и закупка, которую ЕИС уже
         # принесла, в канале Госплана обязана появиться своей строкой — иначе он был бы
         # пуст ровно на тех закупках, по которым каналы и сравнивают.
+        if registry_number is None:
+            registry_number = eis_number_for_platform_record(db, source, summary)
         if registry_number is not None:
             twin = db.scalar(
                 select(Tender)
@@ -270,6 +272,7 @@ def _upsert_tender(
             primary = tender_twins.link(db, tender)
             if primary.id != tender.id:
                 tender_twins.share_fields(db, primary)
+            adopt_platform_twins(db, source, tender)
         return True
 
     changed = False
@@ -927,6 +930,111 @@ def _folded_key(column):
     )
 
 
+# Формы собственности полностью → сокращённо, длинные раньше коротких («публичное акционерное
+# общество» раньше «акционерного общества»). Тот же перечень — в SQL-функции `fold_org_name`
+# (миграция 0145); совпадение сверяет `test_holodov_remarks.py`.
+ORG_FORMS: tuple[tuple[str, str], ...] = (
+    ("непубличное акционерное общество", "ао"),
+    ("публичное акционерное общество", "пао"),
+    ("закрытое акционерное общество", "зао"),
+    ("открытое акционерное общество", "оао"),
+    ("акционерное общество", "ао"),
+    ("общество с ограниченной ответственностью", "ооо"),
+    ("федеральное государственное унитарное предприятие", "фгуп"),
+    ("государственное унитарное предприятие", "гуп"),
+    ("муниципальное унитарное предприятие", "муп"),
+)
+_NON_ALNUM_RE = re.compile(r"[^0-9a-zа-я]+")
+
+
+def fold_text(value: str | None) -> str:
+    """То же, что `_folded_key`, на стороне Python."""
+
+    return _NON_ALNUM_RE.sub("", (value or "").lower().replace("ё", "е"))
+
+
+def fold_org_name(value: str | None) -> str:
+    """То же, что SQL-функция `fold_org_name`: форма собственности сокращённо, затем `fold_text`."""
+
+    text = " " + re.sub(r"\s+", " ", (value or "").lower().replace("ё", "е")) + " "
+    for full, short in ORG_FORMS:
+        text = re.sub(rf"([^0-9a-zа-я]){full}([^0-9a-zа-я])", rf"\g<1>{short}\g<2>", text)
+    return _NON_ALNUM_RE.sub("", text)
+
+
+# Запись площадки и запись ЕИС одной закупки (≈13.11.2026, «Поставка счётчиков
+# электроэнергии» Екатеринбургского МУП за 128 926,68 ₽ — в ЕИС и на ТЭК-Торге): ТЭК-Торг номер
+# ЕИС не отдаёт, а ключ перепубликации у записи с номером ЕИС намеренно пуст — две записи жили
+# рядом. Сводим, только когда совпадает всё: наименование, заказчик, цена до копейки и день
+# публикации (±1 день — площадка и ЕИС публикуют в разных часовых поясах), и кандидат ровно один.
+_EIS_TWIN_DAYS = 1
+
+
+def _same_purchase_rows(db: Session, source: Source, title: str | None, customer: str | None,
+                     price: Decimal | None, day: date | None, *, exclude_id=None) -> list:
+    """Записи-кандидаты своего канала с тем же наименованием, заказчиком, ценой и днём."""
+
+    folded_title, folded_customer = fold_text(title), fold_org_name(customer)
+    if price is None or day is None or not folded_title or not folded_customer:
+        return []
+    query = (
+        select(Tender)
+        .join(Source, Source.id == Tender.source_id)
+        .where(
+            Tender.publish_date.between(day - timedelta(days=_EIS_TWIN_DAYS), day + timedelta(days=_EIS_TWIN_DAYS)),
+            Tender.price == price,
+            Tender.source_id != source.id,
+            _same_feed_condition(source),
+        )
+    )
+    if exclude_id is not None:
+        query = query.where(Tender.id != exclude_id)
+    return [
+        row
+        for row in db.scalars(query)
+        if fold_text(row.title) == folded_title and fold_org_name(row.customer_name) == folded_customer
+    ]
+
+
+def eis_number_for_platform_record(db: Session, source: Source, summary: TenderSummary) -> str | None:
+    """Номер ЕИС для новой записи площадки без номера — если та же закупка уже есть из ЕИС."""
+
+    numbers = {
+        row.registry_number
+        for row in _same_purchase_rows(db, source, summary.title, summary.customer_name, summary.price, summary.publish_date)
+        if row.registry_number and _REGISTRY_NUMBER_RE.match(row.registry_number)
+    }
+    return numbers.pop() if len(numbers) == 1 else None
+
+
+def adopt_platform_twins(db: Session, source: Source, tender: Tender) -> None:
+    """Новая запись ЕИС: записи площадок без номера с той же закупкой получают её номер — и
+    в «Всех» сводятся с ней, и разбор у них общий. По одной записи на площадку: две подходящие
+    записи одной площадки — это лоты, а не перепубликация."""
+
+    if not tender.registry_number or not _REGISTRY_NUMBER_RE.match(tender.registry_number):
+        return
+    by_source: dict = {}
+    for row in _same_purchase_rows(
+        db, source, tender.title, tender.customer_name, tender.price, tender.publish_date, exclude_id=tender.id
+    ):
+        if row.registry_number is None:
+            by_source.setdefault(row.source_id, []).append(row)
+    from app.services import tender_twins
+
+    for rows in by_source.values():
+        if len(rows) != 1:
+            continue
+        twin = rows[0]
+        twin.registry_number = tender.registry_number
+        db.add(twin)
+        db.flush()
+        primary = tender_twins.link(db, twin)
+        if primary.id != twin.id:
+            tender_twins.share_fields(db, primary)
+        logger.info(f"Запись {twin.external_id} ({twin.source_id}) — та же закупка, что {tender.registry_number} в ЕИС")
+
+
 def _twin_key(model=Tender):
     """Ключ перепубликации закупки на другой площадке — для записей без номера ЕИС.
 
@@ -949,7 +1057,9 @@ def _twin_key_expression(model=Tender):
     `tenders_derived_keys`; держится для сверки в тестах (`test_stored_keys_match_expressions`)."""
 
     title = _folded_key(model.title)
-    customer = _folded_key(model.customer_name)
+    # Форма собственности — сокращённо (≈13.11.2026): «АКЦИОНЕРНОЕ ОБЩЕСТВО "…"» у Тендерплана и
+    # «АО "…"» у ТЭК-Торга — один заказчик. Функцию `fold_org_name` создаёт миграция 0145.
+    customer = func.fold_org_name(model.customer_name)
     day = func.coalesce(model.publish_date, cast(model.created_at, Date))
     has_eis_number = func.coalesce(model.registry_number, "").op("~")(_REGISTRY_NUMBER_RE.pattern)
     return case(
