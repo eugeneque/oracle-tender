@@ -973,7 +973,7 @@ export function TenderDetailPanel({
           <div className="flex min-w-0 items-center gap-2 text-xs text-zinc-500">
             <span className="font-medium text-zinc-400">{foundInLabel(tender)}</span>
             <span className="text-zinc-700">·</span>
-            <span className="truncate tabular-nums">№ {tender.external_id}</span>
+            <span className="truncate tabular-nums">№ {tender.display_number ?? tender.external_id}</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">

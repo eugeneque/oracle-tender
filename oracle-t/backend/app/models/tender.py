@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -115,6 +116,12 @@ class Tender(Base):
     # по нему ловятся дубли МЕЖДУ источниками, которых пара (source_id, external_id) не
     # видит (раздел 7 ТЗ, «Дедупликация между источниками»).
     registry_number: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
+    # Порядковый номер лота (10.12.2026): Тендерплан отдаёт каждый лот процедуры не из ЕИС
+    # отдельной закупкой с общим номером процедуры («RAD260047485» — шесть трансформаторов
+    # РусГидро), номера лота в его API нет. Без него в списке и Excel шесть строк с одним
+    # номером выглядели дублями. NULL — у процедуры на площадке одна запись. Ставит
+    # `tender_service._renumber_lots` по порядку записей площадки (`external_id`).
+    lot_no: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     # Разбор этой закупки хранится у другой её записи (29.09.2026): одна закупка приходит из
     # ЕИС, с площадки и отдельной строкой в канале Госплана, а требования, матрица и
     # заключение ИИ должны быть одни на всех — см. `app/services/tender_twins.py`.
@@ -239,6 +246,14 @@ class Tender(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+    @property
+    def display_number(self) -> str:
+        """Номер для людей: реестровый (иначе идентификатор площадки) и номер лота в скобках —
+        «RAD260047485 (2)», если у процедуры на площадке несколько лотов."""
+
+        number = self.registry_number or self.external_id
+        return f"{number} ({self.lot_no})" if self.lot_no else number
 
     @validates(
         "customer_name",

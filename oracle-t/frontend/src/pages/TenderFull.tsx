@@ -58,7 +58,7 @@ export function TenderFullPage() {
             </Link>
             <ChevronRight size={14} className="text-zinc-700" />
             <span className="truncate text-zinc-300">
-              {tender ? `№ ${tender.external_id}` : "Закупка"}
+              {tender ? `№ ${tender.display_number ?? tender.external_id}` : "Закупка"}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">

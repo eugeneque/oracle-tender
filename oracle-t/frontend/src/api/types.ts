@@ -944,6 +944,10 @@ export interface Tender {
   relevance_status: RelevanceStatus;
   stage: TenderStage;
   registry_number: string | null;
+  /** Номер лота среди записей процедуры на площадке (10.12.2026); null — запись одна. */
+  lot_no?: number | null;
+  /** «RAD260047485 (2)» — номер с лотом, как в Excel. */
+  display_number?: string | null;
   customer_contact_name: string | null;
   customer_contact_phone: string | null;
   customer_contact_email: string | null;

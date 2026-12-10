@@ -71,6 +71,9 @@ class TenderOut(BaseModel):
     relevance_status: str = "new"
     stage: str = "ai_selected"
     registry_number: str | None = None
+    lot_no: int | None = None
+    # «RAD260047485 (2)» — номер с лотом для карточки (10.12.2026).
+    display_number: str | None = None
     customer_contact_name: str | None = None
     customer_contact_phone: str | None = None
     customer_contact_email: str | None = None

@@ -446,7 +446,7 @@ def build_tenders_workbook(
         values.append(winner.get("name"))
         values.append(winner.get("inn"))
         values.append(float(winner["price"]) if winner.get("price") is not None else None)
-        values.append(tender.registry_number or tender.external_id)
+        values.append(tender.display_number)
         values.append(tender.publish_date)
         values.append(tender.okpd2_code)
         values.append(AI_RELEVANT_LABELS.get(tender.ai_relevant))

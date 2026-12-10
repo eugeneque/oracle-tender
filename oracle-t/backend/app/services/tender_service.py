@@ -159,6 +159,27 @@ def _apply_structured_fields(db: Session, tender: Tender, summary: TenderSummary
             tender.federal_district_code = region.federal_district_code
 
 
+def _renumber_lots(db: Session, source_id, registry_number: str) -> None:
+    """Номера лотов у записей одной площадки с общим номером процедуры (10.12.2026).
+
+    Тендерплан отдаёт лоты процедуры не из ЕИС отдельными закупками (свой `_id`, общий
+    `number`), номера лота в API нет. Порядок — по `external_id`: у Тендерплана это ObjectId,
+    он растёт в порядке появления лотов, то есть совпадает с порядком публикации. Нумеруем
+    заново при каждом новом лоте: история приходит от новых к старым, и лот, найденный
+    позже, может стоять раньше уже пронумерованных. Одна запись — номера нет."""
+
+    lots = db.scalars(
+        select(Tender)
+        .where(Tender.source_id == source_id, Tender.registry_number == registry_number)
+        .order_by(Tender.external_id, Tender.id)
+    ).all()
+    for index, lot in enumerate(lots, start=1):
+        number = index if len(lots) > 1 else None
+        if lot.lot_no != number:
+            lot.lot_no = number
+            db.add(lot)
+
+
 def _save_error_text(summary: TenderSummary, exc: Exception) -> str:
     """Короткая причина, почему закупка не сохранилась (09.12.2026): раньше в баннер опроса
     уходил `str(exc)` SQLAlchemy — весь INSERT с параметрами на пол-экрана. Для человека —
@@ -264,6 +285,8 @@ def _upsert_tender(
         # вполне может оказаться слишком узким.
         relevance_service.apply_to_tender(db, tender, groups)
         db.flush()
+        if registry_number is not None:
+            _renumber_lots(db, source.id, registry_number)
         if registry_number is not None:
             # Та же закупка из другого канала (Госплан) — своей строкой, но с общим разбором:
             # если закупку уже разобрали, новая запись сразу показывает этот разбор.
@@ -881,7 +904,13 @@ def _all_feeds_representatives(prefer=None):
             *order,
             func.row_number()
             .over(
-                partition_by=func.coalesce(Tender.registry_number, cast(Tender.id, String)),
+                # Лоты одной процедуры — разные закупки (10.12.2026): шесть лотов RAD260047485
+                # из Тендерплана схлопывались в одну строку. Запись без номера лота (ЕИС,
+                # Госплан — извещение целиком) идёт в паре с первым лотом.
+                partition_by=(
+                    func.coalesce(Tender.registry_number, cast(Tender.id, String)),
+                    func.coalesce(Tender.lot_no, 1),
+                ),
                 order_by=(*order, Tender.id),
             )
             .label("rn"),

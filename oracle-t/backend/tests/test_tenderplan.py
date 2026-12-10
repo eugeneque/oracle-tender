@@ -438,3 +438,110 @@ def test_failed_history_is_retried(monkeypatch):
         db.delete(source)
         db.commit()
         db.close()
+
+
+def test_lots_of_one_procedure_get_numbers_and_stay_in_all_feed(monkeypatch):
+    """Лоты процедуры не из ЕИС (10.12.2026, RAD260047485 — шесть трансформаторов РусГидро):
+    Тендерплан отдаёт их отдельными закупками с общим номером. Каждый лот — своя строка с
+    номером «RAD… (N)» по порядку Тендерплана, даже если история принесла их вразнобой, и в
+    канале «Все» они не склеиваются в одну."""
+
+    import app.services.tender_service as tender_service_module
+    from app.adapters.base import PollOutcome, SourceAdapter
+    from app.db.session import SessionLocal
+
+    number = f"RAD{uuid.uuid4().int % 10**9:09d}"
+    adapter = _adapter()
+    lots = [
+        adapter._summary({**ITEM_COMMERCIAL, "_id": f"6935aa00000000000000000{index}",
+                          "number": number, "orderName": f"Трансформатор, лот {index}"})
+        for index in (1, 2, 3)
+    ]
+
+    class _Lots(SourceAdapter):
+        source_key = "stub_lots"
+
+        def __init__(self, batch):
+            self.batch = batch
+
+        def list_new_tenders(self, since):
+            return PollOutcome(tenders=self.batch, errors=[])
+
+        def get_tender_details(self, external_id):
+            raise NotImplementedError
+
+        def download_documents(self, external_id, target_dir):
+            raise NotImplementedError
+
+    db = SessionLocal()
+    source = Source(
+        key=f"stub_tp_{uuid.uuid4().hex[:8]}",
+        name=f"Тестовый Тендерплан {uuid.uuid4().hex[:6]}",
+        url="https://example.test",
+        type="tenderplan",
+        adapter_key="stub",
+        adapter_status="implemented",
+    )
+    db.add(source)
+    db.commit()
+    try:
+        # Сначала третий лот, потом первые два — как при истории от новых к старым.
+        for batch in ([lots[2]], [lots[0], lots[1]]):
+            monkeypatch.setattr(tender_service_module, "get_adapter", lambda key, b=batch, **kw: _Lots(b))
+            poll_source(db, source)
+
+        rows = db.scalars(
+            select(Tender).where(Tender.source_id == source.id).order_by(Tender.lot_no)
+        ).all()
+        assert [(row.title, row.lot_no) for row in rows] == [
+            ("Трансформатор, лот 1", 1),
+            ("Трансформатор, лот 2", 2),
+            ("Трансформатор, лот 3", 3),
+        ]
+        assert [row.display_number for row in rows] == [f"{number} ({i})" for i in (1, 2, 3)]
+        in_all = db.scalar(
+            select(func.count()).select_from(Tender).where(
+                Tender.registry_number == number, feed_condition_for("all")
+            )
+        )
+        assert in_all == 3
+
+        # Excel — тот же номер с лотом, по строке на лот (колонка «Номер закупки»).
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        from app.services.export_service import build_tenders_workbook
+        from app.services.tender_service import TenderFilters
+
+        content, count = build_tenders_workbook(
+            db, TenderFilters(feed="all", search=number), sort_by="title", descending=False
+        )
+        sheet = load_workbook(BytesIO(content)).active
+        header_row = next(
+            row for row in sheet.iter_rows() if any(cell.value == "Номер закупки" for cell in row)
+        )
+        column = next(cell.column for cell in header_row if cell.value == "Номер закупки")
+        numbers = [
+            sheet.cell(row=row, column=column).value
+            for row in range(header_row[0].row + 1, sheet.max_row + 1)
+            if sheet.cell(row=row, column=column).value
+        ]
+        assert count == 3
+        assert numbers == [f"{number} ({i})" for i in (1, 2, 3)]
+    finally:
+        db.rollback()
+        db.execute(Tender.__table__.delete().where(Tender.source_id == source.id))
+        db.delete(source)
+        db.commit()
+        db.close()
+
+
+def test_single_record_has_no_lot_number():
+    from app.models.tender import Tender as TenderModel
+
+    row = TenderModel(external_id="tp-1", registry_number="RAD1", title="x")
+    assert row.display_number == "RAD1"
+    row.lot_no = 4
+    assert row.display_number == "RAD1 (4)"
+    assert TenderModel(external_id="tp-2", title="x").display_number == "tp-2"
