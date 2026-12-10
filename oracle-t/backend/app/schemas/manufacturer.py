@@ -198,6 +198,29 @@ class MeterParameterOut(BaseModel):
     sources: list[str] = []
 
 
+class SimilarModelsRequest(BaseModel):
+    """Правка значения у соседей по серии (10.12.2026, раздел 183): `old_value` — что стояло у
+    модели до ручной правки, `value` — исправленное. Без `apply` — только список кандидатов."""
+
+    group_name: str
+    field_name: str
+    old_value: str | None = None
+    value: str
+    apply: bool = False
+    product_ids: list[uuid.UUID] = []
+
+
+class SimilarModelOut(BaseModel):
+    id: uuid.UUID
+    model_name: str
+    current_value: str | None
+
+
+class SimilarModelsOut(BaseModel):
+    models: list[SimilarModelOut]
+    applied: int = 0
+
+
 class CharacteristicUpsert(BaseModel):
     """Ручной ввод/правка значения (раздел 5.3 ТЗ, источник 3 — «ручной ввод/импорт через
     админ-панель для любых полей, включая корректировку автоматически извлечённых данных»).

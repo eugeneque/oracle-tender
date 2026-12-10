@@ -18,6 +18,9 @@ from app.schemas.manufacturer import (
     CharacteristicOut,
     CharacteristicUpsert,
     CharacteristicVerify,
+    SimilarModelOut,
+    SimilarModelsOut,
+    SimilarModelsRequest,
     ExtractionOutcomeOut,
     ImportOutcomeOut,
     LinkSiTypesOutcomeOut,
@@ -263,6 +266,44 @@ def put_characteristic(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
+
+@router.post("/products/{product_id}/characteristics/similar", response_model=SimilarModelsOut)
+def post_similar_characteristics(
+    product_id: uuid.UUID,
+    payload: SimilarModelsRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    """Модели той же серии и корпуса с тем же значением поля, что было до правки, — чтобы
+    исправить их одним действием (замечание 12.11 и 16.11.2026). `apply=true` записывает
+    `value` выбранным из них; после этого список отвечает уже без исправленных."""
+
+    product = _get_product_or_404(db, product_id)
+    applied = 0
+    if payload.apply:
+        if not payload.value.strip():
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Пустое значение не применяется")
+        applied = product_catalog_service.apply_to_similar(
+            db,
+            product,
+            group_name=payload.group_name,
+            field_name=payload.field_name,
+            old_value=payload.old_value,
+            value=payload.value.strip(),
+            product_ids=payload.product_ids,
+            actor=admin,
+        )
+    models = product_catalog_service.similar_models(
+        db, product, group_name=payload.group_name, field_name=payload.field_name, old_value=payload.old_value
+    )
+    return SimilarModelsOut(
+        models=[
+            SimilarModelOut(id=item.id, model_name=item.model_name, current_value=char.value if char else None)
+            for item, char in models
+        ],
+        applied=applied,
+    )
 
 
 @router.post("/characteristics/{characteristic_id}/verify", response_model=CharacteristicOut)

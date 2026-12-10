@@ -28,6 +28,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -103,6 +104,9 @@ class PollMethod(str, enum.Enum):
 
     DOWNLOAD = "download"
     UPLOAD = "upload"
+    # Пересопоставление по строкам прошлого опроса после обновления правил (10.12.2026):
+    # реестр заново не скачивается.
+    REMATCH = "rematch"
 
 
 class PollStatus(str, enum.Enum):
@@ -140,3 +144,8 @@ class AdmissionRegistryPoll(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Разобранные строки выгрузки и версия правил, по которым они разложены (миграция 0143,
+    # 10.12.2026): после обновления правил сопоставления модели пересчитываются по этим строкам
+    # сразу, не дожидаясь нового опроса реестра (`registry_polling.rematch_after_update`).
+    rows: Mapped[list | None] = mapped_column(JSONB, nullable=True, deferred=True)
+    rules_version: Mapped[int | None] = mapped_column(Integer, nullable=True)

@@ -150,7 +150,7 @@ const VISUALS: Record<string, () => ReactNode> = {
         </Row>
         <Row>
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-500" />
-          <span className="flex-1 truncate text-zinc-300">Критичные</span>
+          <span className="flex-1 truncate text-zinc-300">Нет данных</span>
           <span className="tabular-nums text-zinc-500">5</span>
         </Row>
       </div>

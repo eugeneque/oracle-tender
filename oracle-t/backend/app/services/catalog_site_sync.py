@@ -66,7 +66,7 @@ from app.models.manufacturer import (
 )
 from app.models.user import User
 from app.seed.characteristics_data import is_known_field, resolve_field
-from app.services import catalog_queue_service, characteristic_values, si_type_linking
+from app.services import catalog_queue_service, characteristic_values, designation_facts, si_type_linking
 from app.services.audit import log_action
 from app.services.catalog_queue_service import TaskOutcome
 
@@ -748,6 +748,15 @@ def _save_card_characteristics(
 
     unmapped = _spread_unmapped(unmapped, values, taken_fields)
     values.extend(_document_values(details))
+    # Сведения из самого обозначения модели («SPDs» у Энергомеры — СПОДЭС, раздел 183): только
+    # если таблица сайта это поле не заполнила.
+    for group_name, field_name, value in designation_facts.designation_values(
+        manufacturer.brand_name or manufacturer.legal_name, product.model_name, product.model_code
+    ):
+        if (group_name, field_name) not in taken_fields and not any(
+            (g, f) == (group_name, field_name) for g, f, _ in values
+        ):
+            values.append((group_name, field_name, value))
 
     for group_name, field_name, value in values:
         if not value:

@@ -29,12 +29,12 @@ from __future__ import annotations
 import re
 import threading
 import uuid
-from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from dataclasses import asdict, dataclass, field, fields
+from datetime import date, datetime, timedelta, timezone
 
 from loguru import logger
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from app.adapters import admission_registries
 from app.adapters.admission_registries import RegistryFile, RegistryRow, RegistryUnavailable
@@ -63,6 +63,16 @@ COMPONENT = "registry_polling"
 POLLABLE = (AdmissionRegistry.INDUSTRIAL_PRODUCTS.value, AdmissionRegistry.ROSSETI_ATTESTATION.value)
 
 POLL_RUNNING = "running"
+
+# Версия правил сопоставления строки реестра с моделью каталога. Повышается при каждой правке
+# `_best_row`/`_product_keys`/текста записи: при запуске сервера опросы, разложенные по старой
+# версии, пересчитываются по сохранённым строкам (`rematch_after_update`). История: 1 — 13.10
+# (обозначение и организация), 2 — 13.11 (корпус), 3 — 17.11 (хвост обозначения), 4 — 10.12
+# (контрактный производитель в заметке, снимок строк). Раньше новые правила доходили до данных
+# только следующим опросом — замечание 20.11.2026 «с РПП пока беда» смотрело старые привязки.
+MATCH_RULES_VERSION = 4
+# После неудачного опроса (реестр не ответил) при перезапусках не долбить его снова и снова.
+_RETRY_AFTER_ERROR_HOURS = 6
 
 # Строки выгрузки ГИСП, относящиеся к счётчикам электроэнергии, помимо кодов ОКПД2 профилей:
 # ОКПД2 26.51.63 (приборы учёта) либо слово «счётчик» рядом с «электр…» в наименовании.
@@ -130,6 +140,8 @@ class _ProductKeys:
     type_patterns: list[re.Pattern[str]] = field(default_factory=list)
     own_patterns: list[re.Pattern[str]] = field(default_factory=list)
     variants: set[str] = field(default_factory=set)
+    # Марка производителя модели — для пояснения записи на контрактного производителя.
+    brand: str = ""
 
 
 def _designation_pattern(designation: str) -> re.Pattern[str] | None:
@@ -264,6 +276,7 @@ def _product_keys(db: Session) -> list[_ProductKeys]:
                 type_patterns=type_patterns,
                 own_patterns=own_patterns,
                 variants=variants,
+                brand=(manufacturer.brand_name or manufacturer.legal_name or "") if manufacturer else "",
             )
         )
     return keys
@@ -417,6 +430,8 @@ def run_poll(
 
     poll.rows_total = total
     poll.rows_relevant = len(rows)
+    poll.rows = [_row_to_json(row) for row in rows]
+    poll.rules_version = MATCH_RULES_VERSION
     _apply_rows(db, poll, registry, rows)
     market_note = ""
     if registry == AdmissionRegistry.INDUSTRIAL_PRODUCTS.value:
@@ -450,6 +465,38 @@ def run_poll(
             f"{poll.products_checked}, записей обновлено {poll.records_saved}{market_note}"
         ),
     )
+
+
+def _contract_note(keys: _ProductKeys, row: RegistryRow) -> str:
+    """Пояснение к записи, оформленной на другую организацию (замечание 17.11.2026: «привязывает
+    продукцию к записи другой компании»). МИРТЕК-12-РУ и -32-РУ в ГИСП записаны на ООО «РИМ-РУС» —
+    контрактное производство (раздел 77): запись засчитана, потому что марка производителя стоит
+    в самом наименовании продукции. Без пояснения специалист видел в карточке чужую организацию и
+    считал привязку ошибкой."""
+
+    folded_org = _fold(row.organization)
+    if not folded_org or not keys.manufacturer_tokens or any(t in folded_org for t in keys.manufacturer_tokens):
+        return ""
+    brand = keys.brand or "производителя"
+    return (
+        f" (запись оформлена на другую организацию — контрактное производство; марка «{brand}» "
+        "указана в наименовании продукции)"
+    )
+
+
+def _row_to_json(row: RegistryRow) -> dict:
+    data = asdict(row)
+    for key in ("issued_at", "valid_to"):
+        data[key] = data[key].isoformat() if data[key] else None
+    return data
+
+
+def _row_from_json(data: dict) -> RegistryRow:
+    values = dict(data)
+    for key in ("issued_at", "valid_to"):
+        values[key] = date.fromisoformat(values[key]) if values.get(key) else None
+    known = {f.name for f in fields(RegistryRow)}
+    return RegistryRow(**{key: value for key, value in values.items() if key in known})
 
 
 def _apply_rows(db: Session, poll: AdmissionRegistryPoll, registry: str, rows: list[RegistryRow]) -> None:
@@ -491,6 +538,7 @@ def _apply_rows(db: Session, poll: AdmissionRegistryPoll, registry: str, rows: l
             f"Найдено автоматически {now.astimezone().strftime('%d.%m.%Y')} в выгрузке "
             f"«{poll.file_name or 'реестра'}»: {row.product_name[:300]}"
             + (f" — {row.organization[:120]}" if row.organization else "")
+            + _contract_note(keys, row)
             + (f". {row.details[:300]}" if row.details else "")
         )
         record.verified_by_user = False
@@ -561,6 +609,89 @@ def poll_uploaded_file(
         file=RegistryFile(content=content, file_name=file_name or "выгрузка", url=None),
         actor_id=actor.id,
     )
+
+
+def rematch_from_snapshot(db: Session, source: AdmissionRegistryPoll) -> AdmissionRegistryPoll:
+    """Разложить строки прошлого опроса по моделям заново, по текущим правилам. Сеть не нужна:
+    строки лежат в самом опросе (миграция 0143). Ручные записи не трогаются, свои устаревшие
+    автозаписи снимаются — всё как при обычном опросе (`_apply_rows`)."""
+
+    rows = [_row_from_json(item) for item in source.rows or []]
+    poll = _start(db, source.registry, PollMethod.REMATCH, None)
+    poll.source_url = source.source_url
+    poll.file_name = source.file_name
+    poll.rows_total = source.rows_total
+    poll.rows_relevant = len(rows)
+    poll.rows = source.rows
+    poll.rules_version = MATCH_RULES_VERSION
+    _apply_rows(db, poll, source.registry, rows)
+    when = (source.finished_at or source.started_at).astimezone().strftime("%d.%m.%Y")
+    return _finish(
+        db,
+        poll,
+        status=PollStatus.OK,
+        message=(
+            f"Пересопоставление после обновления по строкам опроса {when}: моделей найдено "
+            f"{poll.products_found} из {poll.products_checked}, записей обновлено {poll.records_saved}"
+        ),
+    )
+
+
+def rematch_after_update() -> None:
+    """После обновления сервера — привести автоматические записи о допуске к текущим правилам
+    сопоставления (замечание 20.11.2026: исправление 17.11 не дошло до карточек, потому что
+    следующий опрос реестра был бы только в понедельник, а просьбу «запустите опрос вручную»
+    выполнить было некому).
+
+    Последний успешный опрос разложен по старой версии правил:
+    * есть его строки — пересопоставить по ним сразу (`rematch_from_snapshot`);
+    * строк нет (опросы до 10.12.2026) — опросить реестр заново, если плановый опрос включён
+      и реестр не отказывал в последние часы: так перезапуски при недоступном реестре не
+      превращаются в серию бесполезных скачиваний.
+    Ошибка по одному реестру не мешает другому."""
+
+    settings = get_settings()
+    db = SessionLocal()
+    try:
+        for registry in POLLABLE:
+            try:
+                last_ok = db.scalar(
+                    select(AdmissionRegistryPoll)
+                    .options(undefer(AdmissionRegistryPoll.rows))
+                    .where(
+                        AdmissionRegistryPoll.registry == registry,
+                        AdmissionRegistryPoll.status == PollStatus.OK.value,
+                    )
+                    .order_by(AdmissionRegistryPoll.started_at.desc())
+                    .limit(1)
+                )
+                if last_ok is None or last_ok.rules_version == MATCH_RULES_VERSION:
+                    continue
+                if last_ok.rows is not None:
+                    poll = rematch_from_snapshot(db, last_ok)
+                    logger.info(f"Реестр {registry}: {poll.message}")
+                    continue
+                if not settings.registry_poll_enabled:
+                    continue
+                since = datetime.now(timezone.utc) - timedelta(hours=_RETRY_AFTER_ERROR_HOURS)
+                recent_error = db.scalar(
+                    select(AdmissionRegistryPoll.id)
+                    .where(
+                        AdmissionRegistryPoll.registry == registry,
+                        AdmissionRegistryPoll.status == PollStatus.ERROR.value,
+                        AdmissionRegistryPoll.started_at >= since,
+                    )
+                    .limit(1)
+                )
+                if recent_error is not None:
+                    continue
+                poll = run_poll(db, registry, method=PollMethod.DOWNLOAD)
+                logger.info(f"Реестр {registry} после обновления правил: {poll.status} — {poll.message}")
+            except Exception as exc:  # noqa: BLE001 - сбой одного реестра не мешает другому
+                db.rollback()
+                logger.warning(f"Пересопоставление реестра {registry} после обновления не удалось: {exc}")
+    finally:
+        db.close()
 
 
 def mark_interrupted(db: Session) -> None:

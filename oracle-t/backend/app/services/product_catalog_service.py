@@ -432,6 +432,30 @@ def update_product(db: Session, product: Product, *, fields: dict[str, object], 
     return product
 
 
+def _set_manual_value(
+    db: Session, product: Product, *, group_name: str, field_name: str, value: str
+) -> ProductCharacteristic:
+    existing = db.scalar(
+        select(ProductCharacteristic).where(
+            ProductCharacteristic.product_id == product.id,
+            ProductCharacteristic.group_name == group_name,
+            ProductCharacteristic.field_name == field_name,
+        )
+    )
+    if existing is None:
+        existing = ProductCharacteristic(
+            product_id=product.id, group_name=group_name, field_name=field_name
+        )
+        db.add(existing)
+
+    existing.value = value
+    existing.source = CharacteristicSource.MANUAL_ENTRY.value
+    existing.confidence = None  # ручной ввод — не вероятностная оценка
+    existing.verified_by_user = True
+    existing.ai_extracted = False
+    return existing
+
+
 def upsert_characteristic_manually(
     db: Session,
     product: Product,
@@ -451,24 +475,7 @@ def upsert_characteristic_manually(
             "(Приложение C ТЗ)"
         )
 
-    existing = db.scalar(
-        select(ProductCharacteristic).where(
-            ProductCharacteristic.product_id == product.id,
-            ProductCharacteristic.group_name == group_name,
-            ProductCharacteristic.field_name == field_name,
-        )
-    )
-    if existing is None:
-        existing = ProductCharacteristic(
-            product_id=product.id, group_name=group_name, field_name=field_name
-        )
-        db.add(existing)
-
-    existing.value = value
-    existing.source = CharacteristicSource.MANUAL_ENTRY.value
-    existing.confidence = None  # ручной ввод — не вероятностная оценка
-    existing.verified_by_user = True
-    existing.ai_extracted = False
+    existing = _set_manual_value(db, product, group_name=group_name, field_name=field_name, value=value)
 
     log_action(
         db,
@@ -482,6 +489,99 @@ def upsert_characteristic_manually(
     db.commit()
     db.refresh(existing)
     return existing
+
+
+def similar_models(
+    db: Session, product: Product, *, group_name: str, field_name: str, old_value: str | None
+) -> list[tuple[Product, ProductCharacteristic | None]]:
+    """Модели, у которых стоит то же значение, что было у этой модели до ручной правки
+    (замечание тендерного специалиста 12.11 и 16.11.2026: «чтобы каждый счётчик в каталоге не
+    исправлять — автоматизировать»). Ошибка в каталоге почти всегда серийная: одно «Описание
+    типа» или одна таблица сайта на весь тип, и правка одной модели оставляла её у соседей.
+
+    Соседи — тот же производитель, тот же тип СИ (номер Госреестра) и тот же код корпуса в
+    обозначении (или оба без кода): у разных корпусов габариты, крепление и масса законно разные.
+    Значение у соседа должно совпадать со старым дословно (пустое — с пустым). Ручные и
+    подтверждённые значения не предлагаются: это уже решение человека."""
+
+    if product.si_type_id is None or not is_known_field(group_name, field_name):
+        return []
+    own_body = product_form_factor.body_code(product.model_code, product.model_name)
+    candidates = [
+        candidate
+        for candidate in db.scalars(
+            select(Product)
+            .where(
+                Product.manufacturer_id == product.manufacturer_id,
+                Product.si_type_id == product.si_type_id,
+                Product.id != product.id,
+            )
+            .order_by(Product.model_name)
+        )
+        if product_form_factor.body_code(candidate.model_code, candidate.model_name) == own_body
+    ]
+    if not candidates:
+        return []
+    current = {
+        item.product_id: item
+        for item in db.scalars(
+            select(ProductCharacteristic).where(
+                ProductCharacteristic.product_id.in_([candidate.id for candidate in candidates]),
+                ProductCharacteristic.group_name == group_name,
+                ProductCharacteristic.field_name == field_name,
+            )
+        )
+    }
+    old = (old_value or "").strip()
+    found: list[tuple[Product, ProductCharacteristic | None]] = []
+    for candidate in candidates:
+        item = current.get(candidate.id)
+        if item is not None and (
+            item.verified_by_user or item.source == CharacteristicSource.MANUAL_ENTRY.value
+        ):
+            continue
+        if ((item.value if item else None) or "").strip() != old:
+            continue
+        found.append((candidate, item))
+    return found
+
+
+def apply_to_similar(
+    db: Session,
+    product: Product,
+    *,
+    group_name: str,
+    field_name: str,
+    old_value: str | None,
+    value: str,
+    product_ids: list[uuid.UUID],
+    actor: User,
+) -> int:
+    """Записать исправленное значение выбранным соседям. Берутся только модели, которые
+    `similar_models` предложил бы сейчас: список мог устареть, пока человек решал, а чужую
+    ручную правку перезаписывать нельзя."""
+
+    allowed = {
+        candidate.id: candidate
+        for candidate, _ in similar_models(
+            db, product, group_name=group_name, field_name=field_name, old_value=old_value
+        )
+    }
+    chosen = [allowed[item] for item in dict.fromkeys(product_ids) if item in allowed]
+    for candidate in chosen:
+        _set_manual_value(db, candidate, group_name=group_name, field_name=field_name, value=value)
+    if chosen:
+        log_action(
+            db,
+            component="product_catalog",
+            action=f"apply_to_similar:{product.id}",
+            result="success",
+            level=LogLevel.INFO,
+            details=f"{group_name} → {field_name}: ещё {len(chosen)} моделей серии",
+            user_id=actor.id,
+        )
+    db.commit()
+    return len(chosen)
 
 
 def set_characteristic_verified(

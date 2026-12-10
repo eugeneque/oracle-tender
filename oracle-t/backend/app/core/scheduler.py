@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 
 from apscheduler.events import (
     EVENT_JOB_ERROR,
@@ -425,6 +426,19 @@ def _run_registry_poll_job() -> None:
         logger.warning(f"Сверка с реестрами допуска завершилась ошибкой: {exc}")
 
 
+def _run_registry_rematch_job() -> None:
+    """Разовое задание после запуска (10.12.2026): автоматические записи о допуске — по текущим
+    правилам сопоставления, не дожидаясь планового опроса в понедельник
+    (`registry_polling.rematch_after_update`)."""
+
+    from app.services import registry_polling
+
+    try:
+        registry_polling.rematch_after_update()
+    except Exception as exc:  # noqa: BLE001 - сбой не должен ронять планировщик
+        logger.warning(f"Пересопоставление реестров допуска после обновления не удалось: {exc}")
+
+
 def _run_meter_market_job() -> None:
     """Ночная догрузка поверок ФГИС «Аршин» для отчёта «Рынок ПУ» (раздел 79 ARCHITECTURE.md):
     цепочка файлов изменений от последнего применённого до `currentId` манифеста. Раньше
@@ -697,6 +711,15 @@ def start_scheduler() -> BackgroundScheduler | None:
             id="registry_poll",
             replace_existing=True,
         )
+    # Разово через минуту после запуска: записи о допуске — по правилам сопоставления новой
+    # версии (раздел 183). Без интервала задание выполняется один раз и снимается.
+    scheduler.add_job(
+        _run_registry_rematch_job,
+        "date",
+        run_date=now_msk() + timedelta(minutes=1),
+        id="registry_poll_after_update",
+        replace_existing=True,
+    )
     if settings.meter_market_enabled:
         hour, minute = _parse_hh_mm(settings.meter_market_time)
         scheduler.add_job(

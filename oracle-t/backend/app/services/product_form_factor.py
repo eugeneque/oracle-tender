@@ -222,6 +222,39 @@ def model_specific_value(
     return None if family_source else value
 
 
+# «шкафного исполнения: длина — 130 мм…», «для сплит-исполнения — 205×180×97 мм»: подпись варианта
+# словами, а не кодом корпуса, затем двоеточие или тире и значение.
+_MOUNT_LABELED_RE = re.compile(r"^\s*(?:для\s+)?(?P<label>[^:;—–]{3,60}?)\s*(?::|\s[—–]\s)\s*(?P<value>.+?)\s*$", re.DOTALL)
+
+
+def resolve_by_mounting(value: str | None, mounting: str | None) -> str | None:
+    """Вариант значения для способа установки модели, если варианты подписаны словами
+    (замечание 20.11.2026: у НАРТИС-Р1-С «Размеры» — и шкафные, и сплит-исполнения: «шкафного
+    исполнения: длина — 130 мм…; сплит-исполнения: длина — 205 мм…»). Кода корпуса в обозначении
+    «Р1-С» нет, поэтому `resolve_family_value` выбрать не мог. Способ установки модели берётся из
+    её же характеристик («Тип монтажа: в щитке, ВРУ, ТП…» — щиток, см. `classify`).
+
+    `None` — выбирать не по чему: способ модели неизвестен, вариантов меньше двух, подпись
+    какого-то варианта не называет ровно один способ, или своему способу подходит не один вариант."""
+
+    if not value or not mounting:
+        return None
+    parts = [part for part in re.split(r"\s*;\s*", value) if part.strip()]
+    if len(parts) < 2:
+        return None
+    picked: list[str] = []
+    for part in parts:
+        match = _MOUNT_LABELED_RE.match(part)
+        if not match:
+            return None
+        mounts = _mountings_from_text(match.group("label"))
+        if len(mounts) != 1:
+            return None
+        if mounts[0] == mounting:
+            picked.append(match.group("value").strip(" .,;"))
+    return picked[0] if len(picked) == 1 else None
+
+
 def classify(
     *,
     model_name: str | None,

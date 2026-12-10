@@ -2,7 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ExternalLink, X } from "lucide-react";
 
 import { ApiError, api } from "../../api/client";
-import type { Characteristic, DataSource, MeterParameter, Product, ProductIntegration, ProductSupport, SiType } from "../../api/types";
+import type {
+  Characteristic,
+  DataSource,
+  MeterParameter,
+  Product,
+  ProductIntegration,
+  ProductSupport,
+  SiType,
+  SimilarModel,
+  SimilarModelsResponse,
+} from "../../api/types";
+import { Button } from "../board/Button";
+import { toast } from "../board/Feedback";
 import { productDisplayName } from "../../utils/format";
 import { meterKindLabel } from "../../utils/meterKinds";
 import { DataSourcesPanel } from "./DataSourcesPanel";
@@ -86,6 +98,16 @@ export function ProductDrawer({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // После ручной правки — соседи по серии с тем же прежним значением (замечание 12.11/16.11.2026:
+  // «чтобы каждый счётчик не исправлять»). Предложение, а не автоматика: применяет человек.
+  const [similar, setSimilar] = useState<{
+    groupName: string;
+    fieldName: string;
+    oldValue: string | null;
+    value: string;
+    models: SimilarModel[];
+  } | null>(null);
+  const [applyingSimilar, setApplyingSimilar] = useState(false);
 
   const productId = product.id;
   const siType = siTypes.find((s) => s.id === product.si_type_id) ?? null;
@@ -109,6 +131,7 @@ export function ProductDrawer({
     setSources(null);
     setNotice(null);
     setError(null);
+    setSimilar(null);
     void run("load", async () => {
       const [rows, platforms, verified] = await Promise.all([
         api.get<Characteristic[]>(`/products/${productId}/characteristics`),
@@ -216,6 +239,8 @@ export function ProductDrawer({
   // Ошибка показывается в окне и пробрасывается дальше — строка остаётся в режиме правки.
   const handleSaveField = async (groupName: string, fieldName: string, value: string) => {
     setError(null);
+    const oldValue =
+      characteristics.find((c) => c.group_name === groupName && c.field_name === fieldName)?.value ?? null;
     try {
       upsert(
         await api.put<Characteristic>(`/products/${productId}/characteristics`, {
@@ -227,6 +252,40 @@ export function ProductDrawer({
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось сохранить значение");
       throw err;
+    }
+    if ((oldValue ?? "").trim() === value.trim()) return;
+    try {
+      const found = await api.post<SimilarModelsResponse>(`/products/${productId}/characteristics/similar`, {
+        group_name: groupName,
+        field_name: fieldName,
+        old_value: oldValue,
+        value,
+      });
+      setSimilar(found.models.length ? { groupName, fieldName, oldValue, value, models: found.models } : null);
+    } catch {
+      // Предложение — подсказка: если сервер его не дал, сама правка уже сохранена.
+      setSimilar(null);
+    }
+  };
+
+  const applySimilar = async () => {
+    if (!similar) return;
+    setApplyingSimilar(true);
+    try {
+      const result = await api.post<SimilarModelsResponse>(`/products/${productId}/characteristics/similar`, {
+        group_name: similar.groupName,
+        field_name: similar.fieldName,
+        old_value: similar.oldValue,
+        value: similar.value,
+        apply: true,
+        product_ids: similar.models.map((m) => m.id),
+      });
+      toast(`«${similar.fieldName}» исправлено ещё у ${result.applied} ${pluralModels(result.applied)}`);
+      setSimilar(null);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось применить правку к моделям серии");
+    } finally {
+      setApplyingSimilar(false);
     }
   };
 
@@ -481,7 +540,37 @@ export function ProductDrawer({
             </details>
           )}
         </div>
+        {similar && (
+          <div className="border-t border-white/10 bg-indigo-500/[0.06] px-6 py-3" role="region" aria-label="Исправить у моделей серии">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1 text-[13px] text-zinc-300">
+                <div className="text-zinc-100">
+                  Такое же значение «{similar.fieldName}» {similar.oldValue ? `(«${similar.oldValue.length > 60 ? `${similar.oldValue.slice(0, 60)}…` : similar.oldValue}»)` : "(пусто)"}{" "}
+                  ещё у {similar.models.length} {pluralModels(similar.models.length)} того же типа и корпуса
+                </div>
+                <div className="mt-0.5 truncate text-[12px] text-zinc-500" title={similar.models.map((m) => productDisplayName(m.model_name)).join(", ")}>
+                  {similar.models.map((m) => productDisplayName(m.model_name)).join(", ")}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button size="sm" variant="ghost" onClick={() => setSimilar(null)} disabled={applyingSimilar}>
+                  Не нужно
+                </Button>
+                <Button size="sm" variant="primary" busy={applyingSimilar} onClick={() => void applySimilar()}>
+                  Исправить и у них
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+function pluralModels(n: number): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return "модели";
+  return "моделей";
 }

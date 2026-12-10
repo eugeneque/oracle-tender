@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from app.models.manufacturer import Manufacturer, Product, ProductCharacteristic
+from app.models.manufacturer import CharacteristicSource, Manufacturer, Product, ProductCharacteristic
 from app.models.registry_record import AdmissionRegistry
 from app.seed.characteristics_data import ALL_FIELDS
 from app.seed.meter_parameters import (
@@ -218,7 +218,25 @@ _VAGUE_RE = re.compile(
 )
 
 
-def _model_value(product: Product, item: ParameterField) -> None:
+def _stale_value(item: ParameterField) -> bool:
+    """Значение записано до того, как появилось правило проверки, и ему не проходит: «63 мм» в
+    «Размерах» НАРТИС-И100-W115 (замечание 20.11.2026) — с 19.11 габариты из одного числа не
+    записываются (`characteristic_values.normalise_value`), но сохранённое раньше лежало в базе
+    до ручного «Привести значения к единому формату». Карточка такое значение не выдаёт за
+    ответ: показывает «—» с подсказкой, что было в источнике. Ручное и подтверждённое значение —
+    решение человека, оно показывается как есть."""
+
+    characteristic = item.characteristic
+    if characteristic is None or not characteristic.value:
+        return False
+    if characteristic.verified_by_user or characteristic.source == CharacteristicSource.MANUAL_ENTRY.value:
+        return False
+    if item.field_name not in characteristic_values.STALE_CHECKED_FIELDS:
+        return False
+    return characteristic_values.normalise_value(item.field_name, characteristic.value) is None
+
+
+def _model_value(product: Product, item: ParameterField, mounting: str | None = None) -> None:
     """Значение поля для этой модели, а не для серии (замечание 12.11.2026).
 
     В карточке МИРТЕК-12-РУ-D17 «Способ крепления» был «на щиток, DIN-рейку, опору ЛЭП», а
@@ -231,7 +249,7 @@ def _model_value(product: Product, item: ParameterField) -> None:
     value = item.characteristic.value if item.characteristic else None
     if not value:
         return
-    if _VAGUE_RE.match(value):
+    if _VAGUE_RE.match(value) or _stale_value(item):
         item.vague = True
         return
     narrowed = product_form_factor.model_specific_value(
@@ -251,6 +269,12 @@ def _model_value(product: Product, item: ParameterField) -> None:
         if len(listed) > 1 and code in listed:
             item.shown_value = code
             return
+    # Варианты, подписанные словами («шкафного исполнения: …; сплит-исполнения: …»), — по
+    # способу установки модели (замечание 20.11.2026, НАРТИС-Р1-С).
+    by_mounting = product_form_factor.resolve_by_mounting(value, mounting)
+    if by_mounting:
+        item.shown_value = by_mounting
+        return
     if not characteristic_values.is_family_level(value):
         return
     tokens = characteristic_values.designation_tokens(
@@ -283,6 +307,19 @@ def _specialist_fact(db: Session, product: Product) -> ParameterFact | None:
     return ParameterFact("Подтверждено специалистом МИРТЕК: " + ", ".join(names), tone="ok")
 
 
+def _single_mounting(product: Product, characteristics: dict) -> str | None:
+    """Способ установки модели, если он один (щиток / DIN-рейка / сплит), — тем же правилом, что
+    раскладывает модели по столбцам каталога (`product_form_factor.classify`)."""
+
+    form = product_form_factor.classify(
+        model_name=product.model_name,
+        model_code=product.model_code,
+        registry_modification=product.registry_modification,
+        characteristics={field_name: item.value for (_, field_name), item in characteristics.items()},
+    )
+    return form.mountings[0] if len(form.mountings) == 1 else None
+
+
 def product_parameters(db: Session, product: Product) -> list[ParameterRow]:
     characteristics = {
         (item.group_name, item.field_name): item for item in list_characteristics(db, product.id)
@@ -290,6 +327,7 @@ def product_parameters(db: Session, product: Product) -> list[ParameterRow]:
     manufacturer = db.get(Manufacturer, product.manufacturer_id) if product.manufacturer_id else None
     registry_facts = _registry_facts(db, product)
     relay_applies = _has_three_position_relay(manufacturer)
+    mounting = _single_mounting(product, characteristics)
 
     rows: list[ParameterRow] = []
     for parameter in METER_PARAMETERS:
@@ -314,7 +352,7 @@ def product_parameters(db: Session, product: Product) -> list[ParameterRow]:
                 label=FIELD_LABELS.get(field_name, field_name),
                 variants=_housing_variants(characteristics.get((group_name, field_name))),
             )
-            _model_value(product, item)
+            _model_value(product, item, mounting)
             row.fields.append(item)
         if parameter.card_fields:
             row.fields = _single_card_field(parameter, row.fields)

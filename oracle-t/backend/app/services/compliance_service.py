@@ -2271,7 +2271,7 @@ def apply_expert_rules(
             )
 
 
-def _model_value(product: Product, field_name: str, value: str) -> str:
+def _model_value(product: Product, field_name: str, value: str, mounting: str | None = None) -> str:
     """Значение поля для корпуса этой модели, если записан перечень серии: «D17: 130×90×70 мм;
     SP17: 220×165×75 мм» у МИРТЕК-12-РУ-D17 → «130×90×70 мм» (12.11.2026). Без этого
     габариты такой модели кодом не сверялись вовсе — перечень не разбирается как три стороны."""
@@ -2281,12 +2281,29 @@ def _model_value(product: Product, field_name: str, value: str) -> str:
     )
     if narrowed and narrowed != value:
         return narrowed
+    # Варианты, подписанные способом установки («шкафного исполнения: …; сплит-исполнения: …»),
+    # — как в карточке модели (замечание 20.11.2026, раздел 183).
+    by_mounting = product_form_factor.resolve_by_mounting(value, mounting)
+    if by_mounting:
+        return by_mounting
     if not characteristic_values.is_family_level(value):
         return value
     tokens = characteristic_values.designation_tokens(
         product.model_code, product.model_name, product.execution, product.registry_modification
     )
     return characteristic_values.resolve_family_value(value, tokens) or value
+
+
+def _stale_value(item: ProductCharacteristic) -> bool:
+    """Сохранённое до правила проверки и ему не проходящее значение («63 мм» в габаритах) —
+    не факт для сверки кодом; ручное и подтверждённое — решение человека (раздел 183)."""
+
+    if item.verified_by_user or item.source == "manual_entry":
+        return False
+    return (
+        item.field_name in characteristic_values.STALE_CHECKED_FIELDS
+        and characteristic_values.normalise_value(item.field_name, item.value) is None
+    )
 
 
 def catalog_models(db: Session, manufacturer: Manufacturer) -> list[CatalogModel]:
@@ -2309,10 +2326,17 @@ def catalog_models(db: Session, manufacturer: Manufacturer) -> list[CatalogModel
     models = []
     for product in products:
         characteristics = by_product.get(product.id, [])
+        form = product_form_factor.classify(
+            model_name=product.model_name,
+            model_code=product.model_code,
+            registry_modification=product.registry_modification,
+            characteristics={item.field_name: item.value for item in characteristics},
+        )
+        mounting = form.mountings[0] if len(form.mountings) == 1 else None
         values = {
-            item.field_name: _model_value(product, item.field_name, item.value)
+            item.field_name: _model_value(product, item.field_name, item.value, mounting)
             for item in characteristics
-            if item.value and item.source != "user_manual"
+            if item.value and item.source != "user_manual" and not _stale_value(item)
         }
         if values:
             groups = {kind_group(code) for code in product_kinds(product, characteristics)}

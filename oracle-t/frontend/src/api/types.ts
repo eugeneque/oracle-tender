@@ -2185,10 +2185,23 @@ export interface RegistryRecord {
 }
 
 // Опрос реестра допуска (13.10.2026): скачивание выгрузки сервером или файл от человека.
+// Модели той же серии и корпуса с тем же значением поля, что было до ручной правки (10.12.2026).
+export interface SimilarModel {
+  id: string;
+  model_name: string;
+  current_value: string | null;
+}
+
+export interface SimilarModelsResponse {
+  models: SimilarModel[];
+  applied: number;
+}
+
 export interface RegistryPoll {
   id: string;
   registry: AdmissionRegistryKey;
-  method: "download" | "upload";
+  // rematch — строки прошлого опроса разложены заново по новым правилам (10.12.2026).
+  method: "download" | "upload" | "rematch";
   status: "running" | "ok" | "error";
   message: string | null;
   source_url: string | null;

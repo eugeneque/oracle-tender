@@ -21,7 +21,8 @@ export function registryForSource(source: Source): AdmissionRegistryKey | null {
 function describePoll(poll: RegistryPoll): string {
   if (poll.status === "running") return `идёт с ${formatDateTime(poll.started_at)}…`;
   const when = formatDateTime(poll.finished_at ?? poll.started_at);
-  const how = poll.method === "upload" ? "загружен файл" : "опрос";
+  const how =
+    poll.method === "upload" ? "загружен файл" : poll.method === "rematch" ? "пересопоставление после обновления" : "опрос";
   return `${when}, ${how}${poll.message ? ` — ${poll.message}` : ""}`;
 }
 
