@@ -13,6 +13,7 @@ Inter, синий Совы и те же ступени сетки. Рисует�
 from __future__ import annotations
 
 import io
+import re
 from datetime import date, datetime
 from pathlib import Path
 
@@ -64,6 +65,15 @@ ROLE_CHIP = {"admin": "purple", "analyst": "blue", "user": "neutral"}
 KIND_CHIP = {"analysis": "blue", "ai_review": "purple", "export": "green", "catalog": "amber", "analytics": "amber"}
 WEEKDAYS = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
 MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]
+
+# Знак Совы — пиксельная сова из `frontend/src/components/Logo.tsx` (исходник 784 × 615), на плашке с
+# градиентом `.brand-gradient`, как в левом верхнем углу интерфейса.
+OWL_VIEWBOX = (784, 615)
+OWL_PATHS = (
+    "M102.672 34.7662H135.202V69.3292H33.5464V34.5629L0 35.7828V68.3126L33.5464 69.5325V103.892H102.672V136.422H33.5464V170.985H68.1093V205.548H169.765V240.314L102.672 239.094V272.641L170.375 273.047L237.874 273.657L239.094 307.203H169.765V341.766H271.217L272.437 374.703L305.984 374.906L339.53 375.313L340.75 408.859H204.328V443.422H169.765V408.656L136.219 409.876V442.406L169.765 443.625V477.985H67.906L69.1259 511.328L109.788 510.921C132.152 510.718 154.72 510.515 160.209 510.515H169.765V477.985H238.891V510.515H204.328V545.078L170.375 545.484L136.219 546.094V578.624L170.375 579.234L204.328 579.641V545.078H271.217L272.437 512.345L299.884 512.141C314.929 512.141 330.381 511.531 334.041 511.125L340.546 510.108V477.985H375.109V545.078H340.546V579.641H375.109V614.204H407.639L407.843 605.461C408.046 600.785 408.249 594.076 408.656 590.823C409.469 580.251 408.452 579.641 391.171 579.641H375.109V545.078H407.639V579.641H442.202V510.515H407.639V477.985H441.999L443.219 511.531H475.749L476.358 477.375L476.765 443.422H511.328V408.859H543.655L544.874 375.313L578.421 374.093V408.859H647.75L646.53 375.313L612.984 374.093V341.766H578.421V307.203H442.202V272.641H647.547V240.111H680.076V205.548H714.639V170.985H749.202V136.422H783.765V103.892L772.176 103.689C765.671 103.486 757.945 103.486 754.895 103.689L749.202 103.892V69.3292H680.076V34.7662H613.187L611.967 1.21991L578.421 0V34.7662H612.984V69.3292H647.75L646.53 102.469L612.577 102.672L578.421 103.079V69.3292H543.655L544.874 102.876L578.421 104.095V136.422H511.735L511.125 144.961C510.718 149.84 510.515 157.566 510.921 162.242L511.531 170.985H543.858V205.344L510.921 206.564L510.515 222.829L510.311 239.094L443.219 239.907L441.999 272.641H375.109V205.548H340.546V136.422H305.984V120.36C305.984 109.382 305.17 104.095 303.544 103.486C302.121 102.876 279.146 102.876 252.716 103.079L204.328 103.892V69.3292H169.765V34.9695L136.219 33.7497L136.015 17.4848V1.21991L102.672 0V34.7662ZM169.765 102.876H136.219L134.999 69.3292H169.765V102.876ZM442.202 341.766H407.639V307.203H442.202V341.766ZM271.421 477.985H238.891V443.422H271.421V477.985Z",
+    "M68.11 443.421H102.673V408.858H68.11V443.421Z",
+    "M476.765 545.077H511.531L510.312 511.53L476.765 510.311V545.077Z",
+)
 
 PAGE_W, PAGE_H = A4
 MARGIN = 36
@@ -117,6 +127,68 @@ def _fit(text: str, font: str, size: float, width: float) -> str:
 def _initials(name: str) -> str:
     parts = [part for part in name.split() if part]
     return "".join(part[0] for part in parts[:2]).upper() or "?"
+
+
+
+def _svg_path(c, d: str, x: float, y: float, scale: float):
+    """Путь SVG (абсолютные M/L/H/V/C/Z — других в знаке нет) → путь reportlab; ось Y перевёрнута."""
+
+    path = c.beginPath()
+    tokens = re.findall(r"[MLHVCZ]|-?\d*\.?\d+", d)
+    cx = cy = 0.0
+    i = 0
+    command = ""
+    point = lambda px, py: (x + px * scale, y - py * scale)  # noqa: E731
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            command = tokens[i]
+            i += 1
+            if command == "Z":
+                path.close()
+                continue
+        if command == "M":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            path.moveTo(*point(cx, cy))
+            i += 2
+            command = "L"
+        elif command == "L":
+            cx, cy = float(tokens[i]), float(tokens[i + 1])
+            path.lineTo(*point(cx, cy))
+            i += 2
+        elif command == "H":
+            cx = float(tokens[i])
+            path.lineTo(*point(cx, cy))
+            i += 1
+        elif command == "V":
+            cy = float(tokens[i])
+            path.lineTo(*point(cx, cy))
+            i += 1
+        elif command == "C":
+            x1, y1, x2, y2, cx, cy = (float(tokens[i + k]) for k in range(6))
+            path.curveTo(*point(x1, y1), *point(x2, y2), *point(cx, cy))
+            i += 6
+        else:  # pragma: no cover — незнакомая команда: знак не должен ронять отчёт
+            break
+    return path
+
+
+def _logo(c, x: float, top: float, size: float) -> None:
+    """Плашка-знак: скруглённый квадрат с градиентом бренда и белой совой по центру."""
+
+    c.saveState()
+    clip = c.beginPath()
+    clip.roundRect(x, top - size, size, size, size * 0.32)
+    c.clipPath(clip, stroke=0, fill=0)
+    # 160° как в CSS: светлее сверху слева, темнее снизу справа.
+    c.linearGradient(x, top, x + size * 0.6, top - size, (HexColor("#2A6BF3"), HexColor("#185DF1"), HexColor("#0F3B9B")), (0, 0.45, 1), extend=True)
+    c.restoreState()
+    owl_h = size * 20 / 44
+    scale = owl_h / OWL_VIEWBOX[1]
+    owl_w = OWL_VIEWBOX[0] * scale
+    ox, oy = x + (size - owl_w) / 2, top - (size - owl_h) / 2
+    c.setFillColor(HexColor("#FAFAFA"))
+    for d in OWL_PATHS:
+        c.drawPath(_svg_path(c, d, ox, oy, scale), stroke=0, fill=1, fillMode=1)  # nonzero, как в SVG
 
 
 # ─────────────────────────────────────────────────────────────────── холст
@@ -198,12 +270,20 @@ class _Report:
 
 def _header(r: _Report, user: User, author: User, now: datetime) -> None:
     c = r.c
-    # Строка бренда и сведения об отчёте.
-    r.text(MARGIN, r.y - 10, "SOVA", BOLD, 10, ACCENT)
-    r.text(MARGIN + 34, r.y - 10, "Отчёт об активности пользователя", REGULAR, 9, MUTED)
-    r.text(PAGE_W - MARGIN, r.y - 4, f"Сформирован {now.strftime('%d.%m.%Y')} в {now.strftime('%H:%M')} (МСК)", MEDIUM, 8, TEXT_2, "right")
-    r.text(PAGE_W - MARGIN, r.y - 15, f"Сформировал: {author.full_name} ({author.username})", REGULAR, 8, MUTED, "right")
-    r.y -= 28
+    # Знак и название, как в левом верхнем углу интерфейса, справа — когда и кем сформирован.
+    _logo(c, MARGIN, r.y, 30)
+    wordmark = c.beginText(MARGIN + 40, r.y - 13)
+    wordmark.setFont(MEDIUM, 11)
+    wordmark.setCharSpace(11 * 0.16)
+    wordmark.setFillColor(TEXT)
+    wordmark.textOut("SOVA")
+    # Разрядка живёт в состоянии холста и после drawText перешла бы на весь текст страницы.
+    wordmark.setCharSpace(0)
+    c.drawText(wordmark)
+    r.text(MARGIN + 40, r.y - 26, "Отчёт об активности пользователя", REGULAR, 8.5, MUTED)
+    r.text(PAGE_W - MARGIN, r.y - 12, f"Сформирован {now.strftime('%d.%m.%Y')} в {now.strftime('%H:%M')} (МСК)", MEDIUM, 8, TEXT_2, "right")
+    r.text(PAGE_W - MARGIN, r.y - 24, f"Сформировал: {author.full_name} ({author.username})", REGULAR, 8, MUTED, "right")
+    r.y -= 40
     c.setStrokeColor(BORDER)
     c.setLineWidth(0.5)
     c.line(MARGIN, r.y, PAGE_W - MARGIN, r.y)
