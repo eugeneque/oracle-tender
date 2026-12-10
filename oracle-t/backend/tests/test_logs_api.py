@@ -223,3 +223,47 @@ def test_purge_removes_only_entries_older_than_retention(db_session):
     assert [item.action for item in remaining.items] == ["свежее"]
     assert remaining.items[0].id == fresh.id
     assert old.id not in {item.id for item in remaining.items}
+
+
+def test_purge_removes_finished_jobs_but_keeps_latest_per_tender(db_session, admin_user):
+    """Уборка фоновых задач (10.12.2026): отработавшие старше срока уходят, но последняя задача
+    каждого вида по закупке остаётся — по ней карточка показывает итог разбора."""
+
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.job import BackgroundJob
+    from app.models.source import Source
+    from app.models.tender import Tender
+    from app.models.user_action import UserAction
+
+    source = Source(key=f"purge_{uuid.uuid4().hex[:8]}", name="Тест", url="https://example.test", type="etp_federal_commercial")
+    db_session.add(source)
+    db_session.flush()
+    tender = Tender(source_id=source.id, external_id=f"P-{uuid.uuid4().hex[:6]}", title="Счётчики", currency="RUB")
+    db_session.add(tender)
+    db_session.flush()
+
+    now = datetime.now(timezone.utc)
+
+    def job(kind, status, days, tender_id=None):
+        item = BackgroundJob(kind=kind, status=status, tender_id=tender_id, created_at=now - timedelta(days=days))
+        db_session.add(item)
+        return item
+
+    old_poll = job("sources_poll", "success", 200)
+    fresh_poll = job("sources_poll", "success", 10)
+    stuck = job("sources_poll", "running", 200)
+    superseded = job("tender_analysis", "success", 300, tender.id)
+    latest_old = job("tender_analysis", "error", 250, tender.id)
+    other_kind = job("tender_full_review", "success", 260, tender.id)
+    old_action = UserAction(user_id=admin_user.id, action="export.tenders", kind="export", created_at=now - timedelta(days=500))
+    kept_action = UserAction(user_id=admin_user.id, action="export.tenders", kind="export", created_at=now - timedelta(days=300))
+    db_session.add_all([old_action, kept_action])
+    db_session.flush()
+    ids = {name: item.id for name, item in locals().items() if isinstance(item, (BackgroundJob, UserAction))}
+
+    log_service.purge_old_entries(db_session, retention_days=180)
+    db_session.expire_all()
+
+    gone = {name for name, item_id in ids.items() if db_session.get(BackgroundJob if name != "old_action" and name != "kept_action" else UserAction, item_id) is None}
+    assert gone == {"old_poll", "superseded", "old_action"}

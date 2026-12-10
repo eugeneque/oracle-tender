@@ -8,6 +8,7 @@ import { InfoTip, Select } from "../board/Field";
 import { EmptyState } from "../board/Surface";
 import { Pagination, THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { fmt } from "./format";
+import { SkeletonTable } from "../board/Skeleton";
 
 /**
  * «Журнал правок» (07.12.2026, раздел 160) — только администратору: что аналитик исправила за системой, кто
@@ -104,7 +105,7 @@ export function EditJournal({ fail }: { fail: (err: unknown, fallback: string) =
         </div>
       </div>
       {!data ? (
-        <p className="py-6 text-center text-sm text-zinc-500">Загружаю…</p>
+        <SkeletonTable rows={8} columns={5} />
       ) : data.items.length === 0 ? (
         <EmptyState title="Правок пока нет" description="Они появятся, когда аналитик начнёт исправлять значения." />
       ) : (

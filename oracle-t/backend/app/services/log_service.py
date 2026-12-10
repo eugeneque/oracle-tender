@@ -13,11 +13,13 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Select, delete, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
+from app.models.job import BackgroundJob, JobStatus
 from app.models.log import Log, LogLevel
 from app.models.notification import Notification
 from app.models.user import User
+from app.models.user_action import UserAction
 from app.schemas.log import LogEntryOut, LogFacets, LogPage
 from app.services.audit import log_action
 
@@ -265,11 +267,17 @@ def export_logs(
 # Срок хранения журнала — 6 месяцев (раздел 5.9 ТЗ). Ротация файлового лога у loguru уже
 # настроена на те же 180 дней (`app/core/logging.py`), а таблица `logs` росла без ограничений.
 RETENTION_DAYS = 180
+FINISHED_JOB_STATUSES = (JobStatus.SUCCESS.value, JobStatus.ERROR.value, JobStatus.CANCELLED.value)
+
+
+# Действия пользователей (`user_actions`) живут дольше журнала: сетке активности на странице
+# пользователя нужен год (53 недели); раньше таблица не убиралась вовсе (10.12.2026).
+USER_ACTIONS_RETENTION_DAYS = 400
 
 
 def purge_old_entries(db: Session, *, retention_days: int = RETENTION_DAYS) -> int:
-    """Удаляет записи журнала и уведомлений старше срока хранения. Возвращает число
-    удалённых строк журнала.
+    """Удаляет записи журнала и уведомлений старше срока хранения, отработавшие фоновые задачи
+    и старые действия пользователей. Возвращает число удалённых строк журнала.
 
     Удаление, а не архивирование: ТЗ требует хранить шесть месяцев, а не «шесть месяцев
     под рукой и остальное где-то ещё» — второе хранилище пришлось бы кому-то обслуживать.
@@ -281,10 +289,24 @@ def purge_old_entries(db: Session, *, retention_days: int = RETENTION_DAYS) -> i
     removed_notifications = (
         db.execute(delete(Notification).where(Notification.created_at < cutoff)).rowcount or 0
     )
+    removed_jobs = _purge_finished_jobs(db, cutoff)
+    removed_actions = (
+        db.execute(
+            delete(UserAction).where(
+                UserAction.created_at < datetime.now(timezone.utc) - timedelta(days=USER_ACTIONS_RETENTION_DAYS)
+            )
+        ).rowcount
+        or 0
+    )
 
-    if removed_logs or removed_notifications:
+    if removed_logs or removed_notifications or removed_jobs or removed_actions:
         # Сама уборка тоже попадает в журнал: молча исчезнувшие записи выглядели бы как
         # потеря данных.
+        extra = []
+        if removed_jobs:
+            extra.append(f"фоновых задач: {removed_jobs}")
+        if removed_actions:
+            extra.append(f"действий пользователей старше {USER_ACTIONS_RETENTION_DAYS} дней: {removed_actions}")
         log_action(
             db,
             component="logs",
@@ -294,7 +316,40 @@ def purge_old_entries(db: Session, *, retention_days: int = RETENTION_DAYS) -> i
             details=(
                 f"Удалено записей журнала: {removed_logs}, "
                 f"уведомлений: {removed_notifications} (старше {retention_days} дней)"
+                + ("; " + "; ".join(extra) if extra else "")
             ),
         )
     db.commit()
     return removed_logs
+
+
+def _purge_finished_jobs(db: Session, cutoff: datetime) -> int:
+    """Отработавшие фоновые задачи старше срока хранения (10.12.2026): таблица `background_jobs`
+    не убиралась никогда, а опрос площадок кладёт в неё задачу с итогом каждые несколько минут.
+
+    Остаётся последняя задача каждого вида по каждой закупке, даже старая: по ней карточка
+    объясняет пустую вкладку («разбор отработал и ничего не нашёл») и показывает текст разбора
+    (`payload.analysis`). Идущие и ждущие задачи не трогаем при любом возрасте."""
+
+    newer = aliased(BackgroundJob)
+    superseded = (
+        select(newer.id)
+        .where(
+            newer.tender_id == BackgroundJob.tender_id,
+            newer.kind == BackgroundJob.kind,
+            newer.created_at > BackgroundJob.created_at,
+        )
+        .exists()
+    )
+    return (
+        db.execute(
+            delete(BackgroundJob)
+            .where(
+                BackgroundJob.status.in_(FINISHED_JOB_STATUSES),
+                BackgroundJob.created_at < cutoff,
+                or_(BackgroundJob.tender_id.is_(None), superseded),
+            )
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        or 0
+    )

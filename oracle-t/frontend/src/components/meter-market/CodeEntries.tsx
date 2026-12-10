@@ -14,6 +14,7 @@ import { THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { ConfirmCodesDialog } from "./ConfirmCodesDialog";
 import { reasonQuery, withReason } from "./reasonPrompt";
 import { fmt } from "./format";
+import { SkeletonTable } from "../board/Skeleton";
 
 interface Draft {
   code: string;
@@ -234,7 +235,7 @@ export function CodeEntries({
         )}
 
         {!entries ? (
-          <p className="py-6 text-center text-sm text-zinc-500">Загружаю расшифровки…</p>
+          <SkeletonTable rows={8} columns={4} />
         ) : entries.length === 0 ? (
           <EmptyState title="Расшифровок пока нет" description={canEdit ? "Добавьте первый код в строке выше." : undefined} />
         ) : (

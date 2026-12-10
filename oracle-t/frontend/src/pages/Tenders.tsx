@@ -52,6 +52,7 @@ import { Select } from "../components/board/Field";
 import { RowMenu } from "../components/board/Menu";
 import { SearchField } from "../components/board/SearchField";
 import { Pagination } from "../components/board/Table";
+import { Skeleton } from "../components/board/Skeleton";
 import { TenderFiltersDrawer } from "../components/tenders/TenderFiltersDrawer";
 import {
   DEFAULT_FILTERS,
@@ -1269,9 +1270,41 @@ export function TendersPage() {
 
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col">
-            {isLoading ? (
-              <div className="rounded-2xl border border-dashed border-white/10 p-8 text-center text-sm text-zinc-600">
-                Загрузка…
+            {/* Загрузка — заглушками Skeleton BoardUI в форме выбранного вида (10.12.2026): у таблицы
+                остаётся шапка, у двух панелей — открытая карточка справа (раньше «Загрузка…» снимало
+                всю страницу, и карточка грузилась заново при каждом переходе по страницам). */}
+            {isLoading && activeView === "kanban" ? (
+              <div aria-busy className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden sm:grid-cols-2 xl:grid-cols-5">
+                {COLUMNS.map((column, index) => (
+                  <div key={column.stage} className="min-w-[260px] rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3">
+                    <div className="mb-3 flex items-center gap-2 px-1">
+                      <span className={`h-3.5 w-1 rounded-full ${column.accent}`} />
+                      <h2 className="text-sm font-semibold text-zinc-200">{column.label}</h2>
+                      <Skeleton shape="text" className="h-3 w-5" />
+                    </div>
+                    <div className="flex flex-col gap-3">
+                      {Array.from({ length: 3 - (index % 2) }, (_, card) => (
+                        <div key={card} aria-hidden className="flex flex-col gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.04] p-4">
+                          <Skeleton shape="text" className="h-4 w-24" />
+                          <Skeleton shape="text" className="h-3 w-full" />
+                          <Skeleton shape="text" className="h-3 w-3/4" />
+                          <Skeleton shape="text" className="mt-1 h-2.5 w-1/2" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : isLoading && activeView === "table" ? (
+              <div className="min-h-0 flex-1 overflow-auto">
+                <TenderTableView
+                  tenders={[]}
+                  loading
+                  onOpen={setOpenTender}
+                  sortKey={sort.key}
+                  direction={sort.direction}
+                  onSortChange={changeSort}
+                />
               </div>
             ) : activeView === "kanban" ? (
               <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto sm:grid-cols-2 xl:grid-cols-5">
@@ -1318,7 +1351,7 @@ export function TendersPage() {
                   );
                 })}
               </div>
-            ) : tenders.length === 0 ? (
+            ) : !isLoading && tenders.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-white/10 p-8 text-center text-sm text-zinc-600">
                 Нет тендеров по текущим фильтрам
                 {/* Профиль привязан к площадкам не этого канала (созвон 29.10.2026: личный
@@ -1368,6 +1401,7 @@ export function TendersPage() {
               </div>
             ) : activeView === "split" ? (
               <TenderSplitView
+                loading={isLoading}
                 tenders={tenders}
                 selected={selectedTender}
                 onSelect={setSelectedTender}

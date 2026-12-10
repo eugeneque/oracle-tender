@@ -1,7 +1,7 @@
-import { Loader2 } from "lucide-react";
 
 import type { NicheStatistics } from "../../api/types";
 import { formatDateTime } from "../../utils/format";
+import { Skeleton, SkeletonList, SkeletonRegion } from "../board/Skeleton";
 
 /**
  * Вкладка «Расчёт» (раздел 5.6 ТЗ): ценовая аналитика и статистика конкуренции за нишу
@@ -47,10 +47,14 @@ export function TenderCalculationTab({
 }) {
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 text-sm text-zinc-500">
-        <Loader2 size={14} className="animate-spin" />
-        Загрузка статистики по нише…
-      </div>
+      <SkeletonRegion className="flex flex-col gap-4">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-16" />
+          ))}
+        </div>
+        <SkeletonList rows={5} />
+      </SkeletonRegion>
     );
   }
 

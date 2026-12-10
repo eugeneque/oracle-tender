@@ -11,6 +11,7 @@ import {
   percentValue,
 } from "../../utils/format";
 import { VERDICT_CLASSES, VERDICT_LABELS } from "../../utils/meterKinds";
+import { SkeletonBlocks } from "../board/Skeleton";
 
 const STATUS_CLASSES: Record<string, string> = {
   meets: "bg-emerald-500/15 text-emerald-300",
@@ -321,9 +322,7 @@ export function TenderComplianceTab({
     const noRequirements = requirementsCount === 0;
     if (requirementsCount === null) {
       return (
-        <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-zinc-500">
-          Загрузка…
-        </div>
+        <SkeletonBlocks rows={3} blockClassName="h-12" />
       );
     }
     return (

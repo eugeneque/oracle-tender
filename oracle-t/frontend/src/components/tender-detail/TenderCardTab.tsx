@@ -1,6 +1,7 @@
 import { ExternalLink, RefreshCw } from "lucide-react";
 
 import type { TenderCard, TenderCardTable } from "../../api/types";
+import { SkeletonList } from "../board/Skeleton";
 
 /**
  * Данные карточки закупки прямо с сайта источника: реквизиты и адрес заказчика, контактное
@@ -25,7 +26,7 @@ export function TenderCardTab({
   tableKeys?: string[];
 }) {
   if (isLoading) {
-    return <div className="py-8 text-center text-sm text-zinc-500">Загружаю карточку закупки…</div>;
+    return <SkeletonList rows={8} />;
   }
 
   if (!card || (card.sections.length === 0 && Object.keys(card.tables).length === 0)) {

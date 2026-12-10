@@ -877,3 +877,85 @@ html.theme-switching *::after {
 @media (prefers-reduced-motion: reduce) {
   .animate-cell-pop, .animate-number-fade { animation: none; }
 }
+
+/* Skeleton BoardUI (components/base/skeleton, 10.12.2026) — дословно из их styles/globals.css: мягкая
+   полоса света проходит по заглушкам за 1,9 с, при reduced-motion — пульс. Единственное отличие —
+   селекторы тем: у Совы тёмная тема на `:root`, светлая — `:root[data-theme="light"]` (у BoardUI — `.dark`). */
+.bui-skeleton {
+  --bui-skeleton-sheen: rgb(255 255 255 / 0.075);
+  overflow: hidden;
+  isolation: isolate;
+  container-type: inline-size;
+}
+
+:root[data-theme="light"] .bui-skeleton {
+  --bui-skeleton-sheen: rgb(255 255 255 / 0.75);
+}
+
+.bui-skeleton::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 600px;
+  background: linear-gradient(
+    90deg in oklab,
+    transparent 0%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 3%, transparent) 10%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 12%, transparent) 20%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 30%, transparent) 29%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 55%, transparent) 37%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 80%, transparent) 44%,
+    var(--bui-skeleton-sheen) 50%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 80%, transparent) 56%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 55%, transparent) 63%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 30%, transparent) 71%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 12%, transparent) 80%,
+    color-mix(in oklab, var(--bui-skeleton-sheen) 3%, transparent) 90%,
+    transparent 100%
+  );
+  translate: -600px 0;
+  animation: bui-skeleton-sheen 1.9s linear infinite;
+  will-change: translate;
+}
+
+.bui-skeleton:dir(rtl)::after {
+  animation-name: bui-skeleton-sheen-rtl;
+}
+
+@keyframes bui-skeleton-sheen {
+  from {
+    translate: -600px 0;
+  }
+
+  to {
+    translate: max(100cqw, 640px) 0;
+  }
+}
+
+@keyframes bui-skeleton-sheen-rtl {
+  from {
+    translate: 600px 0;
+  }
+
+  to {
+    translate: calc(-1 * max(100cqw, 640px)) 0;
+  }
+}
+
+@keyframes bui-skeleton-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* No sweep under reduced motion; the block breathes instead. */
+@media (prefers-reduced-motion: reduce) {
+  .bui-skeleton::after {
+    display: none;
+  }
+
+  .bui-skeleton {
+    animation: bui-skeleton-pulse 2s ease-in-out infinite;
+  }
+}

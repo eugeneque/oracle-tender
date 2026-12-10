@@ -11,6 +11,7 @@ import { newEventsDot } from "../tender-detail/TenderEventsJournal";
 import { TenderDetailPanel } from "../TenderDetailPanel";
 import { TagRow } from "../tags/TagChip";
 import { ScoreBadge } from "../ui/ScoreBadge";
+import { Skeleton } from "../board/Skeleton";
 import {
   daysLeft,
   formatPrice,
@@ -143,13 +144,67 @@ function SplitListItem({
   );
 }
 
+/** Заглушка строки списка той же формы и высоты, что `SplitListItem` (Skeleton BoardUI, 10.12.2026). */
+function SplitListItemSkeleton({ index }: { index: number }) {
+  return (
+    <div aria-hidden className="tender-card w-full rounded-2xl px-3 py-2.5">
+      <div className="flex items-start gap-2.5">
+        <Skeleton shape="circle" className="mt-px size-5 shrink-0" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
+          <Skeleton shape="text" className="h-3 w-full" />
+          <Skeleton shape="text" className={`h-3 ${index % 2 ? "w-2/3" : "w-4/5"}`} />
+        </div>
+      </div>
+      <Skeleton shape="text" className="ml-[30px] mt-2 h-2.5 w-1/2" />
+      <div className="mt-2.5 flex items-center gap-2 pl-[30px]">
+        <Skeleton shape="text" className="h-2.5 w-16" />
+        <Skeleton shape="text" className="h-2.5 w-10" />
+        <Skeleton shape="text" className="ml-auto h-2.5 w-8" />
+      </div>
+    </div>
+  );
+}
+
+/** Заглушка карточки закупки справа — пока не пришла первая выдача. */
+export function TenderDetailSkeleton() {
+  return (
+    <div aria-busy className="flex h-full flex-col gap-5 p-6">
+      <div className="flex flex-col gap-2">
+        <Skeleton shape="text" className="h-5 w-3/4" />
+        <Skeleton shape="text" className="h-5 w-1/2" />
+        <Skeleton shape="text" className="mt-1 h-3 w-1/3" />
+      </div>
+      <div className="flex gap-2">
+        {[20, 24, 16, 20, 18].map((w, i) => (
+          <Skeleton key={i} className="h-8 rounded-lg" style={{ width: `${w * 4}px` }} />
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-16" />
+        ))}
+      </div>
+      <div className="flex flex-col gap-2.5">
+        {["w-full", "w-11/12", "w-4/5", "w-full", "w-2/3"].map((w, i) => (
+          <Skeleton key={i} shape="text" className={`h-3.5 ${w}`} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function TenderSplitView({
   tenders,
   selected,
   onSelect,
   onChanged,
   footer,
+  loading = false,
 }: {
+  /** Выдача перечитывается (фильтры, страница): список — заглушками, а карточка справа остаётся
+   * на месте. Раньше на время загрузки снималась вся страница, и открытая карточка грузилась
+   * заново при каждом переходе по страницам. */
+  loading?: boolean;
   tenders: Tender[];
   selected: Tender | null;
   onSelect: (tender: Tender) => void;
@@ -167,8 +222,9 @@ export function TenderSplitView({
       <div className="flex w-[300px] shrink-0 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           {/* Поля вокруг — чтобы тень приподнятой карточки не обрезалась краем прокрутки. */}
-          <div className="flex flex-col gap-1.5 p-1">
-            {tenders.map((tender) => (
+          <div className="flex flex-col gap-1.5 p-1" aria-busy={loading || undefined}>
+            {loading && Array.from({ length: 8 }, (_, index) => <SplitListItemSkeleton key={index} index={index} />)}
+            {!loading && tenders.map((tender) => (
               <SplitListItem
                 key={tender.id}
                 tender={tender}
@@ -179,12 +235,14 @@ export function TenderSplitView({
             ))}
           </div>
         </div>
-        {footer}
+        {!(loading && tenders.length === 0) && footer}
       </div>
 
       <div className="surface min-w-0 flex-1 overflow-hidden rounded-[22px]">
         {selected ? (
           <TenderDetailPanel key={selected.id} tender={selected} onChanged={onChanged} />
+        ) : loading ? (
+          <TenderDetailSkeleton />
         ) : (
           <div className="flex h-full items-center justify-center px-6 text-center text-sm text-zinc-600">
             Выберите закупку в списке слева

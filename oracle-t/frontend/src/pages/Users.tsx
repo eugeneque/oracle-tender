@@ -13,6 +13,7 @@ import { RowMenu } from "../components/board/Menu";
 import type { RowMenuItem } from "../components/board/Menu";
 import { SearchField } from "../components/board/SearchField";
 import { Banner, EmptyState } from "../components/board/Surface";
+import { SkeletonTableRows } from "../components/board/Skeleton";
 import { Pagination, TableFrame, Td, Th, THead, Tr } from "../components/board/Table";
 import { NAV_ITEMS } from "../components/nav/navConfig";
 import { PageHeaderPortal } from "../components/nav/PageHeaderSlot";
@@ -208,11 +209,7 @@ export function UsersPage() {
           </THead>
           <tbody>
             {isLoading && users.length === 0 ? (
-              <tr>
-                <Td colSpan={5} className="text-zinc-500">
-                  Загрузка…
-                </Td>
-              </tr>
+              <SkeletonTableRows rows={10} columns={5} avatar />
             ) : pageRows.length === 0 ? (
               <tr>
                 <td colSpan={5}>

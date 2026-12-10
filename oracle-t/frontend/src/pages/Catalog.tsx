@@ -31,6 +31,7 @@ import { CatalogDocumentsSection } from "../components/catalog/CatalogDocumentsS
 import { CatalogRepairDialog } from "../components/catalog/CatalogRepairDialog";
 import { ProductDrawer } from "../components/catalog/ProductDrawer";
 import { ProductMatrix } from "../components/catalog/ProductMatrix";
+import { SkeletonBlocks, SkeletonList, SkeletonTable } from "../components/board/Skeleton";
 import { RegistryLearningSection } from "../components/catalog/RegistryLearningSection";
 import { SiteSyncProgress } from "../components/catalog/SiteSyncProgress";
 import { SiTypeGroups } from "../components/catalog/SiTypeGroups";
@@ -614,6 +615,7 @@ export function CatalogPage() {
             )}
             <div className="max-h-[70vh] overflow-y-auto border-t border-white/[0.08] py-1">
               {/* По алфавиту — порядок сервера. */}
+              {busy === "load" && manufacturers.length === 0 && <SkeletonList rows={12} dense className="px-4 py-2.5" />}
               {manufacturers.map((m) => (
                 <button
                   key={m.id}
@@ -778,7 +780,10 @@ export function CatalogPage() {
                         </Tooltip>
                       </div>
                     )}
-                    {siTypes.length === 0 ? (
+                    {/* Пока едут данные другого производителя — заглушки, а не коды прежнего. */}
+                    {busy === "manufacturer" ? (
+                      <SkeletonBlocks rows={3} blockClassName="h-10" />
+                    ) : siTypes.length === 0 ? (
                       <p className="py-6 text-sm text-zinc-500">Кодов СИ пока нет.</p>
                     ) : (
                       <SiTypeGroups
@@ -839,7 +844,9 @@ export function CatalogPage() {
                           </ToolbarButton>
                         ))}
                     </div>
-                    {products.length === 0 ? (
+                    {busy === "manufacturer" ? (
+                      <SkeletonTable rows={6} columns={5} />
+                    ) : products.length === 0 ? (
                       <p className="py-6 text-sm text-zinc-500">Моделей пока нет.</p>
                     ) : visibleProducts.length === 0 ? (
                       <p className="py-6 text-sm text-zinc-500">Все модели производителя сняты с производства.</p>

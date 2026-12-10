@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { useCountUp } from "@/hooks/use-count-up";
 import { Chip } from "./Chip";
+import { Skeleton } from "./Skeleton";
 import { cx } from "./cx";
 
 /**
@@ -48,7 +49,10 @@ export function HeatmapCard({
   action,
   footer,
   className,
+  loading = false,
 }: {
+  /** Данные едут: число и сетка — заглушками Skeleton BoardUI, подписи осей — на месте. */
+  loading?: boolean;
   title: string;
   total: number;
   delta?: HeatmapDelta | null;
@@ -77,18 +81,25 @@ export function HeatmapCard({
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="truncate text-[13px] text-zinc-400">{label}</p>
           <div className="flex items-center gap-2">
-            <p key={hover ? hover.join(":") : "total"} className="animate-number-fade text-2xl font-semibold tabular-nums tracking-tight text-white">
-              {display.toLocaleString("ru-RU")}
-            </p>
+            {loading ? (
+              <Skeleton shape="text" className="my-1 h-6 w-20" />
+            ) : (
+              <p key={hover ? hover.join(":") : "total"} className="animate-number-fade text-2xl font-semibold tabular-nums tracking-tight text-white">
+                {display.toLocaleString("ru-RU")}
+              </p>
+            )}
             {!hover && delta && <Chip color={delta.color}>{delta.label}</Chip>}
           </div>
         </div>
         {action}
       </div>
 
-      <div className="overflow-x-auto" onMouseLeave={() => setHover(null)}>
+      <div className="relative overflow-x-auto" onMouseLeave={() => setHover(null)} aria-busy={loading || undefined}>
+        {/* Одна заглушка на всю сетку, а не по ячейке: полоса света BoardUI идёт от края каждого блока,
+            и у 168 ячеек она бежала бы вразнобой. */}
+        {loading && <Skeleton className="absolute bottom-[22px] left-[2.25rem] right-0 top-0 rounded-[6px]" />}
         <div
-          className="grid min-w-[560px] items-center gap-[3px]"
+          className={cx("grid min-w-[560px] items-center gap-[3px]", loading && "[&_span[aria-label]]:invisible")}
           style={{ gridTemplateColumns: `2.25rem repeat(${columns.length}, minmax(0, 1fr))` }}
         >
           {rows.map((row, r) => (

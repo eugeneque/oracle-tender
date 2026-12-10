@@ -2,6 +2,7 @@ import { MessageSquare, X } from "lucide-react";
 
 import type { AiFeedback } from "../../api/types";
 import { AiFeedbackCard } from "./AiFeedbackCard";
+import { SkeletonList } from "../board/Skeleton";
 
 /**
  * «Комментарии» (28.09.2026) — архив ответов специалистов на заключение ИИ по закупке.
@@ -37,7 +38,7 @@ export function TenderCommentsDrawer({
         </div>
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-4">
           {items === null ? (
-            <p className="text-sm text-zinc-500">Загрузка…</p>
+            <SkeletonList rows={3} />
           ) : items.length === 0 ? (
             <p className="text-sm leading-relaxed text-zinc-500">
               Пока никто не отвечал на заключение ИИ. Нажмите «Согласен» или «Не согласен» под

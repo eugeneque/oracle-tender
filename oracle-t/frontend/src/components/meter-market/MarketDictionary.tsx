@@ -33,6 +33,7 @@ import { VariantMapper } from "./VariantMapper";
 import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
 import { RUN_STATUS } from "./jobs";
 import { getProposalsVersion, openPreview, subscribeProposals } from "./previewStore";
+import { SkeletonBlocks, SkeletonTable } from "../board/Skeleton";
 
 /**
  * «Справочник рынка ПУ» (раздел 79 ARCHITECTURE.md, раздел 6 ТЗ): то, что аналитик раньше вела в Excel.
@@ -140,7 +141,7 @@ function ProposalRuns() {
   useEffect(() => {
     api.get<{ runs: MarketProposalRun[] }>("/meter-market/proposals/summary").then((r) => setRuns(r.runs)).catch(() => setRuns([]));
   }, [version]);
-  if (!runs) return <p className="py-12 text-center text-sm text-zinc-500">Загружаю…</p>;
+  if (!runs) return <SkeletonBlocks rows={3} blockClassName="h-16" />;
   if (runs.length === 0)
     return (
       <EmptyState
@@ -273,7 +274,7 @@ function UnmappedQueue({ canEdit, report, fail }: EditProps) {
       setRemapping(false);
     }
   };
-  if (!data) return <div className="py-16 text-center text-sm text-zinc-500">Загружаю очередь…</div>;
+  if (!data) return <SkeletonTable rows={10} columns={5} />;
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -452,7 +453,7 @@ function Groups({ canEdit, report, fail }: EditProps) {
         }
       />
       {!groups ? (
-        <div className="py-12 text-center text-sm text-zinc-500">Загружаю…</div>
+        <SkeletonBlocks rows={4} blockClassName="h-16" />
       ) : groups.length === 0 ? (
         <EmptyState title="Групп нет" description="Каждый производитель считается отдельно." />
       ) : (

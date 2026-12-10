@@ -69,6 +69,7 @@ import {
   percentValue,
   stageHint,
 } from "../utils/format";
+import { SkeletonBlocks, SkeletonList } from "./board/Skeleton";
 
 /** Закупка закончилась (раздел «Завершённые», 01.12.2026): площадка пишет «Завершено» или
  * победитель уже известен. Такая карточка открывается журналом событий, а разбор в ней только
@@ -1461,10 +1462,7 @@ export function TenderDetailPanel({
               </button>
             </div>
             {documents === null && !docsError && (
-              <div className="flex items-center gap-2 text-sm text-zinc-500">
-                <Loader2 size={14} className="animate-spin" />
-                Загрузка документов…
-              </div>
+              <SkeletonBlocks rows={3} blockClassName="h-14" />
             )}
             {docsError && <div className="text-sm text-red-400">{docsError}</div>}
             {documents && documents.length === 0 && (
@@ -1490,10 +1488,7 @@ export function TenderDetailPanel({
 
         {activeTab === "requirements" &&
           (requirements === null ? (
-            <div className="flex items-center gap-2 text-sm text-zinc-500">
-              <Loader2 size={14} className="animate-spin" />
-              Загрузка требований…
-            </div>
+            <SkeletonList rows={6} />
           ) : (
             <TenderRequirementsTab
               requirements={requirements}
@@ -1518,10 +1513,7 @@ export function TenderDetailPanel({
 
         {activeTab === "compliance" &&
           (matrix === null ? (
-            <div className="flex items-center gap-2 text-sm text-zinc-500">
-              <Loader2 size={14} className="animate-spin" />
-              Загрузка матрицы соответствия…
-            </div>
+            <SkeletonBlocks rows={5} blockClassName="h-11" />
           ) : (
             <>
               {/* Интеграция в ПО верхнего уровня — отдельно и над матрицей: ответ на самое

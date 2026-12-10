@@ -18,7 +18,8 @@ export function ProtectedRoute({
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
-    return <div className="p-8 text-center text-slate-500">Загрузка…</div>;
+    // Проверка сессии — доли секунды: мелькавшее «Загрузка…» только дёргало экран (10.12.2026).
+    return <div aria-busy className="h-screen" />;
   }
   if (!user) {
     return <Navigate to="/login" replace />;

@@ -15,6 +15,7 @@ import { Pagination, THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { CodeEntries } from "./CodeEntries";
 import { NO_RIGHT } from "./ModificationForm";
 import { fmt } from "./format";
+import { SkeletonTable } from "../board/Skeleton";
 
 interface Props {
   canEdit: boolean;
@@ -142,7 +143,7 @@ export function CodeDictionary({ canEdit, report, fail }: Props) {
       </div>
 
       {!types ? (
-        <div className="py-16 text-center text-sm text-zinc-500">Загружаю коды СИ…</div>
+        <SkeletonTable rows={10} columns={4} />
       ) : types.length === 0 ? (
         <EmptyState title="Ничего не найдено" description="Измените поиск или производителя." />
       ) : (

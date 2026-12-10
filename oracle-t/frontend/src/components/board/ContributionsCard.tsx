@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 
 import { useCountUp } from "@/hooks/use-count-up";
 import { Chip } from "./Chip";
+import { Skeleton } from "./Skeleton";
 import { cx } from "./cx";
 import type { HeatmapDelta } from "./HeatmapCard";
 
@@ -42,7 +43,10 @@ export function ContributionsCard({
   days,
   activityLabel = "Активность",
   className,
+  loading = false,
 }: {
+  /** Данные едут: число, плитки и сетка — заглушками Skeleton BoardUI. */
+  loading?: boolean;
   /** Начало заголовка: «Действий» → «Действий за год». */
   title: string;
   delta?: HeatmapDelta | null;
@@ -90,9 +94,13 @@ export function ContributionsCard({
           {hovered ? dayTitle(hovered.date) : `${title} ${current.caption}`}
         </p>
         <div className="flex items-center gap-2">
-          <p key={hover ?? period} className="animate-number-fade text-2xl font-semibold tabular-nums tracking-tight text-white">
-            {display.toLocaleString("ru-RU")}
-          </p>
+          {loading ? (
+            <Skeleton shape="text" className="my-1 h-6 w-16" />
+          ) : (
+            <p key={hover ?? period} className="animate-number-fade text-2xl font-semibold tabular-nums tracking-tight text-white">
+              {display.toLocaleString("ru-RU")}
+            </p>
+          )}
           {!hovered && delta && <Chip color={delta.color}>{delta.label}</Chip>}
         </div>
       </div>
@@ -100,7 +108,11 @@ export function ContributionsCard({
       <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
         {stats.map((stat) => (
           <div key={stat.label} className="min-w-0 rounded-xl bg-white/[0.04] px-3 py-2.5">
-            <div className="truncate text-[15px] font-medium tabular-nums text-zinc-100">{stat.value}</div>
+            {loading ? (
+              <Skeleton shape="text" className="my-[5px] h-3.5 w-14" />
+            ) : (
+              <div className="truncate text-[15px] font-medium tabular-nums text-zinc-100">{stat.value}</div>
+            )}
             <div className="truncate text-xs text-zinc-500">{stat.label}</div>
           </div>
         ))}
@@ -127,7 +139,8 @@ export function ContributionsCard({
         </div>
       </div>
 
-      <div className="overflow-x-auto" onMouseLeave={() => setHover(null)}>
+      <div className={cx("relative overflow-x-auto", loading && "min-h-[120px]")} onMouseLeave={() => setHover(null)} aria-busy={loading || undefined}>
+        {loading && <Skeleton className="absolute left-6 right-0 top-0 h-[102px] rounded-[6px]" />}
         <div
           className="contributions-grid grid min-w-[520px] gap-[3px]"
           data-accent="blue"

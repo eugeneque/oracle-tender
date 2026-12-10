@@ -2,6 +2,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 
 import type { SimilarTender } from "../../api/types";
 import { formatDate, formatPrice } from "../../utils/format";
+import { SkeletonBlocks } from "../board/Skeleton";
 
 /**
  * Вкладка «Похожие» (раздел 5.6 ТЗ): близкие по тексту закупки, они же вход измерения
@@ -44,10 +45,7 @@ export function TenderSimilarTab({
 
   if (isLoading || items === null) {
     return (
-      <div className="flex items-center gap-2 text-sm text-zinc-500">
-        <Loader2 size={14} className="animate-spin" />
-        Поиск похожих тендеров…
-      </div>
+      <SkeletonBlocks rows={4} blockClassName="h-16" />
     );
   }
 

@@ -19,6 +19,7 @@ import { fmt } from "./format";
 import { closePreview, getPreviewRun, notifyProposalsChanged, subscribePreview } from "./previewStore";
 import { REASON_KINDS, reasonReady } from "./reasonPrompt";
 import type { EditReasonValue } from "./reasonPrompt";
+import { SkeletonTable } from "../board/Skeleton";
 
 /**
  * «Предпросмотр исправлений» (07.12.2026, раздел 161).
@@ -241,7 +242,7 @@ function ProposalPreview({ runId, canEdit, onClose }: { runId: number | null; ca
 
       <ModalBody className="flex flex-col !py-3 md:flex-row md:gap-4">
         {!data ? (
-          <p className="m-auto text-sm text-zinc-500">{error ?? "Загружаю предложения…"}</p>
+          error ? <p className="m-auto text-sm text-zinc-500">{error}</p> : <SkeletonTable rows={8} columns={5} className="w-full" />
         ) : data.total === 0 ? (
           <div className="m-auto">
             {result && <ResultBanner result={result} />}

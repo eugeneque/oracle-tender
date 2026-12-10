@@ -21,13 +21,18 @@ const PERIODS = [
 export function ActivityHeatmapCard() {
   const [days, setDays] = useState("30");
   const [data, setData] = useState<ActivityHeatmap | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let alive = true;
     api
       .get<ActivityHeatmap>(`/users/activity/heatmap?days=${days}`)
-      .then((result) => alive && setData(result))
-      .catch(() => alive && setData(null));
+      .then((result) => {
+        if (alive) setData(result);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
     return () => {
       alive = false;
     };
@@ -37,6 +42,7 @@ export function ActivityHeatmapCard() {
   return (
     <HeatmapCard
       title="Действий в системе"
+      loading={data === null && !failed}
       total={data?.total ?? 0}
       delta={data ? percentDelta(data.total, data.previous_total, `к прошлым ${days} дн.`) : null}
       rows={ROWS}

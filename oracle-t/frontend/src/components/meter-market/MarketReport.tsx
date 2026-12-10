@@ -25,6 +25,7 @@ import { BarList, Donut, ExplainNumber, ExportButton, MatrixTable, Panel } from 
 import { ExplainPanel, type ExplainScope } from "./ExplainPanel";
 import { fmt, fmtShare, quarterLabel } from "./format";
 import { useReportVersion } from "./reportStore";
+import { SkeletonList, SkeletonReport, SkeletonTable } from "../board/Skeleton";
 
 /**
  * Отчёт «Рынок ПУ» по поверкам ФГИС «Аршин» (раздел 79 ARCHITECTURE.md, раздел 8 ТЗ).
@@ -260,7 +261,7 @@ function OverviewScreen({
   const set = (patch: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...patch }));
   const active = Object.entries(filters).filter(([, v]) => v !== null);
 
-  if (!data) return <div className="py-24 text-center text-sm text-zinc-600">Считаю поверки…</div>;
+  if (!data) return <SkeletonReport columns={6} rows={10} right={[1, 2, 3, 4, 5]} />;
   const manufacturerName = data.manufacturers.find((m) => m.key === filters.manufacturer_id)?.name;
   const exportQuery = (table: string) => `table=${table}&${params}`;
   // Детализация числа: текущие фильтры экрана плюс уточнение (строка таблицы, сегмент).
@@ -534,7 +535,7 @@ function DesignsScreen({ onError, onExplain }: { onError: (message: string) => v
           onCellClick={explainCell}
         />
       ) : (
-        <div className="py-16 text-center text-sm text-zinc-600">Считаю…</div>
+        <SkeletonTable rows={8} columns={6} right={[1, 2, 3, 4, 5]} className="border-0 bg-transparent" />
       )}
     </Panel>
   );
@@ -573,7 +574,7 @@ function GroupsScreen({ onError, onExplain }: { onError: (message: string) => vo
           onCellClick={explainCell}
         />
       ) : (
-        <div className="py-16 text-center text-sm text-zinc-600">Считаю…</div>
+        <SkeletonTable rows={8} columns={6} right={[1, 2, 3, 4, 5]} className="border-0 bg-transparent" />
       )}
     </Panel>
   );
@@ -658,7 +659,7 @@ function LocalizationScreen({
             />
           </>
         ) : (
-          <div className="py-16 text-center text-sm text-zinc-600">Считаю…</div>
+          <SkeletonTable rows={8} columns={6} right={[1, 2, 3, 4, 5]} className="border-0 bg-transparent" />
         )}
       </Panel>
       <p className="text-xs text-zinc-600">
@@ -762,7 +763,7 @@ function DrillPanel({
           />
           <DrawerBody>
             {error && <Banner tone="error">{error}</Banner>}
-            {!rows && !error && <p className="py-10 text-center text-sm text-zinc-500">Загружаю…</p>}
+            {!rows && !error && <SkeletonList rows={8} />}
             {rows && rows.length === 0 && <EmptyState title="Нет поверок за период" />}
             {rows && rows.length > 0 && (
               <TableFrame>

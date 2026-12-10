@@ -20,3 +20,27 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </BrowserRouter>
   </React.StrictMode>,
 );
+
+// После обновления на сервере у открытой вкладки старый index.html ссылается на файлы страниц прошлой
+// сборки — их уже нет, и переход на страницу падал бы. Vite сообщает об этом событием: перезагружаем
+// вкладку один раз (метка в sessionStorage не даёт зациклиться, если файл не грузится по другой причине).
+window.addEventListener("vite:preloadError", (event) => {
+  try {
+    if (sessionStorage.getItem("oraclet_chunk_reload") === "1") return;
+    sessionStorage.setItem("oraclet_chunk_reload", "1");
+  } catch {
+    return;
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+window.addEventListener("load", () => {
+  // Страница загрузилась целиком — следующая ошибка загрузки снова может перезагрузить вкладку.
+  setTimeout(() => {
+    try {
+      sessionStorage.removeItem("oraclet_chunk_reload");
+    } catch {
+      /* хранилище недоступно — не страшно */
+    }
+  }, 10_000);
+});

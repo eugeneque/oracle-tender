@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Loader2 } from "lucide-react";
+import { ArrowLeft, ChevronRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
@@ -8,6 +8,7 @@ import { AppShell } from "../components/AppShell";
 import { TenderDetailPanel } from "../components/TenderDetailPanel";
 import { BitrixUploadButton } from "../components/tender-detail/BitrixUploadButton";
 import { TenderMonitoringButton } from "../components/tender-detail/TenderMonitoringButton";
+import { TenderDetailSkeleton } from "../components/tender-views/TenderSplitView";
 
 /**
  * Закупка на отдельной странице (замечание 17.09.2026): та же карточка, что справа в
@@ -86,10 +87,7 @@ export function TenderFullPage() {
               onChanged={setTender}
             />
           ) : (
-            <div className="flex h-full items-center justify-center gap-2 text-sm text-zinc-600">
-              <Loader2 size={16} className="animate-spin" />
-              Загрузка…
-            </div>
+            <TenderDetailSkeleton />
           )}
         </div>
       </div>

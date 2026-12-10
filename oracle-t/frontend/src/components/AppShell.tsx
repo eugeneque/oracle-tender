@@ -1,6 +1,6 @@
 import { BookOpen, ChevronDown, PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 
@@ -22,6 +22,7 @@ import { NAV_GROUPS, isNavItemActive, visibleNavItems } from "./nav/navConfig";
 import type { NavItem } from "./nav/navConfig";
 import { EditReasonHost } from "./meter-market/EditReason";
 import { FeedbackHost } from "./board/Feedback";
+import { PageSkeleton } from "./board/Skeleton";
 
 const COLLAPSED_KEY = "nav.sidebarCollapsed";
 // Какие группы боковой панели раскрыты («Тендеры» → «Релевантные», «Неактуальные»).
@@ -71,7 +72,10 @@ export function AppLayout() {
   const main = (
     <main ref={mainRef} className="min-h-0 flex-1 overflow-y-auto">
       <PageHeaderSlotContext.Provider value={headerSlot}>
-        <Outlet />
+        {/* Страница грузится своим файлом (App.tsx): пока он едет — заглушки, каркас с меню остаётся. */}
+        <Suspense fallback={<PageSkeleton />}>
+          <Outlet />
+        </Suspense>
       </PageHeaderSlotContext.Provider>
       {/* Окно причины правки «Рынка ПУ» (раздел 160): один хост на приложение — правки идут из разных экранов. */}
       <EditReasonHost />

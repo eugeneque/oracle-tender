@@ -19,6 +19,7 @@ import {
 } from "../../utils/format";
 import { useUnseenEvents } from "../../hooks/useUnseenEvents";
 import { newEventsDot } from "../tender-detail/TenderEventsJournal";
+import { Skeleton } from "../board/Skeleton";
 
 /** Ключи совпадают с именами полей в API (`sort_by`): сортировка выполняется запросом к
  * серверу, поэтому промежуточный словарь «ключ колонки → имя поля» был бы лишним звеном. */
@@ -82,7 +83,10 @@ export function TenderTableView({
   sortKey,
   direction,
   onSortChange,
+  loading = false,
 }: {
+  /** Выдача перечитывается: шапка с сортировкой остаётся, строки — заглушками (Skeleton BoardUI). */
+  loading?: boolean;
   tenders: Tender[];
   onOpen: (tender: Tender) => void;
   sortKey: SortKey;
@@ -137,8 +141,24 @@ export function TenderTableView({
             })}
           </tr>
         </thead>
-        <tbody>
-          {sorted.map((tender) => {
+        <tbody aria-busy={loading || undefined}>
+          {loading &&
+            Array.from({ length: 12 }, (_, row) => (
+              <tr key={`skeleton-${row}`} aria-hidden className="border-b border-white/[0.04] last:border-0">
+                {COLUMNS.map((column, index) => (
+                  <td key={column.key} className="px-2.5 py-2">
+                    <div className={`flex flex-col gap-1.5 ${column.align === "right" ? "items-end" : ""}`}>
+                      <Skeleton
+                        shape="text"
+                        className={`h-3 ${column.align === "right" ? "w-8" : ["w-11/12", "w-3/4", "w-4/5", "w-2/3"][(row + index) % 4]}`}
+                      />
+                      {index === 0 && <Skeleton shape="text" className={`h-2.5 ${row % 2 ? "w-1/2" : "w-2/5"}`} />}
+                    </div>
+                  </td>
+                ))}
+              </tr>
+            ))}
+          {!loading && sorted.map((tender) => {
             const left = daysLeft(tender.application_end);
             const percent = percentValue(tender.win_percentage);
             const aiScore = percentValue(tender.ai_score);

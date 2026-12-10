@@ -20,3 +20,4 @@ ARCHITECTURE.md). Наши обёртки с прежним API — `src/compone
 
 Перевод подписей — без правки файлов: `TemplateCopyProvider` в `components/board/BoardCopy.tsx`.
 | `hooks/use-count-up.ts` | без правок (10.12.2026) | счётчик в заголовках карточек активности, раздел 181 |
+| `components/base/skeleton/skeleton.tsx` | `inert={!isLoaded}` → `inert=""` только пока не загружено | React 18 не знает булев `inert` и не выводит атрибут; CSS полосы — в `index.css` (`.bui-skeleton`), раздел 182 |

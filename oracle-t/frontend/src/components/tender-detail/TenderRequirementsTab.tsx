@@ -1,4 +1,5 @@
 import type { Requirement, RequirementKind, TenderPosition } from "../../api/types";
+import { SkeletonList } from "../board/Skeleton";
 
 /** Вид требования (18.09.2026) — заголовки разделов вкладки. Порядок — по тому, что
  * тендерщик читает первым: требования к товару идут в матрицу соответствия, остальное —
@@ -277,7 +278,7 @@ function EmptyRequirements({ analysis }: { analysis: AnalysisState | null }) {
   // выбирать между «не из чего извлекать» и «документы разобраны» нельзя: второе
   // утверждение через полминуты окажется ложью.
   if (analysis === null || (analysis.ran && analysis.documentsWithText === null)) {
-    return <div className={shell}>Загрузка…</div>;
+    return <SkeletonList rows={6} />;
   }
 
   if (!analysis.ran) {

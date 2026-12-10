@@ -55,6 +55,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
   (последняя — `0142_user_actions`), докстринг миграции объясняет «зачем».
+- Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка
+  `background_jobs` и `user_actions` — `log_service.purge_old_entries`; раздел 182.
 - Активность пользователей (лента действий, сетка за год, ИИ по областям, тепловая карта, «Последний заход») —
   таблица `user_actions` (пишет `AuditLogMiddleware` по `user_activity_rules`), `user_activity_service`,
   фронт `pages/UserDetail.tsx`, `components/users/`, `board/ContributionsCard`/`HeatmapCard`; раздел 181.

@@ -23,6 +23,7 @@ import { bumpReport } from "./reportStore";
 import { ValueEditor } from "./ValueEditor";
 import type { EditField } from "./ValueEditor";
 import { VariantMapper } from "./VariantMapper";
+import { SkeletonList, SkeletonTable } from "../board/Skeleton";
 
 /**
  * Детализация итогового числа «Рынка ПУ» (замечания 09.11.2026, раздел 92).
@@ -192,7 +193,7 @@ export function ExplainPanel({ scope, onClose, canEdit = false }: { scope: Expla
             {mode.kind === "list" && (
               <DrawerBody>
                 {error && <Banner tone="error">{error}</Banner>}
-                {!data && !error && <p className="py-16 text-center text-sm text-zinc-500">Собираю позиции…</p>}
+                {!data && !error && <SkeletonTable rows={10} columns={5} right={[3, 4]} />}
                 {data && (
                   <>
                     <div className="mb-6 flex flex-wrap items-end gap-x-10 gap-y-3">
@@ -653,7 +654,7 @@ function ModificationEditor({
       alive = false;
     };
   }, [typeId, modificationId]);
-  if (!mod) return <DrawerBody><p className="py-10 text-center text-sm text-zinc-500">Загружаю модификацию…</p></DrawerBody>;
+  if (!mod) return <DrawerBody><SkeletonList rows={7} /></DrawerBody>;
   return (
     <ModificationForm
       layout="drawer"

@@ -3,6 +3,7 @@ import { Download, Pause, Play } from "lucide-react";
 
 import { ApiError, api, downloadFile } from "../../api/client";
 import type { LogEntry, LogFacets, LogPage } from "../../api/types";
+import { SkeletonList } from "../board/Skeleton";
 
 const REFRESH_MS = 5_000;
 const PAGE_SIZE = 200;
@@ -291,7 +292,7 @@ export function LogsSection({ fixedComponent }: { fixedComponent?: string } = {}
           className="h-[60vh] min-h-80 overflow-y-auto rounded-lg border border-white/[0.06] bg-black/40 p-3 font-mono text-xs leading-relaxed"
         >
           {isLoading && entries.length === 0 ? (
-            <div className="text-zinc-600">Загружаю журнал…</div>
+            <SkeletonList rows={14} dense />
           ) : entries.length === 0 ? (
             <div className="text-zinc-600">Записей по этим условиям нет.</div>
           ) : (

@@ -13,6 +13,7 @@ import { Banner } from "../board/Surface";
 import { NO_RIGHT } from "./ModificationForm";
 import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
 import { withReason } from "./reasonPrompt";
+import { SkeletonTable } from "../board/Skeleton";
 
 /**
  * Интерфейс по коду в написании (23.11.2026, раздел 122 ARCHITECTURE.md). Аналитик: «надо, чтобы интерфейсы
@@ -111,7 +112,7 @@ export function InterfaceReviewQueue({ canEdit, report, fail }: { canEdit: boole
     setOpenId(null);
     load();
   };
-  if (!data) return <div className="py-16 text-center text-sm text-zinc-500">Загружаю очередь…</div>;
+  if (!data) return <SkeletonTable rows={10} columns={5} />;
   if (data.items.length === 0)
     return <EmptyState icon={Check} title="Спорных интерфейсов нет" description="Сюда попадают написания, где код интерфейса расходится с модификацией или зависит от модуля." />;
   return (

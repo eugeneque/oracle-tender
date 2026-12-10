@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import type { TenderExtraSections } from "../../api/types";
 import { formatDateTime } from "../../utils/format";
 import { InlineMarkdown } from "./InlineMarkdown";
+import { SkeletonList } from "../board/Skeleton";
 
 /**
  * Вкладка «Дополнительно» (раздел 5.6 ТЗ) — девять разделов извлечённых условий закупки.
@@ -44,10 +45,7 @@ export function TenderExtraTab({
 
   if (isLoading) {
     return (
-      <div className="flex items-center gap-2 text-sm text-zinc-500">
-        <Loader2 size={14} className="animate-spin" />
-        Загрузка разделов…
-      </div>
+      <SkeletonList rows={6} />
     );
   }
 

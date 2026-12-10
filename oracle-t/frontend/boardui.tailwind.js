@@ -159,6 +159,9 @@ export function boarduiPlugin({ addBase, addUtilities }) {
     ".ease": { transitionTimingFunction: "ease" },
     ".bg-linear-to-b": { backgroundImage: "linear-gradient(to bottom, var(--tw-gradient-stops))" },
     ".min-w-\\(--trigger-width\\)": { minWidth: "var(--trigger-width)" },
+    // Tailwind 4 красит `цвет/8` через color-mix; Tailwind 3 не умеет прозрачность у цвета из var() —
+    // заглушки Skeleton (`bg-text-primary/8`) остались бы без фона.
+    ".bg-text-primary\\/8": { backgroundColor: "color-mix(in oklab, var(--color-text-primary) 8%, transparent)" },
     ".button-press-motion": {
       transition:
         "background-color var(--button-transition-ms) ease, border-color var(--button-transition-ms) ease, " +

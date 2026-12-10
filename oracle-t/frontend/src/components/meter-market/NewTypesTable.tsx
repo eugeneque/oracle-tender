@@ -12,6 +12,7 @@ import { CatalogJobs } from "./CatalogJobs";
 import { PAGE_SIZE, clampPage, fmt, pageSlice } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
 import { withReason } from "./reasonPrompt";
+import { SkeletonTable } from "../board/Skeleton";
 
 interface Props {
   canEdit: boolean;
@@ -94,7 +95,7 @@ export function NewTypesTable({ canEdit, report, fail }: Props) {
       </div>
       <CatalogJobs jobs={jobs} onCancel={cancelJob} onDismiss={dismissJob} />
       {!types ? (
-        <div className="py-12 text-center text-sm text-zinc-500">Загружаю…</div>
+        <SkeletonTable rows={8} columns={5} />
       ) : types.length === 0 ? (
         <EmptyState title="Новых типов нет" description="Они появятся после ночной загрузки, если в поверках встретится незнакомый тип." />
       ) : (

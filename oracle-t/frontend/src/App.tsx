@@ -1,30 +1,47 @@
+import { Suspense, lazy } from "react";
+import type { ComponentType } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AuthProvider } from "./context/AuthContext";
 import { AppLayout } from "./components/AppShell";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { WHATS_NEW_PATH } from "./components/nav/WhatsNew";
-import { AccountPage } from "./pages/Account";
-import { AiSettingsPage } from "./pages/AiSettings";
-import { AnalyticsPage } from "./pages/Analytics";
-import { AppDetailPage, AppsPage, LegacyIntegrationsRedirect } from "./pages/Apps";
-import { CatalogPage } from "./pages/Catalog";
-import { ChangelogPage } from "./pages/Changelog";
-import { CompanyPage } from "./pages/Company";
-import { HomePage } from "./pages/Home";
 import { LoginPage } from "./pages/Login";
-import { LogsPage } from "./pages/Logs";
-import { SettingsPage } from "./pages/Settings";
-import { SystemUpdatePage } from "./pages/SystemUpdate";
-import { TenderFullPage } from "./pages/TenderFull";
 import { TendersPage } from "./pages/Tenders";
-import { UsersPage } from "./pages/Users";
-import { UserDetailPage } from "./pages/UserDetail";
-import { WikiArticlePage, WikiPage } from "./pages/Wiki";
+
+/**
+ * Страницы — отдельными файлами сборки (10.12.2026): раньше всё приложение было одним файлом на 2 МБ, и
+ * вход на «Тендеры» тянул «Аналитику», «Каталог», Wiki и настройки целиком. Сразу грузятся только вход и
+ * «Тендеры» — первая страница после входа; остальные — при первом переходе (пока едут — заглушки
+ * Skeleton в каркасе, `AppLayout`).
+ */
+const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) =>
+  lazy(() => load().then((module) => ({ default: module[name] })));
+
+const AccountPage = page(() => import("./pages/Account"), "AccountPage");
+const AiSettingsPage = page(() => import("./pages/AiSettings"), "AiSettingsPage");
+const AnalyticsPage = page(() => import("./pages/Analytics"), "AnalyticsPage");
+const CatalogPage = page(() => import("./pages/Catalog"), "CatalogPage");
+const ChangelogPage = page(() => import("./pages/Changelog"), "ChangelogPage");
+const CompanyPage = page(() => import("./pages/Company"), "CompanyPage");
+const HomePage = page(() => import("./pages/Home"), "HomePage");
+const LogsPage = page(() => import("./pages/Logs"), "LogsPage");
+const SettingsPage = page(() => import("./pages/Settings"), "SettingsPage");
+const SystemUpdatePage = page(() => import("./pages/SystemUpdate"), "SystemUpdatePage");
+const TenderFullPage = page(() => import("./pages/TenderFull"), "TenderFullPage");
+const UsersPage = page(() => import("./pages/Users"), "UsersPage");
+const UserDetailPage = page(() => import("./pages/UserDetail"), "UserDetailPage");
+const WikiArticlePage = page(() => import("./pages/Wiki"), "WikiArticlePage");
+const WikiPage = page(() => import("./pages/Wiki"), "WikiPage");
+const AppDetailPage = page(() => import("./pages/Apps"), "AppDetailPage");
+const AppsPage = page(() => import("./pages/Apps"), "AppsPage");
+const LegacyIntegrationsRedirect = page(() => import("./pages/Apps"), "LegacyIntegrationsRedirect");
 
 export default function App() {
   return (
     <AuthProvider>
+      {/* Страницы вне каркаса (Wiki) ждут свой файл здесь; страницы каркаса — в `AppLayout`, с заглушками. */}
+      <Suspense fallback={<div aria-busy className="h-screen" />}>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         {/* Сова Wiki (19.11.2026) — база знаний со своей шапкой, вне каркаса с боковой панелью;
@@ -90,6 +107,7 @@ export default function App() {
         </Route>
         <Route path="*" element={<Navigate to="/tenders" replace />} />
       </Routes>
+      </Suspense>
     </AuthProvider>
   );
 }

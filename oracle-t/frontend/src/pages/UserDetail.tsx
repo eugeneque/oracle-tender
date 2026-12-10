@@ -14,6 +14,7 @@ import { ContributionsCard } from "../components/board/ContributionsCard";
 import { RowMenu } from "../components/board/Menu";
 import type { RowMenuItem } from "../components/board/Menu";
 import { Card, EmptyState } from "../components/board/Surface";
+import { Skeleton, SkeletonList, SkeletonTableRows } from "../components/board/Skeleton";
 import { Pagination, TableFrame, Td, Th, THead, Tr } from "../components/board/Table";
 import { NAV_ITEMS } from "../components/nav/navConfig";
 import { PageHeaderPortal } from "../components/nav/PageHeaderSlot";
@@ -138,7 +139,7 @@ function ActionsFeed({ userId }: { userId: string }) {
 
   return (
     <Card title="Последние действия" padded={false}>
-      <TableFrame busy={data === null} className="rounded-none border-x-0 border-b-0 bg-transparent">
+      <TableFrame className="rounded-none border-x-0 border-b-0 bg-transparent">
         <colgroup>
           <col className="w-[190px]" />
           <col className="w-[28%]" />
@@ -153,8 +154,10 @@ function ActionsFeed({ userId }: { userId: string }) {
             <Th>Закупка</Th>
           </tr>
         </THead>
-        <tbody>
-          {data && data.items.length === 0 ? (
+        <tbody aria-busy={data === null || undefined}>
+          {data === null ? (
+            <SkeletonTableRows rows={PAGE_SIZE} columns={4} />
+          ) : data.items.length === 0 ? (
             <tr>
               <Td colSpan={4} className="py-8 text-center text-zinc-500">
                 Действий пока нет
@@ -201,13 +204,14 @@ export function UserDetailPage() {
   const { user: me } = useAuth();
   const [users, setUsers] = useState<User[] | null>(null);
   const [stats, setStats] = useState<UserStats | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
   const [panel, setPanel] = useState<UserPanel | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     api.get<User[]>("/users").then(setUsers).catch(() => setUsers([]));
-    api.get<UserStats>(`/users/${userId}/stats`).then(setStats).catch(() => setStats(null));
+    api.get<UserStats>(`/users/${userId}/stats`).then(setStats).catch(() => setStatsFailed(true));
   }, [userId]);
   useEffect(load, [load]);
 
@@ -323,11 +327,21 @@ export function UserDetailPage() {
                 </dl>
               </>
             ) : (
-              <div className="h-64" />
+              <div aria-busy>
+                <div className="mb-4 flex items-center gap-3">
+                  <Skeleton shape="circle" className="size-14 shrink-0" />
+                  <div className="flex flex-1 flex-col gap-1.5">
+                    <Skeleton shape="text" className="h-4 w-36" />
+                    <Skeleton shape="text" className="h-3 w-20" />
+                  </div>
+                </div>
+                <SkeletonList rows={5} dense />
+              </div>
             )}
           </Card>
 
           <ContributionsCard
+            loading={stats === null && !statsFailed}
             title="Действий"
             delta={contributions ? percentDelta(contributions.month_total, contributions.prev_month_total, "за месяц") : null}
             days={contributions?.days ?? []}
@@ -340,11 +354,22 @@ export function UserDetailPage() {
           />
         </div>
 
-        {stats && (
+        {stats ? (
           <div className="mt-4 grid gap-4 xl:grid-cols-2">
             <AiAreas stats={stats.ai} />
             <WorkTable work={stats.work} />
           </div>
+        ) : (
+          !statsFailed && (
+            <div className="mt-4 grid gap-4 xl:grid-cols-2">
+              <Card title="Модель ИИ по областям" className="min-w-0">
+                <SkeletonList rows={4} />
+              </Card>
+              <Card title="Правки ответов ИИ и автозаполнения" className="min-w-0">
+                <SkeletonList rows={5} dense />
+              </Card>
+            </div>
+          )
         )}
 
         {userId && (

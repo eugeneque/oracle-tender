@@ -19,6 +19,7 @@ import { DeviceDrawer } from "./DeviceDrawer";
 import { DESIGNS } from "./ModificationForm";
 import { fmt } from "./format";
 import { useCatalogJobs } from "./useCatalogJobs";
+import { SkeletonTable } from "../board/Skeleton";
 
 const DESIGN_LABEL = Object.fromEntries(DESIGNS.map((d) => [d.value, d.label]));
 const REVIEW_LABEL: Record<MarketType["review_status"], string> = { new: "на решении", included: "в отчёте", excluded: "не в отчёте" };
@@ -220,7 +221,7 @@ export function DeviceCatalog({ canEdit, report, fail }: Props) {
       <CatalogJobs jobs={jobs} onCancel={cancelJob} onDismiss={dismissJob} />
 
       {!rows ? (
-        <div className="py-16 text-center text-sm text-zinc-500">Загружаю таблицу…</div>
+        <SkeletonTable rows={12} columns={6} />
       ) : rows.length === 0 ? (
         <EmptyState title="Ничего не найдено" description="Измените поиск или фильтры." />
       ) : (

@@ -3,6 +3,7 @@ import { Loader2, MessageSquare, PencilLine, Send } from "lucide-react";
 
 import type { TenderHistoryEntry } from "../../api/types";
 import { formatDateTime, relevanceLabel, tenderTypeLabel } from "../../utils/format";
+import { SkeletonList } from "../board/Skeleton";
 
 /** Значение поля в человеческом виде: в истории хранятся коды (`supply_only`, `confirmed`),
  * а читать ленту должен человек. */
@@ -55,10 +56,7 @@ export function TenderHistoryTab({
       </div>
 
       {entries === null ? (
-        <div className="flex items-center gap-2 text-sm text-zinc-500">
-          <Loader2 size={14} className="animate-spin" />
-          Загрузка истории…
-        </div>
+        <SkeletonList rows={5} />
       ) : entries.length === 0 ? (
         <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-sm text-zinc-500">
           Изменений пока не было.
