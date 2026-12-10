@@ -59,6 +59,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
   «только поверка» — не наше (`ai_relevance_service.rule_answer`), «Условия договора» без сроков закупки; раздел 184.
+- Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf`, `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`); раздел 185.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка
   `background_jobs` и `user_actions` — `log_service.purge_old_entries`; раздел 182.
 - Активность пользователей (лента действий, сетка за год, ИИ по областям, тепловая карта, «Последний заход») —

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Ban, CheckCircle2, KeyRound, Pencil, SquareArrowOutUpRight, Trash2, UserPlus, Users as UsersIcon } from "lucide-react";
+import { Ban, CheckCircle2, FileDown, KeyRound, Pencil, SquareArrowOutUpRight, Trash2, UserPlus, Users as UsersIcon } from "lucide-react";
 
 import { api } from "../api/client";
 import type { User } from "../api/types";
@@ -23,6 +23,7 @@ import type { UserPanel } from "../components/users/UserForms";
 import {
   ROLE_CHIP,
   deleteUserWithConfirm,
+  downloadUserReport,
   errorText,
   formatSeen,
   isLastActiveAdmin,
@@ -110,6 +111,7 @@ export function UsersPage() {
     const locked = isSelf || isLastActiveAdmin(user, users) || busyId === user.id;
     const items: RowMenuItem[] = [
       { id: "open", label: "Открыть профиль", icon: SquareArrowOutUpRight, onAction: () => navigate(`/users/${user.id}`) },
+      { id: "report", label: "Скачать отчёт PDF", icon: FileDown, onAction: () => void downloadUserReport(user) },
       { id: "edit", label: "Изменить данные и роль", icon: Pencil, onAction: () => openPanel({ kind: "edit", user }) },
     ];
     // Пароль системного администратора — только в `.env` и `reset_admin.py`: пункта нет вовсе.

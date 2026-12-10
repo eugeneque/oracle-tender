@@ -72,6 +72,7 @@ RULES: list[Rule] = [
     _r("GET", r"/export/bitrix24-leads\.csv", "export.bitrix_leads", "Лиды Битрикс24 в CSV", "export"),
     _r("GET", r"/ai-usage/export\.xlsx", "export.ai_usage", "Расход ИИ в Excel", "export"),
     _r("GET", r"/logs/export", "export.logs", "Журнал в файл", "export"),
+    _r("GET", rf"/users/{_ID}/report\.pdf", "export.user_report", "Отчёт по пользователю в PDF", "export"),
     _r("GET", r"/meter-market/export\.xlsx", "export.meter_market", "«Рынок ПУ» в Excel", "export"),
     _r("GET", r"/meter-market/explain\.xlsx", "export.meter_market_explain", "Детализация «Рынка ПУ» в Excel", "export"),
     _r("GET", r"/meter-market/edits/export", "export.meter_market_edits", "Журнал правок в файл", "export"),

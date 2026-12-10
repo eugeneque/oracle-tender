@@ -19,6 +19,8 @@ beautifulsoup4==4.12.3
 lxml==5.3.0
 playwright==1.49.1
 pdfplumber==0.11.4
+# Отчёт по пользователю в PDF (раздел 185): вёрстка как в интерфейсе, шрифт Inter — app/assets/fonts.
+reportlab==4.2.5
 pytesseract==0.3.13
 python-docx==1.1.2
 openpyxl==3.1.5

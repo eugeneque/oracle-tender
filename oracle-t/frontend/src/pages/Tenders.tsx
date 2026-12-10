@@ -1274,9 +1274,9 @@ export function TendersPage() {
                 остаётся шапка, у двух панелей — открытая карточка справа (раньше «Загрузка…» снимало
                 всю страницу, и карточка грузилась заново при каждом переходе по страницам). */}
             {isLoading && activeView === "kanban" ? (
-              <div aria-busy className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-hidden sm:grid-cols-2 xl:grid-cols-5">
+              <div aria-busy className="flex min-h-0 flex-1 items-start gap-4 overflow-hidden">
                 {COLUMNS.map((column, index) => (
-                  <div key={column.stage} className="min-w-[260px] rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3">
+                  <div key={column.stage} className="min-w-[260px] flex-1 basis-0 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3">
                     <div className="mb-3 flex items-center gap-2 px-1">
                       <span className={`h-3.5 w-1 rounded-full ${column.accent}`} />
                       <h2 className="text-sm font-semibold text-zinc-200">{column.label}</h2>
@@ -1307,14 +1307,16 @@ export function TendersPage() {
                 />
               </div>
             ) : activeView === "kanban" ? (
-              <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-auto sm:grid-cols-2 xl:grid-cols-5">
+              // Колонки — строкой с прокруткой вбок (10.12.2026): в сетке на 5 столбцов шесть колонок
+              // с min-w 260 px не помещались и наезжали друг на друга, шестая уезжала на вторую строку.
+              <div className="flex min-h-0 flex-1 items-start gap-4 overflow-auto pb-1">
                 {COLUMNS.map((column) => {
                   const items = boardColumns[column.stage] ?? [];
                   const count = boardCounts[column.stage] ?? 0;
                   return (
                     <div
                       key={column.stage}
-                      className="min-w-[260px] rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3"
+                      className="min-w-[260px] flex-1 basis-0 rounded-2xl border border-white/[0.06] bg-white/[0.02] p-3"
                     >
                       <div className="mb-3 flex items-center gap-2 px-1">
                         <span

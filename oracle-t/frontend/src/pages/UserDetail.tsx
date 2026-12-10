@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Ban, CheckCircle2, KeyRound, Pencil, Trash2, UserX, Users as UsersIcon } from "lucide-react";
+import { Ban, CheckCircle2, FileDown, KeyRound, Pencil, Trash2, UserX, Users as UsersIcon } from "lucide-react";
 
 import { api } from "../api/client";
 import type { User, UserActionsPage, UserStats } from "../api/types";
@@ -24,6 +24,7 @@ import { WEEKDAY_NAMES, compactNumber, percentDelta } from "../components/users/
 import {
   ROLE_CHIP,
   deleteUserWithConfirm,
+  downloadUserReport,
   formatSeen,
   isLastActiveAdmin,
   roleLockedReason,
@@ -205,6 +206,7 @@ export function UserDetailPage() {
   const [users, setUsers] = useState<User[] | null>(null);
   const [stats, setStats] = useState<UserStats | null>(null);
   const [statsFailed, setStatsFailed] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const [panel, setPanel] = useState<UserPanel | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -279,6 +281,19 @@ export function UserDetailPage() {
             )}
             {user && (
               <div className="ml-auto flex shrink-0 items-center gap-2">
+                {/* Отчёт в PDF — то же, что на странице, с датой, временем и автором (раздел 185). */}
+                <Button
+                  size="sm"
+                  icon={FileDown}
+                  busy={reporting}
+                  onClick={async () => {
+                    setReporting(true);
+                    await downloadUserReport(user);
+                    setReporting(false);
+                  }}
+                >
+                  <span className="header-label">Скачать PDF</span>
+                </Button>
                 {!user.is_system && (
                   <Button size="sm" icon={KeyRound} onClick={() => openPanel({ kind: "password", user })}>
                     <span className="header-label">Сменить пароль</span>

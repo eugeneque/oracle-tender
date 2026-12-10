@@ -1,4 +1,4 @@
-import { ApiError, api } from "../../api/client";
+import { ApiError, api, downloadFile } from "../../api/client";
 import type { User, UserRole } from "../../api/types";
 import { confirmAction, toast } from "../board/Feedback";
 
@@ -66,6 +66,20 @@ export async function deleteUserWithConfirm(user: User): Promise<boolean> {
     return true;
   } catch (err) {
     toast(errorText(err, "Не удалось удалить пользователя"), "error");
+    return false;
+  }
+}
+
+/**
+ * Статистика пользователя в PDF (раздел 185): файл собирает сервер — тот же набор, что на странице
+ * пользователя, в шапке — дата, время и кто сформировал. Возвращает false, если не получилось.
+ */
+export async function downloadUserReport(user: User): Promise<boolean> {
+  try {
+    await downloadFile(`/users/${user.id}/report.pdf`, `Активность — ${user.full_name}.pdf`);
+    return true;
+  } catch (err) {
+    toast(errorText(err, "Не удалось сформировать отчёт"), "error");
     return false;
   }
 }

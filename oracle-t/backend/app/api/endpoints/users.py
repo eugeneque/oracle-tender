@@ -1,4 +1,6 @@
+import urllib.parse
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
@@ -8,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_admin
 from app.db.session import get_db
 from app.models.user import User, UserRole
-from app.services import user_activity_service
+from app.services import user_activity_service, user_report_pdf
 from app.schemas.user import (
     ActivityHeatmap,
     UserActionsPage,
@@ -112,6 +114,29 @@ def get_user_stats(
     """Активность за год, работа с ИИ и правки автозаполнения (раздел 181)."""
 
     return user_activity_service.user_stats(db, _get_user_or_404(db, user_id))
+
+
+@router.get("/{user_id}/report.pdf")
+def get_user_report_pdf(
+    user_id: uuid.UUID, db: Session = Depends(get_db), admin: User = Depends(require_admin)
+) -> Response:
+    """Статистика пользователя в PDF — то же, что на его странице, с датой, временем и автором
+    отчёта в шапке (раздел 185). Выгрузка попадает в ленту действий автора (`export.user_report`)."""
+
+    user = _get_user_or_404(db, user_id)
+    content = user_report_pdf.build(db, user, admin, is_system=is_system_username(user.username))
+    stamp = datetime.now(user_report_pdf.MSK).strftime("%Y-%m-%d")
+    file_name = f"Активность — {user.full_name} — {stamp}.pdf"
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=\"user-activity-{stamp}.pdf\"; filename*=UTF-8''{urllib.parse.quote(file_name)}"
+            ),
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @router.patch("/{user_id}", response_model=UserOut)
