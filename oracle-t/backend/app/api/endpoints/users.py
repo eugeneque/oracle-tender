@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -8,7 +8,11 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, require_admin
 from app.db.session import get_db
 from app.models.user import User, UserRole
+from app.services import user_activity_service
 from app.schemas.user import (
+    ActivityHeatmap,
+    UserActionsPage,
+    UserStats,
     UserCreate,
     UserOut,
     UserPasswordChange,
@@ -33,6 +37,17 @@ def get_users(
     db: Session = Depends(get_db), _admin: User = Depends(require_admin)
 ) -> list[User]:
     return list_users(db)
+
+
+@router.get("/activity/heatmap", response_model=ActivityHeatmap)
+def get_activity_heatmap(
+    days: int = Query(30, ge=1, le=366),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict:
+    """Когда пользуются системой: действия всех по дням недели и часам (раздел 181)."""
+
+    return user_activity_service.heatmap(db, days=days)
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
@@ -67,6 +82,36 @@ def _ensure_password_changeable(user: User) -> None:
                 "и сбрасывается командой reset_admin.py"
             ),
         )
+
+
+@router.get("/{user_id}", response_model=UserOut)
+def get_user(
+    user_id: uuid.UUID, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> User:
+    return _get_user_or_404(db, user_id)
+
+
+@router.get("/{user_id}/actions", response_model=UserActionsPage)
+def get_user_actions(
+    user_id: uuid.UUID,
+    page: int = Query(0, ge=0),
+    page_size: int = Query(10, ge=1, le=100),
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_admin),
+) -> dict:
+    """Лента «Последние действия» на странице пользователя (раздел 181)."""
+
+    _get_user_or_404(db, user_id)
+    return user_activity_service.actions_page(db, user_id, page=page, page_size=page_size)
+
+
+@router.get("/{user_id}/stats", response_model=UserStats)
+def get_user_stats(
+    user_id: uuid.UUID, db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+) -> dict:
+    """Активность за год, работа с ИИ и правки автозаполнения (раздел 181)."""
+
+    return user_activity_service.user_stats(db, _get_user_or_404(db, user_id))
 
 
 @router.patch("/{user_id}", response_model=UserOut)

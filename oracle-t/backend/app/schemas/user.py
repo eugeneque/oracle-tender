@@ -40,6 +40,7 @@ class UserOut(BaseModel):
     # Когда загружен аватар; `None` — аватара нет. Сами байты в ответ не входят: их отдаёт
     # `GET /users/{id}/avatar`, а эта метка нужна интерфейсу, чтобы перечитать картинку.
     avatar_updated_at: datetime | None = None
+    last_seen_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -65,3 +66,85 @@ class MeUpdate(BaseModel):
     пароль сознательно не здесь — их меняет администратор в разделе «Пользователи»."""
 
     full_name: str = Field(min_length=1, max_length=255)
+
+
+# ── Активность пользователя (10.12.2026, раздел 181) ─────────────────────────────────────
+
+
+class UserActionOut(BaseModel):
+    id: int
+    created_at: datetime
+    action: str
+    label: str
+    kind: str
+    kind_label: str
+    tender_id: uuid.UUID | None = None
+    tender_title: str | None = None
+    details: str | None = None
+
+
+class UserActionsPage(BaseModel):
+    total: int
+    items: list[UserActionOut]
+
+
+class ContributionDay(BaseModel):
+    date: str
+    count: int
+
+
+class Contributions(BaseModel):
+    days: list[ContributionDay]
+    year_total: int
+    month_total: int
+    prev_month_total: int
+
+
+class BusiestWeekday(BaseModel):
+    # 0 — понедельник.
+    weekday: int
+    count: int
+
+
+class AiArea(BaseModel):
+    label: str
+    calls: int
+    tokens: int
+
+
+class AiStats(BaseModel):
+    month_calls: int
+    month_tokens: int
+    prev_month_calls: int
+    prev_month_tokens: int
+    total_calls: int
+    areas: list[AiArea]
+
+
+class WorkArea(BaseModel):
+    key: str
+    label: str
+    available: bool
+    total: int
+    month: int
+    last_at: datetime | None = None
+
+
+class UserStats(BaseModel):
+    last_seen_at: datetime | None = None
+    contributions: Contributions
+    busiest_weekday: BusiestWeekday | None = None
+    longest_streak: int
+    active_days: int
+    ai: AiStats
+    work: list[WorkArea]
+
+
+class ActivityHeatmap(BaseModel):
+    days: int
+    # 7 строк (пн…вс) × 24 часа, по Москве.
+    cells: list[list[int]]
+    total: int
+    previous_total: int
+    active_users: int
+

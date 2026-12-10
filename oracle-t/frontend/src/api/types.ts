@@ -10,6 +10,8 @@ export interface User {
   is_system?: boolean;
   /** Когда загружен аватар; `null` — аватара нет. Байты отдаёт `/auth/me/avatar`. */
   avatar_updated_at: string | null;
+  /** Последний заход: вход или работа в системе (с точностью до 5 минут); `null` — не заходил. */
+  last_seen_at?: string | null;
   /** Личный выбор модели ИИ; `null` — действует системная по умолчанию. Поле есть только
    * у своей учётной записи (`/auth/me`). */
   ai_provider?: AiProviderKey | null;
@@ -2990,3 +2992,64 @@ export interface MarketProposalDecision {
   /** Удалено полных обозначений, от которых ушли все написания (уборка, раздел 172). */
   dropped?: number;
 }
+
+// ── Активность пользователя (10.12.2026, раздел 181 ARCHITECTURE.md) ─────────────────────
+
+export interface UserActionItem {
+  id: number;
+  created_at: string;
+  action: string;
+  label: string;
+  kind: string;
+  kind_label: string;
+  tender_id: string | null;
+  tender_title: string | null;
+  details: string | null;
+}
+
+export interface UserActionsPage {
+  total: number;
+  items: UserActionItem[];
+}
+
+export interface UserWorkArea {
+  key: string;
+  label: string;
+  available: boolean;
+  total: number;
+  month: number;
+  last_at: string | null;
+}
+
+export interface UserStats {
+  last_seen_at: string | null;
+  contributions: {
+    days: { date: string; count: number }[];
+    year_total: number;
+    month_total: number;
+    prev_month_total: number;
+  };
+  /** 0 — понедельник. */
+  busiest_weekday: { weekday: number; count: number } | null;
+  longest_streak: number;
+  active_days: number;
+  ai: {
+    month_calls: number;
+    month_tokens: number;
+    prev_month_calls: number;
+    prev_month_tokens: number;
+    total_calls: number;
+    areas: { label: string; calls: number; tokens: number }[];
+  };
+  work: UserWorkArea[];
+}
+
+export interface ActivityHeatmap {
+  days: number;
+  /** 7 строк (пн…вс) × 24 часа, по Москве. */
+  cells: number[][];
+  total: number;
+  previous_total: number;
+  active_users: number;
+}
+

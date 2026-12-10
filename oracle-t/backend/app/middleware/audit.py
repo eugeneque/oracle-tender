@@ -9,7 +9,9 @@ from starlette.responses import Response
 from app.core.security import decode_access_token
 from app.db.session import SessionLocal
 from app.models.log import LogLevel
+from app.models.user_action import UserAction
 from app.services.audit import log_action
+from app.services.user_activity_rules import classify
 
 # Действия, которые не имеют смысла журналировать на уровне HTTP-middleware, так как
 # они не меняют состояние системы (или, как /auth/login, уже журналируются на уровне
@@ -38,7 +40,14 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
     ) -> Response:
         response = await call_next(request)
 
-        if request.method == "GET" or request.url.path.startswith(_SKIP_PREFIXES):
+        if request.url.path.startswith(_SKIP_PREFIXES):
+            return response
+        # Действие пользователя для ленты и активности (10.12.2026, раздел 181): изменения и
+        # скачивания файлов — GET-выгрузки тоже, хотя в журнал GET не пишется.
+        action = classify(request.method, request.url.path) if response.status_code < 400 else None
+        if request.method == "GET":
+            if action is not None:
+                self._record_action(request, action)
             return response
 
         try:
@@ -54,6 +63,8 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
                     level=level,
                     user_id=user_id,
                 )
+                if action is not None and user_id is not None:
+                    db.add(_user_action(user_id, action))
                 db.commit()
             finally:
                 db.close()
@@ -61,3 +72,28 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
             logger.warning(f"Не удалось записать аудит-лог запроса: {exc}")
 
         return response
+
+    @staticmethod
+    def _record_action(request: Request, action) -> None:
+        user_id = _resolve_user_id(request)
+        if user_id is None:
+            return
+        try:
+            db = SessionLocal()
+            try:
+                db.add(_user_action(user_id, action))
+                db.commit()
+            finally:
+                db.close()
+        except Exception as exc:  # noqa: BLE001 - учёт действий не должен ронять запрос
+            logger.warning(f"Не удалось записать действие пользователя: {exc}")
+
+
+def _user_action(user_id: uuid.UUID, action) -> UserAction:
+    return UserAction(
+        user_id=user_id,
+        action=action.key,
+        kind=action.kind,
+        tender_id=uuid.UUID(action.tender_id) if action.tender_id else None,
+        details=action.details,
+    )

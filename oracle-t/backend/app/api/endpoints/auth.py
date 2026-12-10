@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -5,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.security import create_access_token
 from app.db.session import get_db
+from app.models.user_action import UserAction
 from app.models.log import LogLevel
 from app.models.user import User
 from app.schemas.auth import LoginRequest, TokenResponse
@@ -49,6 +52,10 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
         result="success",
         user_id=user.id,
     )
+    # Вход — действие в ленте и «Последний заход» (10.12.2026, раздел 181). Пишется здесь: у
+    # запроса входа ещё нет токена, и `AuditLogMiddleware` не знает, кто вошёл.
+    db.add(UserAction(user_id=user.id, action="auth.login", kind="login"))
+    user.last_seen_at = datetime.now(timezone.utc)
     db.commit()
 
     token = create_access_token(subject=str(user.id), extra_claims={"role": user.role})

@@ -843,3 +843,37 @@ html.theme-switching *::after {
     display: none;
   }
 }
+
+/* ── Графики активности BoardUI (10.12.2026, раздел 181) ──────────────────────────────────────
+   Из `styles/globals.css` BoardUI: ступени сетки «Contributions» (`contribution-cell[data-tier]`),
+   появление ячеек `cell-pop` и смена числа в заголовке `number-fade`. Акцент — синий Совы
+   (`--color-accent-*`, как `data-accent="blue"` у BoardUI); тёмная тема — на `:root`, как вся тема. */
+.contributions-grid {
+  --contribution-tier-0: var(--color-chart-neutral);
+  --contribution-tier-1: var(--color-accent-950); --contribution-tier-2: var(--color-accent-800); --contribution-tier-3: var(--color-accent-700); --contribution-tier-4: var(--color-accent-600); --contribution-tier-5: var(--color-accent-500);
+}
+:root[data-theme="light"] .contributions-grid {
+  --contribution-tier-1: var(--color-accent-200); --contribution-tier-2: var(--color-accent-400); --contribution-tier-3: var(--color-accent-500); --contribution-tier-4: var(--color-accent-600); --contribution-tier-5: var(--color-accent-700);
+}
+.contribution-cell[data-tier="0"] { background-color: var(--contribution-tier-0); }
+.contribution-cell[data-tier="1"] { background-color: var(--contribution-tier-1); }
+.contribution-cell[data-tier="2"] { background-color: var(--contribution-tier-2); }
+.contribution-cell[data-tier="3"] { background-color: var(--contribution-tier-3); }
+.contribution-cell[data-tier="4"] { background-color: var(--contribution-tier-4); }
+.contribution-cell[data-tier="5"] { background-color: var(--contribution-tier-5); }
+
+@keyframes cell-pop {
+  from { opacity: 0; transform: scale(0.5); }
+  to { opacity: 1; transform: scale(1); }
+}
+.animate-cell-pop { animation: cell-pop 380ms ease-out both; }
+
+@keyframes number-fade {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+.animate-number-fade { animation: number-fade 220ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-cell-pop, .animate-number-fade { animation: none; }
+}

@@ -19,3 +19,4 @@ ARCHITECTURE.md). Наши обёртки с прежним API — `src/compone
 | `foundations/template-copy/template-copy.tsx` | массив детей после перевода — через `Children.toArray` | React 18 требует ключей |
 
 Перевод подписей — без правки файлов: `TemplateCopyProvider` в `components/board/BoardCopy.tsx`.
+| `hooks/use-count-up.ts` | без правок (10.12.2026) | счётчик в заголовках карточек активности, раздел 181 |

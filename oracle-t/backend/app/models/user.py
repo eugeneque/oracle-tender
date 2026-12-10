@@ -46,6 +46,9 @@ class User(Base):
     # app/services/ai_provider_service.py. `NULL` — пользователь не выбирал, действует
     # системная модель по умолчанию из `ai_provider_settings`.
     ai_provider: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # Последний заход (10.12.2026): вход или любое обращение с токеном, не чаще раза в 5 минут
+    # (`deps.get_current_user`). `NULL` — ни разу не заходил.
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

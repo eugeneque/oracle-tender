@@ -19,6 +19,7 @@ import { SystemUpdatePage } from "./pages/SystemUpdate";
 import { TenderFullPage } from "./pages/TenderFull";
 import { TendersPage } from "./pages/Tenders";
 import { UsersPage } from "./pages/Users";
+import { UserDetailPage } from "./pages/UserDetail";
 import { WikiArticlePage, WikiPage } from "./pages/Wiki";
 
 export default function App() {
@@ -51,6 +52,14 @@ export default function App() {
             element={
               <ProtectedRoute requireRole="admin">
                 <UsersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/users/:userId"
+            element={
+              <ProtectedRoute requireRole="admin">
+                <UserDetailPage />
               </ProtectedRoute>
             }
           />

@@ -1,8 +1,10 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.security import decode_access_token
@@ -34,7 +36,25 @@ def get_current_user(
     user = get_user_by_id(db, user_id)
     if user is None or not user.is_active:
         raise unauthorized
+    _touch_last_seen(db, user)
     return user
+
+
+# «Последний заход» (10.12.2026): токен живёт 8 часов, и по одному входу не видно, что человек
+# работал весь день. Отметка — не чаще раза в 5 минут, отдельным UPDATE с коммитом до работы
+# эндпоинта (в сессии ещё ничего нет).
+LAST_SEEN_STEP = timedelta(minutes=5)
+
+
+def _touch_last_seen(db: Session, user: User) -> None:
+    now = datetime.now(timezone.utc)
+    if user.last_seen_at is not None and now - user.last_seen_at < LAST_SEEN_STEP:
+        return
+    try:
+        db.execute(update(User).where(User.id == user.id).values(last_seen_at=now))
+        db.commit()
+    except Exception:  # noqa: BLE001 - отметка не должна мешать запросу
+        db.rollback()
 
 
 def require_role(*allowed_roles: UserRole):
