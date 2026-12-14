@@ -72,11 +72,16 @@ export async function deleteUserWithConfirm(user: User): Promise<boolean> {
 
 /**
  * Статистика пользователя в PDF (раздел 185): файл собирает сервер — тот же набор, что на странице
- * пользователя, в шапке — дата, время и кто сформировал. Возвращает false, если не получилось.
+ * пользователя, в шапке — дата, время и кто сформировал; действия — все за период (`null` — за всё
+ * время, 14.12.2026). Возвращает false, если не получилось.
  */
-export async function downloadUserReport(user: User): Promise<boolean> {
+export async function downloadUserReport(user: User, period: { start: string; end: string } | null): Promise<boolean> {
+  const query = new URLSearchParams();
+  if (period?.start) query.set("date_from", period.start);
+  if (period?.end) query.set("date_to", period.end);
+  const suffix = query.toString() ? `?${query.toString()}` : "";
   try {
-    await downloadFile(`/users/${user.id}/report.pdf`, `Активность — ${user.full_name}.pdf`);
+    await downloadFile(`/users/${user.id}/report.pdf${suffix}`, `Активность — ${user.full_name}.pdf`);
     return true;
   } catch (err) {
     toast(errorText(err, "Не удалось сформировать отчёт"), "error");

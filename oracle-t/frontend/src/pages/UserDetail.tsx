@@ -20,11 +20,11 @@ import { NAV_ITEMS } from "../components/nav/navConfig";
 import { PageHeaderPortal } from "../components/nav/PageHeaderSlot";
 import { UserDrawer } from "../components/users/UserForms";
 import type { UserPanel } from "../components/users/UserForms";
+import { UserReportDialog } from "../components/users/UserReportDialog";
 import { WEEKDAY_NAMES, compactNumber, percentDelta } from "../components/users/activityFormat";
 import {
   ROLE_CHIP,
   deleteUserWithConfirm,
-  downloadUserReport,
   formatSeen,
   isLastActiveAdmin,
   roleLockedReason,
@@ -281,17 +281,8 @@ export function UserDetailPage() {
             )}
             {user && (
               <div className="ml-auto flex shrink-0 items-center gap-2">
-                {/* Отчёт в PDF — то же, что на странице, с датой, временем и автором (раздел 185). */}
-                <Button
-                  size="sm"
-                  icon={FileDown}
-                  busy={reporting}
-                  onClick={async () => {
-                    setReporting(true);
-                    await downloadUserReport(user);
-                    setReporting(false);
-                  }}
-                >
+                {/* Отчёт в PDF — то же, что на странице, с датой, временем и автором (раздел 185); период — в окне. */}
+                <Button size="sm" icon={FileDown} onClick={() => setReporting(true)}>
                   <span className="header-label">Скачать PDF</span>
                 </Button>
                 {!user.is_system && (
@@ -394,6 +385,7 @@ export function UserDetailPage() {
         )}
       </div>
 
+      <UserReportDialog user={reporting ? user : null} onClose={() => setReporting(false)} />
       <UserDrawer
         panel={panel}
         isOpen={panelOpen}

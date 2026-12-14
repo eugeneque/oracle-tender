@@ -1,6 +1,6 @@
 import urllib.parse
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
@@ -118,13 +118,22 @@ def get_user_stats(
 
 @router.get("/{user_id}/report.pdf")
 def get_user_report_pdf(
-    user_id: uuid.UUID, db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    user_id: uuid.UUID,
+    date_from: date | None = Query(default=None, description="Начало периода (день по Москве, включительно)"),
+    date_to: date | None = Query(default=None, description="Конец периода (день по Москве, включительно)"),
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
 ) -> Response:
     """Статистика пользователя в PDF — то же, что на его странице, с датой, временем и автором
-    отчёта в шапке (раздел 185). Выгрузка попадает в ленту действий автора (`export.user_report`)."""
+    отчёта в шапке (раздел 185), и все действия за период (без дат — за всё время, 14.12.2026).
+    Выгрузка попадает в ленту действий автора (`export.user_report`)."""
 
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(status_code=422, detail="Начало периода позже его конца — поменяйте даты местами")
     user = _get_user_or_404(db, user_id)
-    content = user_report_pdf.build(db, user, admin, is_system=is_system_username(user.username))
+    content = user_report_pdf.build(
+        db, user, admin, is_system=is_system_username(user.username), date_from=date_from, date_to=date_to
+    )
     stamp = datetime.now(user_report_pdf.MSK).strftime("%Y-%m-%d")
     file_name = f"Активность — {user.full_name} — {stamp}.pdf"
     return Response(

@@ -784,8 +784,16 @@ export function TenderDetailPanel({
     }
   };
 
+  // Свой адрес, а не общая правка карточки: иначе в ленте действий и PDF-отчёте по сотруднику
+  // отметка выглядела «Правкой закупки» (вопрос коллеги, 14.12.2026).
   const setRelevance = async (status: "confirmed" | "rejected") => {
-    await saveChanges({ relevance_status: status });
+    setError(null);
+    try {
+      applyTender(await api.patch<Tender>(`/tenders/${tender.id}/relevance`, { relevance_status: status }));
+      if (history !== null) await loadHistory();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось сохранить изменения");
+    }
   };
 
   // Избранное (замечание тестировщика 16.09.2026): отложить закупку, чтобы вернуться к ней

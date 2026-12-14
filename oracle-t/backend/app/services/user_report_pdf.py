@@ -2,7 +2,8 @@
 
 Тот же набор, что на странице пользователя (`pages/UserDetail.tsx`): данные учётной записи, карточка
 активности с сеткой за год и четырьмя показателями, обращения к модели по областям, правки ответов ИИ и
-автозаполнения, последние действия. Вид — светлая тема интерфейса: белые карточки с тонкой рамкой,
+автозаполнения — и весь журнал действий за выбранный период со сводкой по видам (14.12.2026: раньше —
+25 последних действий, и выгрузка выглядела «только за этот месяц»). Вид — светлая тема интерфейса: белые карточки с тонкой рамкой,
 Inter, синий Совы и те же ступени сетки. Рисуется на сервере (reportlab), а не снимком экрана: текст в
 файле выделяется и ищется, файл весит десятки килобайт и печатается на белом при любой теме интерфейса.
 
@@ -79,7 +80,6 @@ PAGE_W, PAGE_H = A4
 MARGIN = 36
 CONTENT_W = PAGE_W - 2 * MARGIN
 FOOTER_H = 28
-RECENT_ACTIONS = 25
 
 
 # ─────────────────────────────────────────────────────────────────── форматирование
@@ -268,7 +268,22 @@ class _Report:
 # ─────────────────────────────────────────────────────────────────── блоки
 
 
-def _header(r: _Report, user: User, author: User, now: datetime) -> None:
+def _period_text(date_from: date | None, date_to: date | None, first_at: datetime | None) -> str:
+    """«за всё время (с 30.11.2026)», «с 01.12.2026», «по 10.12.2026», «01.12.2026 — 10.12.2026»."""
+
+    fmt = "%d.%m.%Y"
+    if date_from and date_to:
+        return f"за {date_from.strftime(fmt)}" if date_from == date_to else f"за {date_from.strftime(fmt)} — {date_to.strftime(fmt)}"
+    if date_from:
+        return f"с {date_from.strftime(fmt)}"
+    if date_to:
+        return f"по {date_to.strftime(fmt)}"
+    if first_at:
+        return f"за всё время (с {first_at.astimezone(MSK).strftime(fmt)})"
+    return "за всё время"
+
+
+def _header(r: _Report, user: User, author: User, now: datetime, period: str) -> None:
     c = r.c
     # Знак и название, как в левом верхнем углу интерфейса, справа — когда и кем сформирован.
     _logo(c, MARGIN, r.y, 30)
@@ -280,7 +295,7 @@ def _header(r: _Report, user: User, author: User, now: datetime) -> None:
     # Разрядка живёт в состоянии холста и после drawText перешла бы на весь текст страницы.
     wordmark.setCharSpace(0)
     c.drawText(wordmark)
-    r.text(MARGIN + 40, r.y - 26, "Отчёт об активности пользователя", REGULAR, 8.5, MUTED)
+    r.text(MARGIN + 40, r.y - 26, f"Отчёт об активности пользователя {period}", REGULAR, 8.5, MUTED)
     r.text(PAGE_W - MARGIN, r.y - 12, f"Сформирован {now.strftime('%d.%m.%Y')} в {now.strftime('%H:%M')} (МСК)", MEDIUM, 8, TEXT_2, "right")
     r.text(PAGE_W - MARGIN, r.y - 24, f"Сформировал: {author.full_name} ({author.username})", REGULAR, 8, MUTED, "right")
     r.y -= 40
@@ -496,23 +511,34 @@ def _table(r: _Report, title: str, columns: list[tuple[str, float, str]], rows: 
         first = False
 
 
-def build(db: Session, user: User, author: User, *, is_system: bool = False, now: datetime | None = None) -> bytes:
-    """PDF-отчёт по пользователю `user`, сформированный `author`."""
+def build(
+    db: Session,
+    user: User,
+    author: User,
+    *,
+    is_system: bool = False,
+    now: datetime | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> bytes:
+    """PDF-отчёт по пользователю `user`, сформированный `author`; действия — за `date_from`…`date_to`
+    (дни по Москве, включительно; без границ — за всё время)."""
 
     _register_fonts()
     now = (now or datetime.now(MSK)).astimezone(MSK)
     stats = user_activity_service.user_stats(db, user)
-    actions = user_activity_service.actions_page(db, user.id, page=0, page_size=RECENT_ACTIONS)
+    actions = user_activity_service.report_actions(db, user.id, date_from=date_from, date_to=date_to)
+    period = _period_text(date_from, date_to, actions["first_at"])
 
     buffer = io.BytesIO()
-    footer = f"Сова · {user.full_name} · сформирован {now.strftime('%d.%m.%Y %H:%M')} МСК, {author.full_name}"
+    footer = f"Сова · {user.full_name} · {period} · сформирован {now.strftime('%d.%m.%Y %H:%M')} МСК, {author.full_name}"
     c = _NumberedCanvas(buffer, pagesize=A4, footer=footer)
     c.setTitle(f"Активность пользователя — {user.full_name}")
     c.setAuthor(author.full_name)
     c.setCreator("Сова")
     r = _Report(c)
 
-    _header(r, user, author, now)
+    _header(r, user, author, now, period)
     _profile(r, user, is_system)
     _contributions(r, stats)
     _ai_areas(r, stats["ai"])
@@ -531,10 +557,27 @@ def build(db: Session, user: User, author: User, *, is_system: bool = False, now
             for row in stats["work"]
         ],
     )
+    # Сводка — чтобы по отчёту за год было видно, чем человек занимался, не листая сотни строк.
     _table(
         r,
-        "Последние действия",
-        [("Дата и время", 0.21, "left"), ("Действие", 0.27, "left"), ("Раздел", 0.22, "left"), ("Закупка", 0.30, "left")],
+        "Действия по видам",
+        [("Действие", 0.50, "left"), ("Раздел", 0.20, "left"), ("Сколько раз", 0.14, "right"), ("Последнее", 0.16, "right")],
+        [
+            [
+                row["label"],
+                ("chip", row["kind_label"], KIND_CHIP.get(row["kind"], "neutral")),
+                _num(row["count"]),
+                (row["last_at"].astimezone(MSK).strftime("%d.%m.%Y"), TEXT_2),
+            ]
+            for row in actions["summary"]
+        ],
+        right=period,
+        empty="Действий за период нет",
+    )
+    _table(
+        r,
+        "Все действия",
+        [("Дата и время", 0.19, "left"), ("Действие", 0.37, "left"), ("Раздел", 0.20, "left"), ("Закупка", 0.24, "left")],
         [
             [
                 (_when(item["created_at"], seconds=True), TEXT_2),
@@ -544,8 +587,8 @@ def build(db: Session, user: User, author: User, *, is_system: bool = False, now
             ]
             for item in actions["items"]
         ],
-        right=f"последние {min(RECENT_ACTIONS, actions['total'])} из {_num(actions['total'])}",
-        empty="Действий пока нет",
+        right=f"{_num(len(actions['items']))} {period}",
+        empty="Действий за период нет",
     )
     c.showPage()
     c.save()

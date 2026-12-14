@@ -70,6 +70,62 @@ def actions_page(db: Session, user_id: uuid.UUID, *, page: int, page_size: int) 
     }
 
 
+def _period_conditions(user_id: uuid.UUID, date_from: date | None, date_to: date | None) -> list:
+    """Период отчёта — календарные дни по Москве, обе границы включительно."""
+
+    day = cast(_local(UserAction.created_at), Date)
+    conditions = [UserAction.user_id == user_id]
+    if date_from is not None:
+        conditions.append(day >= date_from)
+    if date_to is not None:
+        conditions.append(day <= date_to)
+    return conditions
+
+
+def report_actions(db: Session, user_id: uuid.UUID, *, date_from: date | None, date_to: date | None) -> dict:
+    """Все действия за период — для PDF-отчёта (14.12.2026).
+
+    Раньше отчёт брал 25 последних действий, и выгрузка выглядела «только за этот месяц». Теперь —
+    весь журнал за выбранный период (без периода — за всё, что хранится: `user_actions` живёт
+    `USER_ACTIONS_RETENTION_DAYS`), плюс сводка «сколько раз какое действие» и дата первой записи,
+    чтобы «за всё время» в шапке было честным.
+    """
+
+    conditions = _period_conditions(user_id, date_from, date_to)
+    rows = db.execute(
+        select(UserAction, Tender.title)
+        .outerjoin(Tender, Tender.id == UserAction.tender_id)
+        .where(*conditions)
+        .order_by(UserAction.created_at.desc(), UserAction.id.desc())
+    ).all()
+    items = [
+        {
+            "created_at": action.created_at,
+            "action": action.action,
+            "label": ACTION_LABELS.get(action.action, action.action),
+            "kind": action.kind,
+            "kind_label": KIND_LABELS.get(action.kind, action.kind),
+            "tender_id": action.tender_id,
+            "tender_title": title,
+            "details": action.details,
+        }
+        for action, title in rows
+    ]
+    summary: dict[str, dict] = {}
+    for item in items:
+        row = summary.setdefault(
+            item["action"],
+            {"label": item["label"], "kind": item["kind"], "kind_label": item["kind_label"], "count": 0, "last_at": item["created_at"]},
+        )
+        row["count"] += 1
+    first_at = db.scalar(select(func.min(UserAction.created_at)).where(UserAction.user_id == user_id))
+    return {
+        "items": items,
+        "summary": sorted(summary.values(), key=lambda row: (-row["count"], row["label"])),
+        "first_at": first_at,
+    }
+
+
 # ─────────────────────────────────────────────────────────────────── статистика пользователя
 
 

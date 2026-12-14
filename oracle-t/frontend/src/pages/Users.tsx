@@ -20,10 +20,10 @@ import { PageHeaderPortal } from "../components/nav/PageHeaderSlot";
 import { ActivityHeatmapCard } from "../components/users/ActivityHeatmapCard";
 import { UserDrawer } from "../components/users/UserForms";
 import type { UserPanel } from "../components/users/UserForms";
+import { UserReportDialog } from "../components/users/UserReportDialog";
 import {
   ROLE_CHIP,
   deleteUserWithConfirm,
-  downloadUserReport,
   errorText,
   formatSeen,
   isLastActiveAdmin,
@@ -56,6 +56,7 @@ export function UsersPage() {
   const [panel, setPanel] = useState<UserPanel | null>(null);
   // Панель закрывается с анимацией: содержимое держим до конца выезда, иначе она опустеет на глазах.
   const [panelOpen, setPanelOpen] = useState(false);
+  const [reportFor, setReportFor] = useState<User | null>(null);
 
   const loadUsers = async () => {
     setIsLoading(true);
@@ -111,7 +112,7 @@ export function UsersPage() {
     const locked = isSelf || isLastActiveAdmin(user, users) || busyId === user.id;
     const items: RowMenuItem[] = [
       { id: "open", label: "Открыть профиль", icon: SquareArrowOutUpRight, onAction: () => navigate(`/users/${user.id}`) },
-      { id: "report", label: "Скачать отчёт PDF", icon: FileDown, onAction: () => void downloadUserReport(user) },
+      { id: "report", label: "Скачать отчёт PDF", icon: FileDown, onAction: () => setReportFor(user) },
       { id: "edit", label: "Изменить данные и роль", icon: Pencil, onAction: () => openPanel({ kind: "edit", user }) },
     ];
     // Пароль системного администратора — только в `.env` и `reset_admin.py`: пункта нет вовсе.
@@ -279,6 +280,7 @@ export function UsersPage() {
         )}
       </div>
 
+      <UserReportDialog user={reportFor} onClose={() => setReportFor(null)} />
       <UserDrawer
         panel={panel}
         isOpen={panelOpen}

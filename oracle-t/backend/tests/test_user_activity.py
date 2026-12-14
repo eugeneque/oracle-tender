@@ -100,8 +100,65 @@ def test_user_report_pdf(client, admin_token):
         text = "\n".join(page.extract_text() or "" for page in pdf.pages)
     assert "Act User" in text and "Аналитик" in text
     assert "Сформирован" in text and "(МСК)" in text and "Сформировал:" in text
-    assert "Действий за год" in text and "Последние действия" in text and "Вход в систему" in text
+    assert "Действий за год" in text and "Действия по видам" in text and "Все действия" in text
+    assert "Вход в систему" in text and "за всё время (с " in text
 
     me = client.get("/auth/me", headers=_h(admin_token)).json()
     feed = client.get(f"/users/{me['id']}/actions", headers=_h(admin_token)).json()
     assert feed["items"][0]["action"] == "export.user_report"
+
+
+def test_user_report_pdf_period_and_full_log(client, admin_token):
+    """Отчёт берёт все действия за период, а не 25 последних (14.12.2026): коллега решила, что
+    выгружается «только этот месяц». Старые действия входят «за всё время» и не входят в период."""
+
+    import io
+    from datetime import datetime, timedelta, timezone
+
+    import pdfplumber
+
+    from app.db.session import SessionLocal
+    from app.models.user_action import UserAction
+
+    user, _ = _new_user(client, admin_token)
+    old_day = datetime.now(timezone.utc) - timedelta(days=200)
+    db = SessionLocal()
+    try:
+        db.add_all(
+            UserAction(user_id=uuid.UUID(user["id"]), created_at=old_day + timedelta(minutes=i), action="tender.relevance", kind="tenders")
+            for i in range(40)
+        )
+        db.commit()
+    finally:
+        db.close()
+
+    def text_of(query: str = "") -> str:
+        response = client.get(f"/users/{user['id']}/report.pdf{query}", headers=_h(admin_token))
+        assert response.status_code == 200, response.text
+        with pdfplumber.open(io.BytesIO(response.content)) as pdf:
+            return "\n".join(page.extract_text() or "" for page in pdf.pages)
+
+    everything = text_of()
+    # 40 старых отметок — все в журнале (40 строк) и одной строкой в сводке «Действия по видам».
+    assert everything.count("Отметка релевантности") == 41
+    assert "Отметка релевантности Закупки 40" in everything
+    assert f"с {(old_day.astimezone(timezone(timedelta(hours=3)))).strftime('%d.%m.%Y')}" in everything
+
+    today = datetime.now(timezone(timedelta(hours=3))).date()
+    recent = text_of(f"?date_from={today - timedelta(days=30)}&date_to={today}")
+    assert "Отметка релевантности" not in recent and "Вход в систему" in recent
+
+    bad = client.get(f"/users/{user['id']}/report.pdf?date_from={today}&date_to={today - timedelta(days=1)}", headers=_h(admin_token))
+    assert bad.status_code == 422 and "Начало периода" in bad.json()["detail"]
+
+
+def test_action_labels_explain_themselves():
+    """Подписи, о которых спрашивала коллега (14.12.2026): общая правка карточки — это форма
+    классификации, «Дополнительно» — извлечение условий моделью, релевантность — своим адресом."""
+
+    tender = str(uuid.uuid4())
+    from app.services.user_activity_rules import ACTION_LABELS
+
+    assert ACTION_LABELS[classify("PATCH", f"/tenders/{tender}").key] == "Правка классификации закупки"
+    assert ACTION_LABELS[classify("PATCH", f"/tenders/{tender}/relevance").key] == "Отметка релевантности"
+    assert "Извлечение условий" in ACTION_LABELS[classify("POST", f"/tenders/{tender}/extra-sections").key]

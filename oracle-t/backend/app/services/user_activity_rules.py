@@ -56,7 +56,10 @@ RULES: list[Rule] = [
     _r("POST", rf"{_T}/evaluate", "tender.evaluate", "Расчёт соответствия", "analysis"),
     _r("POST", rf"{_T}/review", "tender.review", "Полный разбор закупки", "analysis"),
     _r("POST", rf"{_T}/ai-score", "tender.ai_score", "AI-оценка", "analysis"),
-    _r("POST", rf"{_T}/extra-sections", "tender.extra_sections", "Разделы «Дополнительно»", "analysis"),
+    # «Извлечь условия» на вкладке «Дополнительно»: модель вынимает из документации девять разделов
+    # (сроки, оплата, требования к участнику…). Подпись «Разделы «Дополнительно»» без глагола в отчёте
+    # не читалась как действие (вопрос коллеги, 14.12.2026).
+    _r("POST", rf"{_T}/extra-sections", "tender.extra_sections", "Извлечение условий («Дополнительно»)", "analysis"),
     _r("POST", rf"{_T}/delivery-terms/extract", "tender.delivery_terms", "Условия поставки", "analysis"),
     _r("POST", rf"{_T}/contract-conditions/extract", "tender.contract_conditions", "Условия договора", "analysis"),
     _r("POST", rf"{_T}/protocol-results/extract", "tender.protocol_results", "Итоги из протоколов", "analysis"),
@@ -95,7 +98,10 @@ RULES: list[Rule] = [
     _r("POST", rf"{_T}/monitoring/send", "tender.monitoring_send", "Отправка изменений", "tenders"),
     _r("POST", rf"{_T}/(winner|eis-registry)/refresh", "tender.result_refresh", "Обновление итогов", "tenders"),
     _r("POST", rf"{_T}/similar", "tender.similar", "Поиск похожих", "tenders"),
-    _r("PATCH", rf"{_T}", "tender.edit", "Правка закупки", "tenders"),
+    # Общая правка карточки — форма «Классификация» в «Обзоре»: тип конкурса, регионы, ОКПД2, ИНН.
+    # Кнопки «Релевантна/Не релевантна» до 14.12.2026 тоже шли сюда и в отчёте выглядели «Правкой
+    # закупки»; теперь у них свой адрес, а старые записи перенесла миграция 0147.
+    _r("PATCH", rf"{_T}", "tender.edit", "Правка классификации закупки", "tenders"),
     _r("POST", rf"/integrations/bitrix24/(deals|tenders)/(?P<tender>{_UUID})", "tender.bitrix", "Отправка в Битрикс24", "tenders"),
     _r("POST", r"/sources/poll|/sources/[^/]+/poll", "sources.poll", "Синхронизация площадок", "tenders"),
     # — Каталог продукции: правки автозаполнения (`catalog.edit.*`) отдельно от запусков.
