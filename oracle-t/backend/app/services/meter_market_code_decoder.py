@@ -210,11 +210,15 @@ class DesignAbsence:
 class Codebook:
     codes: list[Code] = field(default_factory=list)
     design_absence: list[DesignAbsence] = field(default_factory=list)
-    # «(все модификации) — во всех модификациях присутствуют RS-485 и Bluetooth» (НАРТИС-Р1/Р3)
+    # «(все модификации) — во всех модификациях присутствуют RS-485 и Bluetooth» (НАРТИС-Р1/Р3): сведение
+    # о типе, не код; в интерфейс написания с 14.12.2026 не идёт (раздел 189)
     baseline: tuple[str, ...] = ()
     baseline_note: str = ""
     # Слова названия модели из обозначения типа («АТОМ», «ПУЛЬСАР», «НЕВА»): не коды (07.12.2026, раздел 158).
     names: frozenset[str] = frozenset()
+    # «1–9 — номер модификации интерфейса, добавляется к обозначению основного или дополнительного интерфейса»
+    # (НАРТИС-Р1/Р3): «ZB2» — ZigBee, модуль 2 (14.12.2026, раздел 189). Пусто — такой записи у типа нет.
+    interface_numbers: str = ""
 
     def __bool__(self) -> bool:
         return bool(self.codes)
@@ -275,6 +279,9 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
             found, _ = _channels(meaning)
             book.baseline = tuple(dict.fromkeys(book.baseline + found))
             book.baseline_note = f"{code.strip()} — {meaning.strip()}"
+            continue
+        if re.fullmatch(r"\d\s*[–—-]\s*\d", code.strip()) and re.search(r"номер", meaning, re.I) and re.search(r"интерфейс", meaning, re.I):
+            book.interface_numbers = f"{code.strip()} — {meaning.strip()}"
             continue
         absent = re.match(r"^\(\s*нет\s+символ\w*\s+([A-Za-zА-Яа-я/,\s]+?)\s*\)$", code.strip(), re.I)
         if absent:
@@ -474,6 +481,21 @@ def _read_typo(token: str, book: Codebook) -> tuple[tuple[Code, ...], str]:
     return (), ""
 
 
+_NUMBERED = re.compile(r"(.*[A-Z])([1-9])")
+
+
+def _read_numbered(token: str, book: Codebook) -> tuple[Code, ...]:
+    """«ZB2», «RS1» — код интерфейса с номером модификации, если справочник типа такой номер описывает
+    («1–9 — номер модификации интерфейса, добавляется к обозначению …», НАРТИС-Р1/Р3). Только коды
+    интерфейса: «M2» у тех же типов кодом корпуса не становится."""
+
+    match = _NUMBERED.fullmatch(token) if book.interface_numbers else None
+    if not match:
+        return ()
+    codes = _read(match.group(1), book.plain)
+    return codes if codes and all(c.interface for c in codes) else ()
+
+
 def groups(raw: str | None, book: Codebook) -> list[Group]:
     """Группы написания по порядку, каждая — с найденными кодами справочника."""
 
@@ -506,6 +528,8 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
                 continue
             codes = _read(token, plain)
             fixed = ""
+            if not codes:
+                codes = _read_numbered(token, book)
             if not codes:
                 codes, fixed = _read_typo(token, book)
             found.append(Group(token, codes, match.start(), fixed))
@@ -566,8 +590,9 @@ def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
             token = group.text if len(group.codes) == 1 else code.code
             note = f"{token} — {code.meaning}" + (f" ({group.fixed})" if group.fixed else "")
             hits.append(InterfaceHit(token, code, code.channels, code.ambiguous, note))
-    if book.baseline and any(g.codes for g in all_groups):
-        hits.append(InterfaceHit("все модификации", None, book.baseline, False, book.baseline_note))
+    # «(все модификации) — RS-485 и Bluetooth» (НАРТИС-Р1/Р3) к написанию больше не добавляется (14.12.2026,
+    # раздел 189): аналитик — у «НАРТИС-Р1-С-1010-230-100-ZB» интерфейс «ZigBee», а не «RS, ZigBee, Bluetooth»;
+    # интерфейс написания — только то, что закодировано в нём самом (как «н/д всегда» у НАРТИС-И, раздел 122).
     present = {normalize(c.code) for g in all_groups for c in g.codes}
     if any(g.options for g in all_groups):
         for code in book.codes:

@@ -2755,6 +2755,18 @@ export interface MarketEditScope {
     manual: boolean;
   } | null;
   siblings: MarketEditScopeVariant[];
+  /** Другие написания того же обозначения (пробелы, регистр, кириллица/латиница): решение у строки достаётся и им. */
+  twins: MarketEditScopeTwin[];
+}
+
+export interface MarketEditScopeTwin {
+  id: number;
+  raw: string;
+  own_value: boolean | string | null;
+  own_source: string | null;
+  count: number;
+  /** получит ли написание решение этой строки (нет — у него своё другое ручное решение) */
+  follows: boolean;
 }
 
 /** Проверка «Расшифровки кодов»: понят ли код и как читаются обозначения типа (07.12.2026). */

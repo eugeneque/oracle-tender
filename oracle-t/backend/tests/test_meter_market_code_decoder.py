@@ -111,8 +111,8 @@ def test_glued_suffixes_of_nartis_300():
 
 
 def test_channels_of_all_modifications():
-    # «(все модификации) — RS-485 и Bluetooth» у НАРТИС-Р3 добавляется к коду ZB; без расшифрованных групп — нет
-    assert _channels("НАРТИС-Р3-М- 1010-400-100-ZB", "97367-25") == {"RS", "Bluetooth", "ZigBee"}
+    # «(все модификации) — RS-485 и Bluetooth» у НАРТИС-Р3 к коду ZB не добавляется (аналитик 14.12.2026, раздел 189)
+    assert _channels("НАРТИС-Р3-М- 1010-400-100-ZB", "97367-25") == {"ZigBee"}
     assert _channels("НАРТИС-Р3", "97367-25") == set()
 
 

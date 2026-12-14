@@ -383,20 +383,55 @@ def put_variant_smart(
 ) -> dict[str, Any]:
     """Ручное решение ПП 890 по одному написанию (главнее правила по протоколу и модификации)."""
 
+    twins = _following_twins(db, variant_id, "smart_890", payload.smart_890)
     before = edits.snapshot_variant(db, variant_id)
     variant = dictionary.set_variant_smart(db, variant_id, payload.smart_890)
     edits.record(db, user_id=user.id, action="variant_smart", before=before, after=edits.snapshot_variant(db, variant_id),
                  reason=payload.reason, reason_kind=payload.reason_kind, what="ПП 890 обозначения")
+    spread = _spread_to_twins(db, user, variant_id, "smart_890", payload.smart_890, twins, payload)
+    if payload.smart_890 is None:
+        dictionary.reapply_after_reset(db, variant.type_id, "smart_890")
+    db.refresh(variant)
     log_action(
         db,
         component="meter_market",
         action="variant_smart_890",
         result="success",
-        details=f"«{variant.raw}»: {payload.smart_890}",
+        details=f"«{variant.raw}»: {payload.smart_890}" + (f"; тем же обозначением — ещё {spread}" if spread else ""),
         user_id=user.id,
     )
     db.commit()
-    return {"id": variant.id, "smart_890": variant.smart_890, "source": variant.smart_890_source}
+    return {"id": variant.id, "smart_890": variant.smart_890, "source": variant.smart_890_source, "twins_changed": spread}
+
+
+def _following_twins(db: Session, variant_id: int, field: str, value: Any) -> list[dict[str, Any]]:
+    """Написания того же обозначения, которым достанется решение (раздел 189); снять — только у тех, где оно стояло."""
+
+    twins = [t for t in dictionary.variant_twins(db, variant_id, field) if t["follows"]]
+    if value is None:
+        twins = [t for t in twins if t["own_source"] == "manual"]
+    return twins
+
+
+def _spread_to_twins(
+    db: Session, user: User, variant_id: int, field: str, value: Any, twins: list[dict[str, Any]], payload: Any
+) -> int:
+    """То же решение — написаниям того же обозначения, каждое в журнал правок с той же причиной."""
+
+    changed = 0
+    for twin in twins:
+        before = edits.snapshot_variant(db, twin["id"])
+        if field == "interface":
+            dictionary.set_variant_interface(db, twin["id"], value)
+            action, what = "variant_interface", "интерфейс обозначения"
+        else:
+            dictionary.set_variant_smart(db, twin["id"], value)
+            action, what = "variant_smart", "ПП 890 обозначения"
+        entry = edits.record(db, user_id=user.id, action=action, before=before, after=edits.snapshot_variant(db, twin["id"]),
+                             reason=payload.reason, reason_kind=payload.reason_kind, what=what,
+                             extra={"twin_of": variant_id})
+        changed += entry is not None
+    return changed
 
 
 @router.put("/variants/{variant_id}/interface")
@@ -408,6 +443,7 @@ def put_variant_interface(
 ) -> dict[str, Any]:
     """Согласование интерфейса написания: подтвердить/исправить (главнее таблицы кодов и модификации) или снять."""
 
+    twins = _following_twins(db, variant_id, "interface", payload.interface)
     before = edits.snapshot_variant(db, variant_id)
     variant = dictionary.set_variant_interface(db, variant_id, payload.interface)
     # На согласовании: выбрать не то, что предлагал код, — тоже исправление системы, нужна причина (раздел 160).
@@ -416,16 +452,21 @@ def put_variant_interface(
         raise edits.ReasonRequired(f"интерфейс: по коду предлагалось «{suggested}»")
     edits.record(db, user_id=user.id, action="variant_interface", before=before, after=edits.snapshot_variant(db, variant_id),
                  reason=payload.reason, reason_kind=payload.reason_kind, what="интерфейс обозначения")
+    spread = _spread_to_twins(db, user, variant_id, "interface", payload.interface, twins, payload)
+    if payload.interface is None:
+        dictionary.reapply_after_reset(db, variant.type_id, "interface")
+    db.refresh(variant)  # после пересчёта правилами — значение строки свежее
     log_action(
         db,
         component="meter_market",
         action="variant_interface",
         result="success",
-        details=f"«{variant.raw}»: {payload.interface}",
+        details=f"«{variant.raw}»: {payload.interface}" + (f"; тем же обозначением — ещё {spread}" if spread else ""),
         user_id=user.id,
     )
     db.commit()
     return {
+        "twins_changed": spread,
         "id": variant.id,
         "interface": variant.interface,
         "source": variant.interface_source,

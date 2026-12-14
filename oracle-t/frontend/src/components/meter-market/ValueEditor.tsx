@@ -13,6 +13,7 @@ import { ReasonFields } from "./EditReason";
 import { reasonReady, withReason } from "./reasonPrompt";
 import type { EditReasonValue } from "./reasonPrompt";
 import { fmt } from "./format";
+import { plural } from "../../utils/format";
 
 /**
  * Правка ПП 890 или интерфейса обозначения (07.12.2026) — с 07.12.2026 (раздел 163) внутри боковой панели
@@ -65,13 +66,13 @@ function ladder(scope: MarketEditScope): { title: string; hint: string }[] {
   const mod = scope.modification?.name ? `«${scope.modification.name}»` : "";
   return scope.field === "smart_890"
     ? [
-        { title: "Решение у этого обозначения", hint: "вручную, только для этой строки — главнее всего" },
+        { title: "Решение у этого обозначения", hint: "вручную, для этой строки и её двойников — главнее всего" },
         { title: `Ручное решение модификации ${mod}`, hint: "перекрывает правило по коду у всех её обозначений" },
         { title: "Правило по коду в обозначении", hint: "МИРТЕК — протокол Pn и D, Энергомера — SPDs/IEC" },
         { title: `Модификация ${mod}`, hint: "оценка ИИ или файл аналитика" },
       ]
     : [
-        { title: "Решение у этого обозначения", hint: "вручную, только для этой строки — главнее всего" },
+        { title: "Решение у этого обозначения", hint: "вручную, для этой строки и её двойников — главнее всего" },
         { title: "Код интерфейса в обозначении", hint: "«Расшифровка кодов» и таблица кодов типа" },
         { title: `Модификация ${mod}`, hint: "если в обозначении кода интерфейса нет" },
       ];
@@ -141,6 +142,10 @@ export function ValueEditor({
   }, [field, scope]);
 
   const siblings = scope?.siblings ?? [];
+  // Двойники — то же обозначение с другими пробелами/регистром (раздел 189): решение у строки достаётся и им.
+  const twins = scope?.twins ?? [];
+  const twinsFollowing = twins.filter((t) => t.follows);
+  const twinsStaying = twins.filter((t) => !t.follows);
   const following = siblings.filter((s) => s.follows);
   const staying = siblings.filter((s) => !s.follows);
   const followingCount = following.reduce((sum, s) => sum + s.count, 0);
@@ -166,7 +171,10 @@ export function ValueEditor({
           api.put(`/meter-market/variants/${variantId}/${field === "smart_890" ? "smart" : "interface"}`,
             { ...(field === "smart_890" ? { smart_890: newValue } : { interface: newValue }), ...body }));
         if (done === null) return;
-        onDone(`${label} «${scope.variant.raw}» — ${show(field, newValue)} (только это обозначение)`);
+        onDone(
+          `${label} «${scope.variant.raw}» — ${show(field, newValue)}` +
+            (twinsFollowing.length ? ` (и ещё ${twinsFollowing.length} ${plural(twinsFollowing.length, "такое же написание", "таких же написания", "таких же написаний")})` : " (только это обозначение)"),
+        );
       } else if (scope.modification) {
         const modificationId = scope.modification.id;
         const done = await send(`Почему меняете ${label} модификации?`, (body) =>
@@ -190,7 +198,8 @@ export function ValueEditor({
         api.put(`/meter-market/variants/${variantId}/${field === "smart_890" ? "smart" : "interface"}`,
           { ...(field === "smart_890" ? { smart_890: null } : { interface: null }), ...body }));
       if (done === null) return;
-      onDone(`${label} «${scope.variant.raw}»: решение у обозначения снято — значение снова по коду или от модификации`);
+      onDone(`${label} «${scope.variant.raw}»: решение у обозначения снято — значение снова по коду или от модификации` +
+        (twinsFollowing.some((t) => t.own_source === "manual") ? " (и у таких же написаний)" : ""));
       onClose();
     } catch (err) {
       onError(err, "Не удалось снять решение");
@@ -266,18 +275,38 @@ export function ValueEditor({
             value={target}
             onChange={setTarget}
             items={[
-              { id: "variant", label: "Только это обозначение" },
+              { id: "variant", label: twinsFollowing.length ? `Это обозначение · ${twinsFollowing.length + 1}` : "Только это обозначение" },
               ...(scope.modification ? [{ id: "modification" as const, label: `Вся модификация · ${following.length}` }] : []),
             ]}
           />
           <p className="mt-2 text-xs text-zinc-500">
             {target === "variant"
-              ? variantSeparate
-                ? "У строки уже есть своё решение — оно будет заменено."
-                : "Изменится только эта строка. Решение у обозначения главнее кода и модификации."
+              ? (variantSeparate ? "У строки уже есть своё решение — оно будет заменено. " : "") +
+                (twinsFollowing.length
+                  ? `Изменится эта строка и ещё ${twinsFollowing.length} ${plural(twinsFollowing.length, "написание", "написания", "написаний")} того же обозначения — отличаются только пробелами, регистром или кириллицей/латиницей.`
+                  : "Изменится только эта строка.") +
+                (variantSeparate ? "" : " Решение у обозначения главнее кода и модификации.") +
+                (twinsStaying.length
+                  ? ` ${plural(twinsStaying.length, "Не изменится", "Не изменятся", "Не изменятся")} ${twinsStaying.length} ${plural(twinsStaying.length, "такое же написание", "таких же написания", "таких же написаний")} со своим ручным решением.`
+                  : "")
               : `Изменится ${following.length} из ${siblings.length} обозначений (${fmt(followingCount)} поверок).` +
                 (staying.length ? ` ${staying.length} останутся при своём значении.` : "")}
           </p>
+          {target === "variant" && twins.length > 0 && (
+            <ul className="mt-2 space-y-1 rounded-xl border border-white/[0.08] px-3 py-2 text-xs">
+              {twins.map((twin) => (
+                <li key={twin.id} className="flex items-baseline justify-between gap-3">
+                  <span className={cx("whitespace-pre-wrap break-all", twin.follows ? "text-zinc-300" : "text-zinc-600")}>
+                    {/* пробелы в начале и внутри — то, чем двойник и отличается; показываем как есть */}
+                    «{twin.raw}»
+                  </span>
+                  <span className="shrink-0 tabular-nums text-zinc-500">
+                    {twin.follows ? `${fmt(twin.count)} пов.` : `своё: ${show(field, twin.own_value)}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </DrawerSection>
 
         <DrawerSection title="Новое значение">

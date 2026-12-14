@@ -868,6 +868,65 @@ def _effective_sources(field: str) -> str:
     )
 
 
+def reapply_after_reset(db: Session, type_id: int, field: str) -> None:
+    """Пересчёт правилами после «снять решение» — уже после записи в журнал правок (14.12.2026, раздел 189).
+
+    `set_variant_*(None)` пересчитывает сразу, но журнал на тот момент ещё помнит решение пользователя, и пересчёт
+    строку пропускает (раздел 165): значение оставалось пустым до ночной загрузки. Эндпоинт зовёт это после
+    `edits.record`, когда последняя правка поля — уже «пусто»."""
+
+    if field == "interface":
+        interface_rules.apply_interface_codes(db.connection(), [type_id])
+        interface_rules.apply_energomera_interfaces(db.connection(), [type_id])
+    else:
+        rules.apply_mirtek_protocol(db.connection())
+        rules.apply_energomera_smart(db.connection())
+
+
+def variant_twins(db: Session, variant_id: int, field: str) -> list[dict[str, Any]]:
+    """Другие написания того же обозначения у того же типа — для правки ПП 890 и интерфейса (14.12.2026, раздел 189).
+
+    Аналитик исправила интерфейс у «НАРТИС-Р1-С-1010-230-100-ZB», а соседняя строка с тем же обозначением (в Аршине
+    с пробелами в начале) осталась прежней: «исправила, но в остальные позиции изменения не подтягиваются». Такие
+    написания — один прибор (`twins.twin_key`, раздел 166: регистр, пробелы, скобки, кириллица/латиница), и решение
+    у одного должно доставаться всем. `follows` — получит ли написание решение этой строки: да, если у него нет
+    своего ручного решения или оно совпадает с решением этой строки (принимали вместе). Своё другое ручное решение —
+    отдельный выбор аналитика, его не трогаем; такая группа останется в очереди «Расхождения»."""
+
+    from app.services.meter_market_twins import twin_key
+
+    if field not in EDIT_FIELDS:
+        raise HTTPException(status_code=422, detail="Править из окна можно ПП 890 или интерфейс")
+    variant = _get(db, MeterMarketVariant, variant_id, "Обозначение")
+    value_col, source_col = ("smart_890", "smart_890_source") if field == "smart_890" else ("interface", "interface_source")
+    key = twin_key(variant.raw)
+    ids = [
+        row.id
+        for row in db.execute(
+            text("SELECT id, raw FROM meter_market_variants WHERE type_id = :t AND id <> :v AND excluded_reason IS NULL"),
+            {"t": variant.type_id, "v": variant.id},
+        )
+        if twin_key(row.raw) == key
+    ]
+    if not ids:
+        return []
+    rows = db.execute(
+        text(
+            f"SELECT v.id, v.raw, v.{value_col} AS own_value, v.{source_col} AS own_source, "
+            "(SELECT coalesce(sum(mv.count), 0) FROM meter_verification_monthly mv WHERE mv.variant_id = v.id) AS count "
+            "FROM meter_market_variants v WHERE v.id = ANY(:ids) ORDER BY count DESC, v.raw"
+        ),
+        {"ids": ids},
+    ).mappings().all()
+    mine_value, mine_source = getattr(variant, value_col), getattr(variant, source_col)
+    result = []
+    for row in rows:
+        item = dict(row)
+        item["follows"] = row["own_source"] != "manual" or (mine_source == "manual" and row["own_value"] == mine_value)
+        result.append(item)
+    return result
+
+
 def edit_scope(db: Session, variant_id: int, field: str) -> dict[str, Any]:
     """Что изменит правка ПП 890 или интерфейса из таблицы приборов: только обозначение или вся модификация.
 
@@ -887,7 +946,10 @@ def edit_scope(db: Session, variant_id: int, field: str) -> dict[str, Any]:
         "FROM meter_market_variants v LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
     )
     current = dict(db.execute(text(base + "WHERE v.id = :v"), {"v": variant_id}).mappings().one())
-    result: dict[str, Any] = {"field": field, "variant": current, "modification": None, "siblings": []}
+    result: dict[str, Any] = {
+        "field": field, "variant": current, "modification": None, "siblings": [],
+        "twins": variant_twins(db, variant_id, field),
+    }
     if variant.modification_id is None:
         return result
     mod = db.get(MeterMarketModification, variant.modification_id)
