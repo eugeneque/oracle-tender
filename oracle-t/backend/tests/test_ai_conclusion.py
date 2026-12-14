@@ -295,3 +295,79 @@ def test_rank_key_penalizes_low_coverage():
     thin = SimpleNamespace(verdict="caveats", percentage=100, requirements_scored=16, requirements_total=30)
     full = SimpleNamespace(verdict="caveats", percentage=85, requirements_scored=28, requirements_total=30)
     assert _rank_key(full) < _rank_key(thin)
+
+
+def test_works_tender_registry_is_not_a_reason_and_site_checks_are_not_claimed(db_session, filled_profile, monkeypatch):
+    """Закупка 32616702070 (14.12.2026): работы по монтажу ИСУ, модель дважды подряд отвечала
+    «Не проходим: у D17 нет действующих записей в реестре ПП 719» и «проверка на сайте
+    gisp.gov.ru подтвердила». Код переспрашивает модель с перечнем нарушений, а если она их
+    повторяет — правит сам: реестр прибора в работах не причина «не подходим», сайтов модель не видит."""
+
+    from datetime import date
+
+    from app.models.registry_record import ProductRegistryRecord
+
+    tender = _tender(db_session, title="Выполнение работ по монтажу, наладке интеллектуальной системы учета", tender_type="works_only")
+    _requirement(db_session, tender, "Наличие записи в реестре российской промышленной продукции по ПП РФ № 719")
+    d17 = _mirtek_product(db_session, "МИРТЕК-12-РУ-D17")
+    db_session.add(ProductRegistryRecord(
+        product_id=d17.id, registry="industrial_products", presence="present", record_number="10362902",
+        valid_to=date(2025, 12, 19), score=68,
+        note='Найдено автоматически 10.12.2026 в выгрузке «ГИСП»: Счетчики "МИРТЕК-12-РУ". Корпус W9. — ООО "МИРТЕК"',
+    ))
+    db_session.flush()
+
+    bad = _fit(
+        fit="not_fit",
+        participate=False,
+        headline="Не проходим: у МИРТЕК-12-РУ-D17 нет действующих записей в реестре ПП РФ № 719.",
+        rationale="Запись истекла. Фактическая проверка на сайте gisp.gov.ru подтвердила отсутствие записей.",
+        our_products=[ProductAnswer(model="МИРТЕК-12-РУ-D17", status="not_fits", note="нет записи")],
+        feedback_response="Остаюсь при своём: проверка на сайте gisp.gov.ru подтвердила отсутствие записей.",
+    )
+    captured: list[str] = []
+    asked: list[str] = []
+
+    def runner(db, *, system_prompt, user_text, response_model, temperature=0.0):
+        if response_model is FitAnswer:
+            asked.append(user_text)
+            return bad.model_copy(deep=True)
+        return _fake(bad, captured)(db, system_prompt=system_prompt, user_text=user_text, response_model=response_model)
+
+    _patch(monkeypatch, runner)
+    result = ai_profile_service.compute_profile_score(db_session, tender)
+    conclusion = result.score.conclusion
+
+    assert len(asked) == 2 and "ПРОВЕРКА ПРЕЖНЕГО ОТВЕТА КОДОМ" in asked[1]
+    # Модель видит, на какую запись справочника опирается: номер, срок, баллы и строку реестра.
+    assert "№ 10362902" in asked[0] and "Корпус W9" in asked[0] and "не проверка сайта" in asked[0]
+    assert conclusion["fit"] == "fit_with_caveats"
+    assert conclusion["headline"].startswith("Проходим с оговорками: закупаются работы")
+    assert "сайт" not in (conclusion["rationale"] + (conclusion["feedback_response"] or ""))
+
+
+def test_feedback_block_shows_moscow_time(db_session, filled_profile):
+    from datetime import datetime, timezone
+
+    tender = _tender(db_session, title="Поставка счётчиков")
+    db_session.add(AiScoreFeedback(
+        tender_id=tender.id, kind="disagree", text="Подходят D17-2", status="applied",
+        created_at=datetime(2026, 12, 13, 17, 36, tzinfo=timezone.utc),
+    ))
+    db_session.flush()
+    assert "13.12.2026 20:36" in ai_conclusion_service.feedback_block(db_session, tender)
+
+
+@pytest.mark.parametrize(
+    ("text", "claim"),
+    [
+        ("Фактическая проверка на сайте gisp.gov.ru подтвердила отсутствие записей.", True),
+        ("Я проверил реестр онлайн — записи нет.", True),
+        ("По данным сайта ГИСП запись истекла.", True),
+        ("Проверьте запись D17-2 на сайте ГИСП.", False),
+        ("Требуется ручная проверка записи в реестре ГИСП (gisp.gov.ru).", False),
+        ("Запись № 10935911 в справочнике действует до 15.10.2031.", False),
+    ],
+)
+def test_site_claims_are_told_from_advice(text, claim):
+    assert bool(ai_conclusion_service._SITE_CLAIM_RE.search(text)) is claim

@@ -29,6 +29,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 import pydantic
@@ -50,7 +51,9 @@ from app.models.manufacturer import Manufacturer, Product, ProductCharacteristic
 from app.models.market import NicheStatistics
 from app.models.tender import Tender
 from app.models.user import User
+from app.models.log import LogLevel
 from app.services.ai_client import run_structured
+from app.services.ai_log_service import log_ai_event
 from app.services.product_relevance import (
     named_products,
     select_products_for_context,
@@ -219,6 +222,11 @@ _FIT_PROMPT = """Ты — руководитель тендерного отде
   в rationale. Если приборы в составе шкафа или закупаются работы — не отсекай приборы, а
   укажи, что применимость ограничения нужно проверить.
 - Не выдумывай приборов, производителей и фактов, которых нет во входных данных.
+- У тебя нет доступа к сайтам и реестрам в интернете (gisp.gov.ru и любым другим). Всё, что ты
+  знаешь о записях реестров и приборах, — входные данные (справочник Совы). Никогда не пиши, что
+  проверял, смотрел или подтвердил что-то на сайте. Если специалист просит проверить сайт —
+  ответь, что видишь только справочник, назови запись из него (номер, срок, баллы) и предложи
+  исправить её в карточке прибора, если она неверна.
 Отвечай по-русски, без markdown."""
 
 
@@ -920,7 +928,8 @@ def feedback_block(db: Session, tender: Tender) -> str | None:
         return None
     lines = ["ЗАМЕЧАНИЯ СПЕЦИАЛИСТОВ (специалист не согласен с прежним заключением):"]
     for feedback, author in rows:
-        when = feedback.created_at.strftime("%d.%m.%Y %H:%M") if feedback.created_at else ""
+        # По Москве, как в карточке: модель видела «17:36» там, где специалист писал в 20:36.
+        when = feedback.created_at.astimezone(_MSK).strftime("%d.%m.%Y %H:%M") if feedback.created_at else ""
         before = (feedback.before or {}).get("headline")
         lines.append(
             f"- {when}, {author or 'специалист'}"
@@ -1275,6 +1284,8 @@ def _match_manufacturer(name: str, items: list[ManufacturerFacts]) -> Manufactur
 _PRODUCT_STATUSES = set(PRODUCT_STATUS_LABELS)
 
 
+_MSK = ZoneInfo("Europe/Moscow")
+
 _REGISTRY_CLAUSE_RE = re.compile(r"реестр|ГИСП|\b1875\b|\b719\b|промышленн\w+\s+продукц", re.IGNORECASE)
 
 
@@ -1399,6 +1410,85 @@ class ConclusionOutcome:
     messages: list[str] = field(default_factory=list)
 
 
+# --- проверка ответа кодом (14.12.2026, AI_REVIEW_QUALITY.md § 3.2) ----------------------
+# Закупка 32616702070: модель «проверила на сайте gisp.gov.ru» (доступа нет) и в закупке работ
+# сделала реестр прибора главной причиной «не проходим», хотя раздел о национальном режиме прямо
+# говорил «приборы по реестру не отсекай». Правила в промпте модель нарушает — поэтому ответ
+# проверяется кодом: при нарушении один повторный запрос с перечнем ошибок, а если модель
+# повторяет их — правка кодом.
+
+# «Проверка на сайте подтвердила», «по данным gisp.gov.ru…», «я проверил реестр онлайн». Совет
+# «проверьте запись на сайте ГИСП» — не утверждение: глаголы только совершённого действия.
+_CLAIM_VERBS = r"(?:проверил\w*|провер(?:ено|ена|ены)|подтвердил\w*|подтвержден\w*|выявил\w*|показал\w*|посмотрел\w*|изучил\w*)"
+_SITE_WORDS = r"(?:на\s+сайте|сайт\w*|gisp\.gov\S*|онлайн|в\s+интернете)"
+_SITE_CLAIM_RE = re.compile(
+    rf"{_CLAIM_VERBS}[^.;]{{0,80}}{_SITE_WORDS}"
+    rf"|{_SITE_WORDS}[^.;]{{0,60}}(?:подтвердил\w*|показал\w*|выявил\w*|нет\s+действующ\w*)"
+    rf"|по\s+данным\s+(?:сайта|gisp)",
+    re.IGNORECASE,
+)
+
+
+def _answer_texts(answer: FitAnswer) -> list[str]:
+    return [answer.headline, answer.rationale, answer.feedback_response, *(item.note for item in answer.our_products)]
+
+
+def _registry_blocks_works(answer: FitAnswer, facts: ConclusionFacts) -> bool:
+    regime = facts.regime
+    return (
+        answer.fit == Fit.NOT_FIT
+        and regime is not None
+        and not regime.strict
+        and bool(_REGISTRY_CLAUSE_RE.search(answer.headline or ""))
+    )
+
+
+def answer_violations(answer: FitAnswer, facts: ConclusionFacts) -> list[str]:
+    """Нарушения правил промпта, которые видны кодом. Пустой список — ответ годится."""
+
+    problems: list[str] = []
+    if any(_SITE_CLAIM_RE.search(text or "") for text in _answer_texts(answer)):
+        problems.append(
+            "Ты написал, что проверял сайт или реестр в интернете. Доступа к сайтам у тебя нет: "
+            "ссылайся только на входные данные (справочник Совы) и назови запись из него."
+        )
+    if _registry_blocks_works(answer, facts):
+        problems.append(
+            "Закупаются работы или приборы в составе шкафа: запись прибора в реестре не может быть "
+            "причиной «not_fit» (раздел «ОГРАНИЧЕНИЕ ДОПУСКА ИНОСТРАННЫХ ТОВАРОВ»). Реши по предмету "
+            "закупки, матрице и требованиям к участнику; реестр — оговорка «проверить применимость»."
+        )
+    return problems
+
+
+def _drop_site_claims(text: str) -> str:
+    sentences = re.split(r"(?<=[.!?])\s+", text or "")
+    return " ".join(sentence for sentence in sentences if not _SITE_CLAIM_RE.search(sentence)).strip()
+
+
+def enforce_rules(answer: FitAnswer, facts: ConclusionFacts) -> list[str]:
+    """Последнее слово кода, если и повторный ответ нарушает правила. Возвращает, что поправлено."""
+
+    fixed: list[str] = []
+    if any(_SITE_CLAIM_RE.search(text or "") for text in _answer_texts(answer)):
+        answer.headline = _drop_site_claims(answer.headline) or answer.headline
+        answer.rationale = _drop_site_claims(answer.rationale)
+        answer.feedback_response = _drop_site_claims(answer.feedback_response)
+        for item in answer.our_products:
+            item.note = _drop_site_claims(item.note)
+        fixed.append("убраны утверждения о проверке сайтов")
+    if _registry_blocks_works(answer, facts):
+        answer.fit = Fit.FIT_WITH_CAVEATS
+        answer.participate = True
+        scope = "приборы в составе шкафа учёта" if facts.regime.scope == "assembly" else "закупаются работы"
+        answer.headline = (
+            f"Проходим с оговорками: {scope}, запись прибора в реестре промпродукции участие не "
+            "отсекает — проверить применимость требования о реестре по документации."
+        )
+        fixed.append("«не подходим» по реестру прибора в закупке работ заменено на «с оговорками»")
+    return fixed
+
+
 def compute_conclusion(
     db: Session,
     tender: Tender,
@@ -1426,6 +1516,40 @@ def compute_conclusion(
         response_model=FitAnswer,
         temperature=0.0,
     )
+    problems = answer_violations(fit_answer, facts)
+    if problems:
+        log_ai_event(
+            db,
+            action=f"conclusion_rules:{tender.external_id}",
+            error="; ".join(problems),
+            level=LogLevel.WARNING,
+            result="retry",
+            operation="FitAnswer",
+        )
+        fit_answer = run_structured(
+            db,
+            system_prompt=_FIT_PROMPT,
+            user_text=(
+                f"{context}\n\nПРОВЕРКА ПРЕЖНЕГО ОТВЕТА КОДОМ — исправь и ответь заново:\n"
+                + "\n".join(f"- {problem}" for problem in problems)
+            ),
+            response_model=FitAnswer,
+            temperature=0.0,
+        )
+        fixed = enforce_rules(fit_answer, facts)
+        outcome.messages.append(
+            "заключение переспрошено: " + "; ".join(problems)
+            + (f" Поправлено кодом: {', '.join(fixed)}." if fixed else "")
+        )
+        if fixed:
+            log_ai_event(
+                db,
+                action=f"conclusion_rules:{tender.external_id}",
+                error="модель повторила нарушение: " + ", ".join(fixed),
+                level=LogLevel.WARNING,
+                result="enforced",
+                operation="FitAnswer",
+            )
     fit = fit_answer.fit if fit_answer.fit in FIT_LABELS else Fit.UNKNOWN
     # То же правило, что в промпте, — кодом: модель иногда говорит «подходим» по одному
     # наименованию закупки, а проверять прибор было не с чем.

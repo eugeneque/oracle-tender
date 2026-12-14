@@ -499,3 +499,65 @@ def test_registry_row_of_another_modification_is_not_for_family_models():
     # Строка про всё семейство годится всем.
     family, fam_prepared = _prepared("Счетчик «Пульсар 3»", "")
     assert registry_polling._best_row(m, fam_prepared) is family
+
+
+class _KeysDB:
+    """Подставные справочники для `_product_keys`: без базы, только объекты."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def scalars(self, stmt):
+        return self.data[stmt.column_descriptions[0]["entity"]]
+
+
+def test_gisp_rows_of_32616702070_go_to_their_housings():
+    """Боевой случай 14.12.2026 (закупка 32616702070): у D17 и D37 без «Обозначения по реестру»
+    стояли чужие истёкшие записи — «"МИРТЕК-12-РУ". Корпус W9» (68 баллов) и «Корпус W32» (61), а
+    действующие D17-2/D37-2 со 114 баллами отбрасывались по хвосту «-2» (уровень локализации).
+    Модель видела «записи нет или истекла» и пять раз отклонила верное замечание специалиста."""
+
+    manufacturer = Manufacturer(id=uuid.uuid4(), legal_name="ООО «МИРТЕК»", brand_name="МИРТЕК", is_mirtek=True)
+    t12 = SiType(id=uuid.uuid4(), notation="МИРТЕК-12-РУ")
+    t32 = SiType(id=uuid.uuid4(), notation="МИРТЕК-32-РУ")
+    products = [
+        Product(id=uuid.uuid4(), manufacturer_id=manufacturer.id, si_type_id=t12.id, model_name="МИРТЕК-12-РУ-D17"),
+        Product(id=uuid.uuid4(), manufacturer_id=manufacturer.id, si_type_id=t12.id, model_name="МИРТЕК-12-РУ-W9"),
+        Product(id=uuid.uuid4(), manufacturer_id=manufacturer.id, si_type_id=t32.id, model_name="МИРТЕК-32-РУ-D37"),
+    ]
+    single = "Счетчики электрической энергии однофазные многофункциональные"
+    three = "Счетчики электрической энергии трехфазные многофункциональные"
+    rows = [
+        ("10362902", f'{single} "МИРТЕК-12-РУ". Корпус W9.', date(2025, 12, 19), 68),
+        ("10509251", f'{single} "МИРТЕК-12-РУ". Корпус D17', date(2025, 8, 13), 76),
+        ("10585418", f"{single} МИРТЕК-12-РУ-D17-1", date(2027, 10, 22), 105),
+        ("10622198", f"{single} МИРТЕК-12-РУ-D17-2", date(2028, 4, 8), 114),
+        ("10935911", f"{single} МИРТЕК-12-РУ-D17-2", date(2031, 10, 15), 114),
+        ("10362901", f'{three} "МИРТЕК-32-РУ". Корпус W32.', date(2025, 12, 18), 61),
+        ("10616809", f"{three} МИРТЕК-32-РУ-D37-2", date(2028, 3, 11), 113),
+        ("10935913", f"{three} МИРТЕК-32-РУ-D37-2-A1R1-230-5-100A", date(2031, 10, 15), 114),
+    ]
+    prepared = []
+    for number, name, valid_to, score in rows:
+        row = RegistryRow(record_number=number, product_name=name, organization='ООО "МИРТЕК"', valid_to=valid_to, score=score)
+        row.raw = name
+        prepared.append((row, registry_polling._fold(row.raw), registry_polling._fold(row.organization)))
+
+    keys = registry_polling._product_keys(_KeysDB({Manufacturer: [manufacturer], SiType: [t12, t32], Product: products}))
+    best = {item.product.model_name: registry_polling._best_row(item, prepared) for item in keys}
+    assert best["МИРТЕК-12-РУ-D17"].record_number == "10935911"
+    assert best["МИРТЕК-32-РУ-D37"].record_number == "10935913"
+    # «Корпус W9» — запись своего корпуса, а не всего типа.
+    assert best["МИРТЕК-12-РУ-W9"].record_number == "10362902"
+
+
+def test_active_record_beats_expired_one_with_more_points():
+    keys = registry_polling._ProductKeys(
+        product=Product(model_code="ТЕСТ-114"),
+        patterns=[registry_polling._designation_pattern("ТЕСТ-114")],
+        manufacturer_tokens=[],
+    )
+    expired = RegistryRow(record_number="1", product_name="Счётчик ТЕСТ-114", valid_to=date(2025, 1, 1), score=114)
+    active = RegistryRow(record_number="2", product_name="Счётчик ТЕСТ-114", valid_to=date(2030, 1, 1), score=105)
+    prepared = [(row, registry_polling._fold(row.product_name), "") for row in (expired, active)]
+    assert registry_polling._best_row(keys, prepared) is active

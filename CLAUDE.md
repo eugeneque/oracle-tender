@@ -19,6 +19,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
     ├── README.md              ← запуск, тесты, источники тендеров
     ├── CRITERIA.md            ← критерии соответствия и реестры допуска
     ├── AI_SCORE_PROMPTS.md    ← промпты AI-оценки
+    ├── AI_REVIEW_QUALITY.md   ← качество разбора ИИ: классы ошибок, варианты (RAG и др.), план (14.12.2026)
     ├── ARSHIN_ANALYTICS.md    ← ТЗ на новый блок «Аналитика»: рынок ПУ по поверкам ФГИС «Аршин» (29.10.2026)
     ├── run.sh                 ← локальный стенд: Postgres (Homebrew) + uvicorn :8000 + vite :5173
     ├── docker-compose.yml
@@ -59,6 +60,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
   «только поверка» — не наше (`ai_relevance_service.rule_answer`), «Условия договора» без сроков закупки; раздел 184.
+- Качество разбора ИИ — план и классы ошибок в `oracle-t/AI_REVIEW_QUALITY.md`; ответ заключения проверяется кодом (`ai_conclusion_service.answer_violations`/`enforce_rules`: «проверил на сайте», реестр как причина «не подходим» в работах), записи ГИСП — корпус словом и уровень локализации «D17-2» (`registry_polling`, правила v5); раздел 188.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

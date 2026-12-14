@@ -32,6 +32,7 @@ from app.services.registry_records_service import (
     STATE_ACTIVE,
     STATE_EXPIRED,
     STATE_EXPIRING,
+    describe_record,
     manufacturer_records,
     record_state,
     registries_for_requirements,
@@ -61,6 +62,10 @@ class NationalRegime:
     allowed: list[Product] = field(default_factory=list)
     denied: list[Product] = field(default_factory=list)
     unknown: list[Product] = field(default_factory=list)
+    # Запись справочника по каждому прибору — чтобы «записи нет или истекла» звучало с номером,
+    # сроком, баллами и строкой выгрузки (14.12.2026): модель может назвать, на чём стоит, а
+    # специалист — увидеть, что запись чужая (закупка 32616702070: у D17 стоял «Корпус W9»).
+    records: dict = field(default_factory=dict)
 
     @property
     def strict(self) -> bool:
@@ -111,11 +116,13 @@ def national_regime(
     regime = NationalRegime(basis=basis, scope=detect_scope(tender, requirements))
     if manufacturer is None:
         return regime
-    states = {
-        product.id: record_state(record)
+    records = {
+        product.id: record
         for product, record in manufacturer_records(db, manufacturer)
         if record.registry == AdmissionRegistry.INDUSTRIAL_PRODUCTS.value
     }
+    states = {product_id: record_state(record) for product_id, record in records.items()}
+    regime.records = records
     for product in db.scalars(
         select(Product)
         .where(
@@ -174,5 +181,25 @@ def regime_block(regime: NationalRegime) -> str:
         if regime.allowed:
             lines.append(f"  Наши приборы с записью в реестре: {_names(regime.allowed)}.")
     if regime.denied:
-        lines.append(f"  Проверено: записи нет или истекла — {_names(regime.denied)}.")
+        lines.append("  По справочнику Совы записи нет или она истекла:")
+        for product in regime.denied[:12]:
+            record = regime.records.get(product.id)
+            detail = describe_record(record) if record is not None else "записи нет"
+            source = _source_line(record)
+            lines.append(f"  - {product.model_name}: {detail}{f'; строка реестра: «{source}»' if source else ''}")
+        if len(regime.denied) > 12:
+            lines.append(f"  - и ещё {len(regime.denied) - 12}")
+    lines.append(
+        "  Это данные справочника Совы (автоматическая сверка с выгрузкой ГИСП), а не проверка сайта. "
+        "Если специалист оспаривает запись — назови её (номер, срок, баллы) и скажи, что её можно "
+        "исправить в карточке прибора; в строке реестра может быть назван другой корпус."
+    )
     return "\n".join(lines)
+
+
+def _source_line(record) -> str:
+    """Наименование из строки выгрузки, по которой запись найдена автоматически (из заметки)."""
+
+    note = (getattr(record, "note", None) or "") if record is not None else ""
+    match = re.search(r"»:\s*(.+?)(?:\s+—\s+|$)", note)
+    return match.group(1).strip()[:160] if match else ""

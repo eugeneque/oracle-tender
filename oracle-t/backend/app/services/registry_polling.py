@@ -68,9 +68,10 @@ POLL_RUNNING = "running"
 # `_best_row`/`_product_keys`/текста записи: при запуске сервера опросы, разложенные по старой
 # версии, пересчитываются по сохранённым строкам (`rematch_after_update`). История: 1 — 13.10
 # (обозначение и организация), 2 — 13.11 (корпус), 3 — 17.11 (хвост обозначения), 4 — 10.12
-# (контрактный производитель в заметке, снимок строк). Раньше новые правила доходили до данных
-# только следующим опросом — замечание 20.11.2026 «с РПП пока беда» смотрело старые привязки.
-MATCH_RULES_VERSION = 4
+# (контрактный производитель в заметке, снимок строк), 5 — 14.12 (корпус словом «Корпус W9»,
+# уровень локализации «D17-2», действующая запись лучше истёкшей). Раньше новые правила доходили
+# до данных только следующим опросом — замечание 20.11.2026 «с РПП пока беда» смотрело старые привязки.
+MATCH_RULES_VERSION = 5
 # После неудачного опроса (реестр не ответил) при перезапусках не долбить его снова и снова.
 _RETRY_AFTER_ERROR_HOURS = 6
 
@@ -168,6 +169,13 @@ def _manufacturer_tokens(manufacturer: Manufacturer) -> list[str]:
 
 
 _BODY_AFTER_TYPE = r"[\s\-‐‑–.]?(SP|D|W)(\d{1,3})(?![0-9])"
+# Корпус, названный словом: ГИСП пишет «"МИРТЕК-12-РУ". Корпус W9» — код не стоит сразу за
+# обозначением типа. Без этого такая строка считалась записью про весь тип и досталась D17
+# (14.12.2026, закупка 32616702070: № 10362902 «Корпус W9», 68 баллов, истекла — вместо D17-2).
+# Текст уже прошёл `_fold`: буквы «КОРПУС» могут быть и латинскими, и кириллическими. После
+# слова может идти перечень: «Корпуса D17, SP17».
+_BODY_WORD_RE = re.compile(r"(?<![0-9A-ZА-Я])[KК][OО][PР][ПP][YУ][CС]\w*([^.;]{0,60})")
+_BODY_CODE_RE = re.compile(r"(?<![0-9A-ZА-Я])(SP|D|W)(\d{1,3})(?![0-9])")
 
 
 def _body_pattern(type_designation: str) -> re.Pattern[str] | None:
@@ -283,13 +291,18 @@ def _product_keys(db: Session) -> list[_ProductKeys]:
 
 
 def _row_bodies(keys: _ProductKeys, folded_raw: str) -> set[str]:
-    """Коды корпусов, названные в строке реестра сразу за обозначением типа модели."""
+    """Коды корпусов, названные в строке реестра сразу за обозначением типа модели или словом
+    «Корпус W9» (если в строке есть обозначение типа модели)."""
 
-    return {
+    bodies = {
         match.group(1) + match.group(2)
         for pattern in keys.body_patterns
         for match in pattern.finditer(folded_raw)
     }
+    if keys.body_patterns and any(pattern.search(folded_raw) for pattern in keys.type_patterns or keys.patterns):
+        for word in _BODY_WORD_RE.finditer(folded_raw):
+            bodies |= {code.group(1) + code.group(2) for code in _BODY_CODE_RE.finditer(word.group(1))}
+    return bodies
 
 
 def _best_row(keys: _ProductKeys, rows: list[tuple[RegistryRow, str, str]]) -> RegistryRow | None:
@@ -304,7 +317,10 @@ def _best_row(keys: _ProductKeys, rows: list[tuple[RegistryRow, str, str]]) -> R
         bodies = _row_bodies(keys, folded_raw) if keys.body else set()
         if bodies and keys.body not in bodies:
             continue
-        if not _tail_ok(keys, folded_raw):
+        # Свой корпус назван — хвост за ним («D17-2»: уровень локализации, «-A1R1-230…»:
+        # исполнение) модель не меняет. Раньше без «Обозначения по реестру» хвост «D17-2» не
+        # совпадал с «D17», и действующие записи D17-2 со 114 баллами отбрасывались (14.12.2026).
+        if keys.body not in bodies and not _tail_ok(keys, folded_raw):
             continue
         # У ГИСП есть колонка организации: обозначение чужого производителя не засчитывается.
         # Исключение — бренд в самом наименовании: «МИРТЕК-32-РУ» в реестре ГИСП записан на
@@ -319,17 +335,18 @@ def _best_row(keys: _ProductKeys, rows: list[tuple[RegistryRow, str, str]]) -> R
         found.append(row)
     if not found:
         return None
-    # Из нескольких записей — сначала годная для закупок по баллам ПП 719 (совещание
-    # 28.10.2026: одна модель бывает в ГИСП и с 80, и со 113 баллами), затем действующая
-    # дольше всех; бессрочная — лучше любой.
-    return max(
-        found,
-        key=lambda row: (
-            row.score is not None and row.score >= PP719_MIN_SCORE,
-            row.valid_to is None,
-            row.valid_to or date.min,
-        ),
-    )
+    # Из нескольких записей — сначала действующая и годная для закупок по баллам ПП 719
+    # (совещание 28.10.2026: одна модель бывает в ГИСП и с 80, и со 113 баллами), затем любая
+    # действующая, затем дольше действующая; бессрочная — лучше любой. Истёкшая не обгоняет
+    # действующую (14.12.2026): «истекла» в заключении звучит как «допуска нет».
+    today = date.today()
+
+    def rank(row: RegistryRow) -> tuple:
+        active = row.valid_to is None or row.valid_to >= today
+        good = row.score is not None and row.score >= PP719_MIN_SCORE
+        return (active and good, active, good, row.valid_to is None, row.valid_to or date.min, row.score or 0)
+
+    return max(found, key=rank)
 
 
 # --------------------------------------------------------------------------- опрос
