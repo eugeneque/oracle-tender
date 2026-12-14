@@ -2721,6 +2721,15 @@ export interface MarketCodeEntry {
   updated_at?: string;
 }
 
+/** Что сделала правка «Расшифровки кодов» (раздел 191): где код найден, что изменилось и почему остальное нет. */
+export interface MarketCodeEffect {
+  code: string | null;
+  found: number;
+  changed: number;
+  kept: { reason: string; count: number; example: string }[];
+  warning: string | null;
+}
+
 /**
  * Строка «Производители и приборы» — одно обозначение из Аршина (03.12.2026, раздел 153).
  * Характеристики — как в отчёте: у написания, иначе у модификации (`*_by_variant` — откуда).

@@ -270,7 +270,9 @@ def decode(raw: str | None, table: CodeTable) -> Decision:
     return Decision(suggested, suggested, None, note, codes, from_description)
 
 
-def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable) -> Decision | None:
+def decode_with_codebook(
+    raw: str | None, book: codes.Codebook, table: CodeTable, own_codes: frozenset[str] = frozenset()
+) -> Decision | None:
     """Интерфейс написания по справочнику расшифровки кодов (раздел 144) с таблицей аналитика (раздел 122).
 
     Код в написании ищется в справочнике; точная строка таблицы аналитика («RF2400/1 = ZigBee», «G/5 =
@@ -279,6 +281,11 @@ def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable
     таблица кодов или модификация, как раньше)."""
 
     hits = codes.interface_hits(raw, book) if book else []
+    # Код вне первой серии (раздел 191): запись аналитика — как обычный код, прочее — на согласование с подсказкой.
+    # Код, который знает таблица кодов типа, решает таблица ниже (как раньше) — он не «потерян».
+    own_strays = [h for h in hits if h.stray and codes.normalize(h.code.code) in own_codes]
+    strays = [h for h in hits if h.stray and h not in own_strays and not (table and table.find(codes.normalize(h.token)))]
+    hits = [h for h in hits if not h.stray or h in own_strays]
     if not hits:
         return None
     parts: list[str] = []
@@ -290,6 +297,8 @@ def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable
     for hit in hits:
         token = codes.normalize(hit.token)
         used_tokens.add(token)
+        if hit.group:  # «G/5P2»: код «G/5» уже прочитан справочником — таблица ту же группу не читает ещё раз
+            used_tokens.add(codes.normalize(hit.group))
         analyst = table.find(token) if table and hit.code is not None else None
         if analyst and (not hit.channels or (analyst[0] == token and hit.code.family)):
             code, entry = analyst
@@ -304,7 +313,11 @@ def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable
             explained.append(hit.note)
         else:
             explained.append(hit.note)
-            reviews.append(f"код {hit.token}: в справочнике расшифровок канал не назван («{hit.code.meaning if hit.code else ''}»)")
+            if hit.code is not None and hit.code.vague:
+                reviews.append(f"код {hit.token}: {hit.code.vague} — внесите в «Расшифровку кодов» точный код "
+                               f"с каналом (например «{hit.token} — GSM»)")
+            else:
+                reviews.append(f"код {hit.token}: в справочнике расшифровок канал не назван («{hit.code.meaning if hit.code else ''}»)")
     # коды таблицы аналитика и похожие на интерфейс токены вне найденной справочником серии
     for token in interface_tokens(raw or ""):
         if token in used_tokens:
@@ -320,6 +333,15 @@ def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable
                 reviews.append(f"код {token}: канал зависит от номера модуля")
         elif _LOOKS_LIKE.match(token) and not any(c.pattern.fullmatch(token) for c in book.codes):
             reviews.append(f"код «{token}» не расшифрован ни в справочнике, ни в таблице кодов типа")
+    if strays:
+        first = ", ".join(h.token for h in hits if not h.stray)
+        reviews.append(
+            "в обозначении есть коды интерфейса вне позиции интерфейса: "
+            + ", ".join(f"{h.token} ({join_label(list(h.channels)) or '?'})" for h in strays)
+            + f" — учтено только «{first}». Если это интерфейс прибора, подтвердите код в «Расшифровке кодов» "
+            "(сохраните запись); если нет — уточните значение кода"
+        )
+        explained.extend(h.note for h in strays)
     for combo in table.combos if table else []:
         if combo.codes == matched_table:
             reviews.append(
@@ -328,6 +350,8 @@ def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable
             )
             if combo.label:
                 parts = split_label(combo.label)
+    if strays:
+        parts = parts + [c for h in strays for c in h.channels]  # подсказка — с ними, решает аналитик
     suggested = with_extras(join_label(parts) if parts else None, extras)
     note = "по справочнику расшифровки кодов: " + "; ".join(explained)
     module = any(h.module for h in hits)
@@ -503,7 +527,7 @@ def decide(
     аналитик внесла или поправила сама (`own_codes`, по журналу правок), и кодов модуля связи — их в описаниях
     типа нет, это всегда её записи: «внесла GB04 в расшифровку — она почему-то не сработала»."""
 
-    d = decode_with_codebook(raw, book, table) if book else None
+    d = decode_with_codebook(raw, book, table, own_codes) if book else None
     if d is None and table:
         d = decode(raw, table)
     if energomera and not (d and d.module):

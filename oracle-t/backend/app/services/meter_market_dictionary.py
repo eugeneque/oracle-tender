@@ -659,6 +659,85 @@ def reapply_codebook(db: Session, type_id: int) -> None:
     interface_rules.apply_energomera_interfaces(db.connection(), [type_id])
 
 
+_STATE_FIELDS = ("interface", "interface_review", "design", "phase")
+
+
+def variant_state(db: Session, type_id: int) -> dict[int, tuple]:
+    """Слепок написаний типа (и связанных типов) до правки справочника — для `code_effect`."""
+
+    from app.services import meter_market_code_decoder as code_decoder
+
+    ids = code_decoder.with_related_types(db.connection(), [type_id]) or [type_id]
+    rows = db.execute(
+        text(f"SELECT id, {', '.join(_STATE_FIELDS)} FROM meter_market_variants "
+             "WHERE type_id = ANY(:ids) AND excluded_reason IS NULL"),
+        {"ids": list(ids)},
+    ).all()
+    return {r[0]: tuple(r[1:]) for r in rows}
+
+
+def code_effect(db: Session, type_id: int, code: str | None, before: dict[int, tuple]) -> dict[str, Any]:
+    """Что сделала правка «Расшифровки кодов» (14.12.2026, раздел 191) — ответ аналитику сразу после сохранения.
+
+    Аналитик: «внесла GB04 в расшифровку — она почему-то не сработала». Правка справочника не должна пропадать
+    молча ни у одного производителя: в ответе — в скольких обозначениях типа код найден, сколько написаний
+    изменилось и почему остальные остались как были (ручное решение, принятое пользователем, на согласовании,
+    код вне позиции интерфейса, справочник не может прочитать код)."""
+
+    from app.services import meter_market_code_decoder as code_decoder
+    from app.services import meter_market_ownership as ownership
+
+    after = variant_state(db, type_id)
+    changed = [vid for vid, state in after.items() if before.get(vid) != state]
+    result: dict[str, Any] = {"code": code, "found": 0, "changed": len(changed), "kept": [], "warning": None}
+    if not code:
+        return result
+    conn = db.connection()
+    book = code_decoder.load_codebooks(conn, [type_id]).get(type_id)
+    target = next((c for c in (book.codes if book else []) if c.code == code.strip()), None)
+    if target is None:
+        result["warning"] = (
+            "Код записан так, что его нельзя найти в обозначении (русские слова, пусто, служебная строка) — "
+            "интерфейс и исполнение по нему не определяются"
+        )
+        return result
+    rows = db.execute(
+        text("SELECT v.id, v.raw, v.interface_source, v.interface_review FROM meter_market_variants v "
+             "WHERE v.type_id = :t AND v.excluded_reason IS NULL"),
+        {"t": type_id},
+    ).all()
+    marks = ownership.touched(conn, [type_id])
+    kept: dict[str, list] = {}
+    changed_ids = set(changed)
+    for vid, raw, source, review in rows:
+        if not any(target is c for g in code_decoder.groups(raw, book) for c in g.codes):
+            continue
+        result["found"] += 1
+        if vid in changed_ids:
+            continue
+        hits = code_decoder.interface_hits(raw, book) if target.interface else []
+        if source == "manual":
+            reason = "ручное решение по обозначению"
+        elif marks.variant(vid, "interface"):
+            reason = "значение принято или подтверждено пользователем"
+        elif review:
+            reason = f"на согласовании: {review}"
+        elif target.interface and not any(h.code is target and not h.stray for h in hits):
+            reason = "код стоит вне позиции интерфейса или его перекрывает код модуля связи"
+        else:
+            reason = "итог по обозначению уже был таким"
+        slot = kept.setdefault(reason.split(":")[0] if reason.startswith("на согласовании") else reason, [0, raw, reason])
+        slot[0] += 1
+    result["kept"] = [{"reason": reason, "count": count, "example": example}
+                      for count, example, reason in sorted(kept.values(), key=lambda v: -v[0])]
+    if result["found"] == 0:
+        result["warning"] = (
+            f"Код «{code.strip()}» не встретился ни в одном обозначении типа — проверьте написание "
+            "(кириллица/латиница, «G(4)» или «G/4», лишний пробел) в «Проверке: как читаются обозначения»"
+        )
+    return result
+
+
 # ── Производители, группы, пороги ──────────────────────────────────────────────────────────
 
 
@@ -1007,6 +1086,8 @@ def code_preview(db: Session, type_id: int, raw: str | None = None, *, limit: in
         if code is not None:
             if code.channels:
                 roles.append("интерфейс: " + interface_rules.join_label(list(code.channels)))
+            elif code.vague:
+                roles.append(f"интерфейс: {code.vague} — внесите точные коды с каналом, иначе на согласование")
             elif code.ambiguous:
                 roles.append("интерфейс 2400 МГц без названия канала — на согласование")
             if code.absence:

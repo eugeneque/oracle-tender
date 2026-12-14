@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 
 import { api } from "../../api/client";
-import type { MarketCodeEntry, MarketCodePreview, MarketType } from "../../api/types";
+import type { MarketCodeEffect, MarketCodeEntry, MarketCodePreview, MarketType } from "../../api/types";
 import { Button } from "../board/Button";
 import { Chip } from "../board/Chip";
 import { DrawerSection } from "../board/Drawer";
@@ -14,6 +14,7 @@ import { THead, TableFrame, Td, Th, Tr } from "../board/Table";
 import { ConfirmCodesDialog } from "./ConfirmCodesDialog";
 import { reasonQuery, withReason } from "./reasonPrompt";
 import { fmt } from "./format";
+import { plural } from "../../utils/format";
 import { SkeletonTable } from "../board/Skeleton";
 
 interface Draft {
@@ -61,6 +62,9 @@ export function CodeEntries({
   const [probe, setProbe] = useState("");
   const [probed, setProbed] = useState<MarketCodePreview["samples"] | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // Итог последней правки (14.12.2026, раздел 191): «внесла GB04 — не сработала» больше не остаётся загадкой —
+  // сразу видно, в скольких обозначениях код найден, что изменилось и почему остальное нет.
+  const [effect, setEffect] = useState<{ action: string; data: MarketCodeEffect } | null>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   // `fail` пересоздаётся на каждом рендере справочника — держим в ref, чтобы не перезагружать список.
   const failRef = useRef(fail);
@@ -108,7 +112,8 @@ export function CodeEntries({
     if (busy || !filled(draft)) return;
     setBusy(true);
     try {
-      await api.post(`/meter-market/types/${type.id}/code-entries`, draft);
+      const saved = await api.post<{ effect?: MarketCodeEffect }>(`/meter-market/types/${type.id}/code-entries`, draft);
+      if (saved.effect) setEffect({ action: `Добавлен код ${draft.code.trim()}`, data: saved.effect });
       setDraft(EMPTY);
       // Коды вносят пачкой — курсор сразу в поле следующего.
       codeRef.current?.focus();
@@ -136,8 +141,9 @@ export function CodeEntries({
     setBusy(true);
     try {
       const done = await withReason(`Почему меняете расшифровку ${editing.code.trim()}?`, (reason) =>
-        api.put(`/meter-market/code-entries/${editing.id}`, { code: editing.code, meaning: editing.meaning, ...reason }));
+        api.put<{ effect?: MarketCodeEffect }>(`/meter-market/code-entries/${editing.id}`, { code: editing.code, meaning: editing.meaning, ...reason }));
       if (done === null) return;
+      if (done.effect) setEffect({ action: `Изменён код ${editing.code.trim()}`, data: done.effect });
       await Promise.all([load(), onChanged()]);
       setEditing(null);
       report(`Расшифровка ${editing.code.trim()} изменена`);
@@ -170,8 +176,9 @@ export function CodeEntries({
     if (!ok) return;
     try {
       const done = await withReason(`Почему удаляете расшифровку ${entry.code}?`, (reason) =>
-        api.delete(`/meter-market/code-entries/${entry.id}${reasonQuery(reason)}`));
+        api.delete<{ effect?: MarketCodeEffect }>(`/meter-market/code-entries/${entry.id}${reasonQuery(reason)}`));
       if (done === null) return;
+      if (done.effect) setEffect({ action: `Удалён код ${entry.code}`, data: done.effect });
       if (editing?.id === entry.id) setEditing(null);
       await Promise.all([load(), onChanged()]);
       report(`Расшифровка ${entry.code} удалена`);
@@ -233,6 +240,8 @@ export function CodeEntries({
             </Button>
           </form>
         )}
+
+        {effect && <EffectBanner action={effect.action} effect={effect.data} onDismiss={() => setEffect(null)} />}
 
         {!entries ? (
           <SkeletonTable rows={8} columns={4} />
@@ -468,5 +477,34 @@ function SampleTable({ samples }: { samples: MarketCodePreview["samples"] }) {
         ))}
       </tbody>
     </TableFrame>
+  );
+}
+
+/** Итог правки справочника: где код найден, сколько обозначений изменилось и почему остальные — нет. */
+function EffectBanner({ action, effect, onDismiss }: { action: string; effect: MarketCodeEffect; onDismiss: () => void }) {
+  const changed = `изменилось ${fmt(effect.changed)} ${plural(effect.changed, "обозначение", "обозначения", "обозначений")}`;
+  const title = !effect.code
+    ? `${action}: ${changed}`
+    : effect.found === 0
+      ? `${action}: в обозначениях типа не встретился`
+      : `${action}: найден в ${fmt(effect.found)} ${plural(effect.found, "обозначении", "обозначениях", "обозначениях")}, ${changed}`;
+  return (
+    <div className="mb-3">
+      <Banner tone={effect.warning ? "warn" : "success"} icon={effect.warning ? AlertTriangle : ShieldCheck} title={title} onDismiss={onDismiss}>
+        {effect.warning && <p>{effect.warning}</p>}
+        {effect.kept.length > 0 && (
+          <ul className="mt-1 space-y-0.5">
+            {effect.kept.map((item) => (
+              <li key={item.reason}>
+                Без изменений {fmt(item.count)} — {item.reason}
+                <span className="block truncate font-mono text-xs opacity-70" title={item.example}>
+                  например {item.example}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Banner>
+    </div>
   );
 }

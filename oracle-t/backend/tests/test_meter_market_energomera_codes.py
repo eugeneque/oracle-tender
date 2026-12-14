@@ -73,11 +73,15 @@ def test_unconfirmed_positional_letters_still_need_review():
     assert (verdict.label, verdict.review) == ("RF, PLC", None)
 
 
-def test_other_types_keep_first_interface_series():
-    # без записи «последняя группа — модуль связи» поздние группы по-прежнему не интерфейс
+def test_other_types_do_not_drop_later_interface_codes_silently():
+    # без записи «последняя группа — модуль связи» поздняя группа — не код модуля; но и не теряется молча
+    # (раздел 191): на согласование с подсказкой, а запись аналитика учитывается
     book = decoder.codebook([("OG", "Интерфейс — GSM"), ("GB04", "GSM, Bluetooth")])
     assert not book.module_group
-    assert iface.decode_with_codebook("X-OG-Q-GB04", book, iface.CodeTable()).label == "GSM"
+    d = iface.decode_with_codebook("X-OG-Q-GB04", book, iface.CodeTable())
+    assert d.label is None and "GB04" in d.review and d.suggested == "GSM, Bluetooth"
+    own = iface.decode_with_codebook("X-OG-Q-GB04", book, iface.CodeTable(), frozenset({"GB04"}))
+    assert (own.label, own.review) == ("GSM, Bluetooth", None)
 
 
 def _ce208(conn) -> dict:
@@ -131,6 +135,9 @@ def test_codes_entered_by_analyst_reach_devices_over_http(client, admin_token):
         # аналитик вносит код модуля BPL03 — сразу в «Приборы», хотя справочник не отмечен проверенным
         done = client.post(f"/meter-market/types/{t}/code-entries", json={"code": "BPL03", "meaning": "RF, PLC"}, headers=headers)
         assert done.status_code == 200, done.text
+        # ответ говорит, что сделала правка (раздел 191): код найден в одном обозначении, оно изменилось
+        effect = done.json()["effect"]
+        assert (effect["found"], effect["changed"], effect["warning"]) == (1, 1, None)
         with engine.begin() as conn:
             assert tuple(_interface(conn, bpl03)) == ("RF, PLC", None)
             assert ownership.own_code_entries(conn, [t])[t] == frozenset({"BPL03"})
@@ -144,6 +151,23 @@ def test_codes_entered_by_analyst_reach_devices_over_http(client, admin_token):
         assert entry.status_code == 200, entry.text
         with engine.begin() as conn:
             assert "P" in ownership.own_code_entries(conn, [t])[t]
+
+        # код, которого нет ни в одном обозначении, — не молча: предупреждение с подсказкой
+        missing = client.post(f"/meter-market/types/{t}/code-entries", json={"code": "LR09", "meaning": "LoRaWAN"}, headers=headers)
+        assert missing.status_code == 200, missing.text
+        assert missing.json()["effect"]["found"] == 0 and "не встретился" in missing.json()["effect"]["warning"]
+
+        # ручное решение по обозначению правка справочника не трогает — и об этом сказано
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE meter_market_variants SET interface = 'PLC', interface_source = 'manual' WHERE id = :v"),
+                         {"v": bpl03})
+            bpl = conn.execute(text("SELECT id FROM meter_market_code_entries WHERE type_id = :t AND code = 'BPL03'"),
+                               {"t": t}).scalar()
+        again = client.put(f"/meter-market/code-entries/{bpl}", json={"code": "BPL03", "meaning": "PLC, RF",
+                                                                      "reason": "порядок"}, headers=headers)
+        assert again.status_code == 200, again.text
+        kept = again.json()["effect"]["kept"]
+        assert kept and kept[0]["reason"] == "ручное решение по обозначению" and kept[0]["count"] == 1
     finally:
         with engine.begin() as conn:
             conn.execute(text("DELETE FROM meter_market_edits WHERE type_id = :t"), {"t": t})
