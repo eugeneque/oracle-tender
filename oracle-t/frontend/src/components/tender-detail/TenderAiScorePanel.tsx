@@ -429,6 +429,67 @@ function PrecedentsNote({ items }: { items: NonNullable<AiConclusion["precedents
   );
 }
 
+/**
+ * Замечание специалиста, на которое отвечает заключение (14.12.2026). Раньше над заключением был
+ * только «Ответ на замечание специалиста», а само замечание — в «Комментариях» за иконкой в шапке:
+ * из ленты действий («Замечание к заключению ИИ») его было не найти. Своё замечание — то, после
+ * которого ИИ пересмотрел заключение (`after.score_id`); если заключение пересчитали заново
+ * («Обновить»), модель отвечает на последнее замечание до расчёта — его и показываем.
+ */
+function remarkFor(score: AiProfileScore, feedback: AiFeedback[] | null): AiFeedback | null {
+  const remarks = (feedback ?? []).filter((item) => item.kind === "disagree" && item.text);
+  const own = remarks.find((item) => item.after?.score_id === score.id);
+  if (own) return own;
+  if (!score.conclusion?.feedback_response) return null;
+  const calculated = score.calculated_at ? Date.parse(score.calculated_at) : Number.POSITIVE_INFINITY;
+  return (
+    remarks
+      .filter((item) => Date.parse(item.created_at) <= calculated)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0] ?? null
+  );
+}
+
+function RemarkThread({
+  remark,
+  response,
+  remarksCount,
+  onOpenComments,
+}: {
+  remark: AiFeedback | null;
+  response: string | null | undefined;
+  remarksCount: number;
+  onOpenComments?: () => void;
+}) {
+  return (
+    <div className="space-y-2.5 border-l-2 border-indigo-400/60 pl-3">
+      {remark && (
+        <div>
+          <div className="flex flex-wrap items-baseline gap-x-2 text-[11px] font-medium uppercase tracking-wide text-zinc-400">
+            Замечание специалиста
+            <span className="font-normal normal-case tracking-normal text-zinc-500">
+              {remark.user_name ?? "Специалист"} · {formatDateTime(remark.created_at)}
+            </span>
+          </div>
+          <p className="mt-0.5 whitespace-pre-line text-sm leading-relaxed text-zinc-200">{remark.text}</p>
+        </div>
+      )}
+      {response && (
+        <div>
+          <div className="text-[11px] font-medium uppercase tracking-wide text-indigo-300">
+            {remark ? "Ответ ИИ" : "Ответ на замечание специалиста"}
+          </div>
+          <p className="mt-0.5 text-sm leading-relaxed text-zinc-300">{response}</p>
+        </div>
+      )}
+      {onOpenComments && remarksCount > 1 && (
+        <button onClick={onOpenComments} className="text-xs text-indigo-300 hover:text-indigo-200">
+          Все замечания ({remarksCount}) и как менялось заключение →
+        </button>
+      )}
+    </div>
+  );
+}
+
 function FeedbackBar({
   score,
   feedback,
@@ -581,6 +642,7 @@ export function TenderAiScorePanel({
   feedback,
   onAgree,
   onDisagree,
+  onOpenComments,
   locked = null,
 }: {
   score: AiProfileScore | null;
@@ -596,6 +658,8 @@ export function TenderAiScorePanel({
   feedback: AiFeedback[] | null;
   onAgree: () => Promise<void>;
   onDisagree: (text: string) => Promise<void>;
+  /** Открыть «Комментарии» — всю переписку специалистов с ИИ по закупке. */
+  onOpenComments?: () => void;
   /** Почему разбор нельзя запустить (закупка завершена, 01.12.2026): кнопка неактивна,
    * «Не согласен» (пересмотр) скрыт, прошлое заключение остаётся для чтения. */
   locked?: string | null;
@@ -610,6 +674,8 @@ export function TenderAiScorePanel({
       return !value;
     });
   const conclusion = score?.conclusion ?? null;
+  const remark = score ? remarkFor(score, feedback) : null;
+  const remarksCount = (feedback ?? []).filter((item) => item.kind === "disagree").length;
   const busy = isRunning || isReviewing;
   // Закупка изменилась после разбора (12.11.2026, раздел 100 ARCHITECTURE.md): новый срок,
   // НМЦК, документы. Разбор сам не перезапускается — блок тускнеет и просит «Обновить».
@@ -773,13 +839,13 @@ export function TenderAiScorePanel({
               )}
             </div>
 
-            {conclusion.feedback_response && (
-              <div className="border-l-2 border-indigo-400/60 pl-3">
-                <div className="text-[11px] font-medium uppercase tracking-wide text-indigo-300">
-                  Ответ на замечание специалиста
-                </div>
-                <p className="mt-0.5 text-sm leading-relaxed text-zinc-300">{conclusion.feedback_response}</p>
-              </div>
+            {(conclusion.feedback_response || remark) && (
+              <RemarkThread
+                remark={remark}
+                response={conclusion.feedback_response}
+                remarksCount={remarksCount}
+                onOpenComments={onOpenComments}
+              />
             )}
 
             {conclusion.precedents && conclusion.precedents.length > 0 && (

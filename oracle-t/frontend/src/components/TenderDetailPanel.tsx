@@ -1391,6 +1391,7 @@ export function TenderDetailPanel({
               feedback={feedback}
               onAgree={agreeWithScore}
               onDisagree={disagreeWithScore}
+              onOpenComments={() => setIsCommentsOpen(true)}
             />
             <TenderOverviewTab tender={tender} onSave={saveChanges} />
           </div>
