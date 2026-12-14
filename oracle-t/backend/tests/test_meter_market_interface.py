@@ -281,9 +281,10 @@ def test_nartis_rf2400_line_added_once(nartis, db_session):
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("CE208 C4.846.2.OGR1.QYUDVFZ GB04 SPDs", "Bluetooth, GSM"),
-        ("CE308 C36.746.OGR1.QYUDVFZM GB04cмPLCRf", "Bluetooth, GSM + mod (PLC+RF)"),
-        ("CE208 C4.846.2.OGR1.QYUDVFZM GB04+plcrf", "Bluetooth, GSM + mod (PLC+RF)"),
+        # аналитик 14.12.2026: GB04 — GSM без Bluetooth (раздел 190)
+        ("CE208 C4.846.2.OGR1.QYUDVFZ GB04 SPDs", "GSM"),
+        ("CE308 C36.746.OGR1.QYUDVFZM GB04cмPLCRf", "GSM + mod (PLC+RF)"),
+        ("CE208 C4.846.2.OGR1.QYUDVFZM GB04+plcrf", "GSM + mod (PLC+RF)"),
         ("CE208 R7.749.2.OR1G.QYUVLFZM LG14 spDS", "GSM, LoRaWAN"),
         ("CE308 S34.746.OA.QYUVLFZSPDsGE", "RS"),
         ("CE308 S34.746.OA.QYUVLFZ SPds GE", "RS"),
@@ -324,11 +325,12 @@ def test_energomera_interfaces_applied_once_and_preserve_manual(db_session):
         {"t": type_id, "m": mod},
     ).scalar()
 
-    assert iface.apply_energomera_interfaces(db.connection()) == 1
-    assert db.execute(text("SELECT interface FROM meter_market_variants WHERE id = :v"), {"v": gb}).scalar() == "Bluetooth, GSM"
+    # коды Энергомеры применяет пересчёт интерфейса (`decide`, раздел 190), без справочника — запасным правилом
+    assert iface.apply_interface_codes(db.connection(), [type_id])["set"] == 1
+    assert db.execute(text("SELECT interface FROM meter_market_variants WHERE id = :v"), {"v": gb}).scalar() == "GSM"
     assert db.execute(text("SELECT interface FROM meter_market_variants WHERE id = :v"), {"v": unknown}).scalar() is None
     assert db.execute(text("SELECT interface FROM meter_market_variants WHERE id = :v"), {"v": manual}).scalar() == "RS"
-    assert iface.apply_energomera_interfaces(db.connection()) == 0
+    assert iface.apply_interface_codes(db.connection(), [type_id]) == {"set": 0, "review": 0, "cleared": 0}
 
 
 def test_energomera_ge_modification_is_corrected_and_mapped(db_session):
@@ -348,7 +350,8 @@ def test_energomera_ge_modification_is_corrected_and_mapped(db_session):
         {"t": type_id, "r": raw},
     ).scalar()
 
-    assert iface.apply_energomera_interfaces(db.connection()) == 3  # модификация, привязка, интерфейс написания
+    # модификация и привязка; интерфейс написания — пересчётом внутри (раздел 190)
+    assert iface.apply_energomera_interfaces(db.connection()) == 2
     row = db.execute(
         text("SELECT v.modification_id, v.interface, m.interface FROM meter_market_variants v "
              "JOIN meter_market_modifications m ON m.id = v.modification_id WHERE v.id = :v"),
@@ -380,7 +383,8 @@ def test_energomera_nb01_gets_own_modification(db_session):
             {"t": type_id, "r": raw, "k": f"nb{i}", "m": mod},
         ).scalar())
 
-    assert iface.apply_energomera_interfaces(db.connection()) == 5  # новая модификация, две привязки, два интерфейса
+    # новая модификация и две привязки; интерфейсы — пересчётом внутри (раздел 190)
+    assert iface.apply_energomera_interfaces(db.connection()) == 3
     rows = db.execute(
         text("SELECT v.raw, v.interface, m.name, m.interface FROM meter_market_variants v "
              "JOIN meter_market_modifications m ON m.id = v.modification_id WHERE v.id = ANY(:ids) ORDER BY v.raw"),

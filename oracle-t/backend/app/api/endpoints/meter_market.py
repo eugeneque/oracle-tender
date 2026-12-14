@@ -600,9 +600,11 @@ def get_code_entries(
 def post_code_entry(
     type_id: int, payload: CodeEntryIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
 ) -> dict[str, Any]:
-    entry = dictionary.save_code_entry(db, payload.model_dump(exclude=REASON_FIELDS), type_id=type_id)
+    entry = dictionary.save_code_entry(db, payload.model_dump(exclude=REASON_FIELDS), type_id=type_id, reapply=False)
     edits.record(db, user_id=user.id, action="code_entry_add", before=None, after=edits.snapshot_code_entry(db, entry.id),
-                 reason=payload.reason, reason_kind=payload.reason_kind, what="расшифровку кода", require=False)
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="расшифровку кода", require=False,
+                 extra={"code": entry.code})
+    dictionary.reapply_codebook(db, entry.type_id)  # после журнала: запись уже «своя» (раздел 190)
     log_action(
         db,
         component="meter_market",
@@ -620,9 +622,11 @@ def put_code_entry(
     entry_id: int, payload: CodeEntryIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
 ) -> dict[str, Any]:
     before = edits.snapshot_code_entry(db, entry_id)
-    entry = dictionary.save_code_entry(db, payload.model_dump(exclude=REASON_FIELDS), entry_id=entry_id)
+    entry = dictionary.save_code_entry(db, payload.model_dump(exclude=REASON_FIELDS), entry_id=entry_id, reapply=False)
     edits.record(db, user_id=user.id, action="code_entry_edit", before=before, after=edits.snapshot_code_entry(db, entry.id),
-                 reason=payload.reason, reason_kind=payload.reason_kind, what="расшифровку кода")
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="расшифровку кода",
+                 extra={"code": entry.code})  # чья запись — `ownership.own_code_entries` (раздел 190)
+    dictionary.reapply_codebook(db, entry.type_id)
     log_action(
         db,
         component="meter_market",

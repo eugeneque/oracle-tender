@@ -40,6 +40,7 @@ from app.services import meter_market_code_decoder as codes
 from app.services import meter_market_ownership as ownership
 
 NO_INTERFACE = "н/д"
+ENERGOMERA = "Энергомера"  # производитель с однозначными кодами из замечаний аналитика (раздел 128)
 FROM_DESCRIPTION = "из описания типа"  # комментарий строки, взятой из описания типа, а не от аналитика
 NOTE_NO_CODE = (
     "в написании нет кода интерфейса (позиции «Основной / Дополнительные интерфейсы» условного обозначения) — "
@@ -164,6 +165,8 @@ class Decision:
     note: str
     codes: tuple[str, ...] = ()
     from_description: bool = False
+    module: bool = False  # решил код модуля связи из «Расшифровки кодов» (раздел 190)
+    book_codes: tuple[str, ...] = ()  # коды справочника, давшие каналы (нормализованные) — чьи они, см. `decide`
 
 
 _GLUED_PROTOCOL = re.compile(r"^(RF\d{3,4}/\d+)(P\d)$")  # «RF2400/1P1» — пропущен дефис перед протоколом
@@ -279,6 +282,7 @@ def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable
     if not hits:
         return None
     parts: list[str] = []
+    extras = list(dict.fromkeys(hit.extra for hit in hits if hit.extra))
     explained: list[str] = []
     reviews: list[str] = []
     matched_table: set[str] = set()
@@ -324,11 +328,21 @@ def decode_with_codebook(raw: str | None, book: codes.Codebook, table: CodeTable
             )
             if combo.label:
                 parts = split_label(combo.label)
-    suggested = join_label(parts) if parts else None
+    suggested = with_extras(join_label(parts) if parts else None, extras)
     note = "по справочнику расшифровки кодов: " + "; ".join(explained)
+    module = any(h.module for h in hits)
+    book_codes = tuple(dict.fromkeys(codes.normalize(h.code.code) for h in hits if h.code is not None and h.channels))
     if reviews:
-        return Decision(None, suggested, "; ".join(reviews), note, tuple(h.token for h in hits))
-    return Decision(suggested or NO_INTERFACE, suggested, None, note, tuple(h.token for h in hits))
+        return Decision(None, suggested, "; ".join(reviews), note, tuple(h.token for h in hits), module=module, book_codes=book_codes)
+    return Decision(suggested or NO_INTERFACE, suggested, None, note, tuple(h.token for h in hits), module=module, book_codes=book_codes)
+
+
+def with_extras(label: str | None, extras: list[str]) -> str | None:
+    """«GSM» + [«mod (PLC+RF)»] → «GSM + mod (PLC+RF)» — так аналитик пишет сменный модуль (раздел 190)."""
+
+    if not extras:
+        return label
+    return " + ".join([label, *extras] if label and label != NO_INTERFACE else extras)
 
 
 # ── Черновик таблицы из описания типа ──────────────────────────────────────────────────────
@@ -460,13 +474,57 @@ def guard_against_modification(d: Decision, mod: str | None, *, confirmed: bool)
     return label, review
 
 
+@dataclass(frozen=True)
+class Verdict:
+    label: str | None
+    review: str | None
+    decision: Decision
+
+
+def decide(
+    raw: str | None,
+    book: codes.Codebook | None,
+    table: CodeTable,
+    mod_interface: str | None,
+    *,
+    confirmed: bool,
+    own_codes: frozenset[str] = frozenset(),
+    energomera: bool = False,
+) -> Verdict | None:
+    """Интерфейс написания по коду — одно правило для пересчёта, полного опроса и проверки данных.
+
+    Порядок (14.12.2026, раздел 190): «Расшифровка кодов» → таблица кодов типа → однозначные коды Энергомеры из
+    замечаний аналитика (раздел 128) — только если справочник не знает код модуля связи в написании. Раньше правило
+    Энергомеры шло после справочника и перекрывало его целиком: «GB04», внесённый аналитиком как «GSM», всё равно
+    давал «Bluetooth, GSM», а где правило молчало, оно стирало интерфейс по справочнику («BPL03» — в отчёте
+    оставалось «замена брака» из модификации).
+
+    Расхождение с модификацией без проверки справочника идёт на согласование (раздел 158), кроме кодов, которые
+    аналитик внесла или поправила сама (`own_codes`, по журналу правок), и кодов модуля связи — их в описаниях
+    типа нет, это всегда её записи: «внесла GB04 в расшифровку — она почему-то не сработала»."""
+
+    d = decode_with_codebook(raw, book, table) if book else None
+    if d is None and table:
+        d = decode(raw, table)
+    if energomera and not (d and d.module):
+        rule = energomera_interface(raw)
+        if rule:
+            label, note = rule
+            return Verdict(label, None, Decision(label, label, None, f"правило Энергомеры: {note}"))
+    if d is None:
+        return None
+    trusted = confirmed or d.module or (bool(d.book_codes) and set(d.book_codes) <= own_codes)
+    label, review = guard_against_modification(d, mod_interface, confirmed=trusted)
+    return Verdict(label, review, d)
+
+
 def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -> dict[str, int]:
     """Выставить интерфейс написаний по справочнику расшифровки кодов (раздел 144) и таблице кодов типа.
     Ручное решение не трогается. Где справочник кода интерфейса не нашёл, решает таблица кодов; у типа без
     таблицы значения правила снимаются (отчёт вернётся к модификации). Повторный запуск ничего не меняет."""
 
     where = "v.excluded_reason IS NULL AND v.interface_source IS DISTINCT FROM 'manual'"
-    params: dict = {}
+    params: dict = {"energomera": ENERGOMERA}
     type_ids = codes.with_related_types(conn, type_ids)
     if type_ids is not None:
         where += " AND v.type_id = ANY(:ids)"
@@ -474,8 +532,9 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
     rows = conn.execute(
         text(
             "SELECT v.id, v.raw, v.type_id, t.mit_number, t.interface_codes, m.interface AS mod_interface, v.interface, v.interface_source, "
-            "v.interface_note, v.interface_review, v.interface_suggested FROM meter_market_variants v "
+            "v.interface_note, v.interface_review, v.interface_suggested, f.name = :energomera AS energomera FROM meter_market_variants v "
             "JOIN meter_market_types t ON t.id = v.type_id LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
+            "LEFT JOIN meter_market_manufacturers f ON f.id = t.manufacturer_id "
             f"WHERE {where}"
         ),
         params,
@@ -504,15 +563,16 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
     # Интерфейс, который пользователь принял или подтвердил (пометка осталась «ИИ»/«по коду»), пересчёт не трогает
     # (раздел 165): ручная пометка отсекается уже в запросе, здесь — решения из журнала правок.
     marks = ownership.touched(conn, sorted({r["type_id"] for r in rows})) if rows else ownership.Touched()
+    own = ownership.own_code_entries(conn, sorted(set(decode_type.values()))) if rows else {}
     for r in rows:
         if marks.variant(r["id"], "interface"):
             continue
-        table = tables.get(decode_type[r["id"]]) or CodeTable()
-        book = books.get(decode_type[r["id"]])
-        d = decode_with_codebook(r["raw"], book, table) if book else None
-        if d is None and table:
-            d = decode(r["raw"], table)
-        if d is None:
+        type_id = decode_type[r["id"]]
+        verdict = decide(
+            r["raw"], books.get(type_id), tables.get(type_id) or CodeTable(), r["mod_interface"],
+            confirmed=confirmed.get(type_id, False), own_codes=own.get(type_id, frozenset()), energomera=bool(r["energomera"]),
+        )
+        if verdict is None:
             if r["interface_source"] == "rule" or r["interface_review"]:
                 conn.execute(
                     text("UPDATE meter_market_variants SET interface = NULL, interface_source = NULL, interface_note = NULL, "
@@ -521,7 +581,7 @@ def apply_interface_codes(conn: Connection, type_ids: list[int] | None = None) -
                 )
                 stats["cleared"] += 1
             continue
-        label, review = guard_against_modification(d, r["mod_interface"], confirmed=confirmed.get(decode_type[r["id"]], False))
+        label, review, d = verdict.label, verdict.review, verdict.decision
         new = (label, "rule", d.note[:1000], review, d.suggested)
         old = (r["interface"], r["interface_source"], r["interface_note"], r["interface_review"], r["interface_suggested"])
         if new == old:
@@ -764,10 +824,12 @@ def energomera_interface(raw: str | None) -> tuple[str, str] | None:
         return None
     normalized = raw.upper().translate(_CYR_TO_LAT)
     compact = re.sub(r"[^A-Z0-9]+", "", normalized)
+    # GB04 — GSM, без Bluetooth (аналитик 14.12.2026; 26.11 было «Bluetooth, GSM»). Запасное: запись «GB04»
+    # в «Расшифровке кодов» главнее (`decide`).
     if "GB04" in compact:
         if "PLCRF" in compact:
-            return "Bluetooth, GSM + mod (PLC+RF)", "GB04 + PLCRF — Bluetooth, GSM и сменный модуль PLC+RF"
-        return "Bluetooth, GSM", "GB04 — Bluetooth и GSM"
+            return "GSM + mod (PLC+RF)", "GB04 + PLCRF — GSM и сменный модуль PLC+RF"
+        return "GSM", "GB04 — GSM"
     if "LG14" in compact:
         return "GSM, LoRaWAN", "LG14 — GSM и LoRaWAN"
     nb02 = next((code for code in ("NBO2", "NB02") if code in compact), None)
@@ -782,7 +844,8 @@ def energomera_interface(raw: str | None) -> tuple[str, str] | None:
 
 
 def apply_energomera_interfaces(conn: Connection, type_ids: list[int] | None = None) -> int:
-    """Применить однозначные коды Энергомеры, не трогая ручные и нераспознанные написания."""
+    """Привязки Энергомеры из замечаний аналитика (CE308 S34 GE, CE207 R7 NB01). Сами коды интерфейса — в `decide`
+    (запасное правило после «Расшифровки кодов», раздел 190)."""
 
     changed = 0
     ge_type = conn.execute(text("SELECT id FROM meter_market_types WHERE mit_number = '59520-14'")).scalar()
@@ -837,40 +900,10 @@ def apply_energomera_interfaces(conn: Connection, type_ids: list[int] | None = N
                     )
                     changed += 1
 
-    where = "f.name = :f AND v.excluded_reason IS NULL AND v.interface_source IS DISTINCT FROM 'manual'"
-    params: dict = {"f": "Энергомера"}
-    if type_ids is not None:
-        where += " AND v.type_id = ANY(:ids)"
-        params["ids"] = list(type_ids)
-    rows = conn.execute(
-        text(
-            "SELECT v.id, v.raw, v.interface, v.interface_source, v.interface_note FROM meter_market_variants v "
-            "JOIN meter_market_types t ON t.id = v.type_id JOIN meter_market_manufacturers f ON f.id = t.manufacturer_id "
-            f"WHERE {where}"
-        ),
-        params,
-    ).all()
-    now = datetime.now(timezone.utc)
-    for variant_id, raw, current, source, current_note in rows:
-        decision = energomera_interface(raw)
-        if decision is None:
-            if source == "rule":
-                conn.execute(
-                    text("UPDATE meter_market_variants SET interface = NULL, interface_source = NULL, interface_note = NULL, "
-                         "interface_suggested = NULL, interface_review = NULL, interface_at = NULL WHERE id = :v"),
-                    {"v": variant_id},
-                )
-                changed += 1
-            continue
-        label, note = decision
-        if current == label and source == "rule" and current_note == note:
-            continue
-        conn.execute(
-            text("UPDATE meter_market_variants SET interface = :i, interface_source = 'rule', interface_note = :n, "
-                 "interface_suggested = :i, interface_review = NULL, interface_at = :at WHERE id = :v"),
-            {"i": label, "n": note, "at": now, "v": variant_id},
-        )
-        changed += 1
+    # Интерфейс написаний Энергомеры по её кодам решает `apply_interface_codes` через `decide` (14.12.2026,
+    # раздел 190): здесь — только привязки к модификациям; если они поменялись, интерфейс пересчитывается.
+    if changed:
+        apply_interface_codes(conn, [t for t in (ge_type, nb_type) if t])
     return changed
 
 

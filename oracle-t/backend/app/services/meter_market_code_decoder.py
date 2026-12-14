@@ -104,6 +104,9 @@ class Code:
     design_text: str = ""
     phase: str | None = None  # 1ф | 3ф
     phase_text: str = ""
+    # «GSM + mod (PLC+RF)» в значении — часть «mod (…)» подписи дословно: сменный модуль, а не встроенные
+    # каналы (аналитик 14.12.2026, Энергомера «GB04смPLCRF»; раздел 190)
+    extra: str = ""
 
     @property
     def interface(self) -> bool:
@@ -219,6 +222,9 @@ class Codebook:
     # «1–9 — номер модификации интерфейса, добавляется к обозначению основного или дополнительного интерфейса»
     # (НАРТИС-Р1/Р3): «ZB2» — ZigBee, модуль 2 (14.12.2026, раздел 189). Пусто — такой записи у типа нет.
     interface_numbers: str = ""
+    # «XXX (последняя группа) — обозначение встроенного модуля связи … PL03, GS01» (Энергомера): код модуля
+    # из справочника главнее букв позиции интерфейса (14.12.2026, раздел 190). Пусто — такой записи нет.
+    module_group: str = ""
 
     def __bool__(self) -> bool:
         return bool(self.codes)
@@ -269,7 +275,21 @@ def model_names(notation: str | None) -> frozenset[str]:
     Bluetooth» на 337 тыс. поверок. Берутся только слова из одних букв (от трёх): «AD13S», «CE207»,
     «И100» — с цифрами — остаются как были, в них буквы бывают кодами исполнения."""
 
-    return frozenset(normalize(w) for w in _NAME_WORD.findall(notation or ""))
+    names = {normalize(w) for w in _NAME_WORD.findall(notation or "")}
+    # «СЕ208» — у поверителей и «CE 208»: отдельная группа «CE» — название, а не коды C + E (картоприёмник и
+    # RS-232 у CE208; 14.12.2026, раздел 190). Только слово обозначения «буквы + цифры» («СЕ208», «CE207»), не
+    # «AD13S»; и только отдельной группой написания — «CE207» целиком разбирается как раньше.
+    names |= {normalize(m) for m in re.findall(r"(?<!\w)([A-Za-zА-Яа-яЁё]{2,})\d+(?!\w)", notation or "")}
+    return frozenset(names)
+
+
+# «GSM + mod (PLC+RF)»: встроенные каналы и сменный модуль с его каналами в скобках
+_MOD_LABEL = re.compile(r"^(?P<base>[^()]*?)\s*\+\s*(?P<mod>mod\s*\([^()]*\))\s*$", re.I)
+
+
+def _mod_label(value: str) -> str:
+    inner = re.search(r"\(([^()]*)\)", value).group(1)
+    return "mod (" + "+".join(p.strip() for p in re.split(r"\+|,", inner) if p.strip()) + ")"
 
 
 def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) -> Codebook:
@@ -279,6 +299,9 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
             found, _ = _channels(meaning)
             book.baseline = tuple(dict.fromkeys(book.baseline + found))
             book.baseline_note = f"{code.strip()} — {meaning.strip()}"
+            continue
+        if re.search(r"последн", code, re.I) and re.search(r"модул\w*\s+связи", meaning, re.I):
+            book.module_group = f"{code.strip()} — {meaning.strip()}"
             continue
         if re.fullmatch(r"\d\s*[–—-]\s*\d", code.strip()) and re.search(r"номер", meaning, re.I) and re.search(r"интерфейс", meaning, re.I):
             book.interface_numbers = f"{code.strip()} — {meaning.strip()}"
@@ -300,10 +323,15 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
         if bare and re.search(r"номер\s+допускается\s+не\s+указывать", meaning, re.I):
             pattern = re.compile(re.escape(normalize(bare.group(1))) + r"(?:/\d+)?")
         channels, ambiguous, pure, absence = _parse_meaning(code, meaning)
+        extra = ""
+        with_module = _MOD_LABEL.match(meaning.strip())
+        if with_module:
+            channels, ambiguous = _channels(with_module.group("base"))
+            extra, pure = _mod_label(with_module.group("mod")), True
         design, design_text = _design_of(meaning)
         phase, phase_text = _phase_of(meaning)
         book.codes.append(Code(code.strip(), meaning.strip(), pattern, channels, ambiguous, pure, absence,
-                               design, design_text, phase, phase_text))
+                               design, design_text, phase, phase_text, extra))
     # длинные коды раньше: «131RAL» раньше «131», «Z1B» раньше «Z»
     book.codes.sort(key=lambda c: -len(c.pattern.pattern))
     return book
@@ -568,14 +596,65 @@ class InterfaceHit:
     channels: tuple[str, ...]
     ambiguous: bool = False
     note: str = ""
+    extra: str = ""  # «mod (PLC+RF)» — дописывается к подписи после « + »
+    module: bool = False  # код модуля связи (последняя группа), раздел 190
+
+
+# Код модуля связи: буквы и цифры, от трёх знаков («GB04», «NB02», «PL03»); «R1», «G» — буквы позиции интерфейса.
+_MODULE_CODE = re.compile(r"(?=.*[A-Z])(?=.*\d)[A-Z0-9]{3,}")
+# «GB04смPLCRf», «GB04+plcrf», «GB04мPLCRF», «GB04cPLCRF» — код модуля и сменный модуль PLC+RF («см» — сменный
+# модуль); аналитик 14.12.2026: «GSM + mod (PLC+RF)».
+_SWAPPABLE_PLC_RF = re.compile(r"(?P<code>[A-Z]+\d+)(?:CM|M|C)?PLCRF")
+_MARKED_MODULE = re.compile(r"([A-Z]+\d+)['*`\"’]")
+
+
+def module_hits(all_groups: list[Group], book: Codebook) -> list[InterfaceHit]:
+    """Коды модуля связи в написании (14.12.2026, раздел 190) — только если справочник типа описывает такую группу.
+
+    У Энергомеры интерфейс задан и буквами позиции («OGR1» — оптопорт, GSM, радио), и кодом встроенного модуля в
+    конце («GB04»). Код модуля точнее: аналитик — «если в наименовании есть GB04, то интерфейс GSM», а буквы давали
+    «RF, GSM». Раньше разбор брал первую серию кодов интерфейса и до последней группы не доходил — запись «GB04»
+    в «Расшифровке кодов» ничего не меняла. Склеенное «QYUDVFZGB01» тоже читается: код модуля — последний в группе."""
+
+    if not book.module_group:
+        return []
+    hits: list[InterfaceHit] = []
+    for group in all_groups:
+        if group.codes:
+            code = group.codes[-1]
+            if code.interface and (code.pure or len(group.codes) == 1) and _MODULE_CODE.fullmatch(normalize(code.code)):
+                note = f"{code.code} — {code.meaning} (код модуля связи)"
+                hits.append(InterfaceHit(code.code, code, code.channels, code.ambiguous, note, code.extra, True))
+            continue
+        # «BPL03'изм.бл», «BRP05'изм.бл» — пометка поверителя сразу после кода модуля (95 тыс. поверок у CE208)
+        marked = _MARKED_MODULE.match(group.text)
+        if marked:
+            codes = _read(marked.group(1), book.plain)
+            if len(codes) == 1 and codes[0].interface and _MODULE_CODE.fullmatch(normalize(codes[0].code)):
+                code = codes[0]
+                note = f"{group.text} — {code.code} ({code.meaning}), дальше пометка поверителя (код модуля связи)"
+                hits.append(InterfaceHit(group.text, code, code.channels, code.ambiguous, note, code.extra, True))
+                continue
+        swappable = _SWAPPABLE_PLC_RF.fullmatch(re.sub(r"[^A-Z0-9]", "", group.text))
+        if swappable:
+            codes = _read(swappable.group("code"), book.plain)
+            if len(codes) == 1 and codes[0].interface and _MODULE_CODE.fullmatch(normalize(codes[0].code)):
+                code = codes[0]
+                note = f"{group.text} — {code.code} ({code.meaning}) и сменный модуль PLC+RF"
+                hits.append(InterfaceHit(group.text, code, code.channels, code.ambiguous, note,
+                                         code.extra or "mod (PLC+RF)", True))
+    return hits
 
 
 def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
     """Коды интерфейса написания: первая серия групп с кодами интерфейса + каналы «нет символа …»."""
 
+    all_groups = groups(raw, book)
+    modules = module_hits(all_groups, book)
+    if modules:
+        return modules
     hits: list[InterfaceHit] = []
     started = False
-    all_groups = groups(raw, book)
     for group in all_groups:
         interface_codes = [c for c in group.codes if c.interface]
         is_interface = bool(interface_codes) and (
@@ -589,7 +668,7 @@ def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
         for code in interface_codes:
             token = group.text if len(group.codes) == 1 else code.code
             note = f"{token} — {code.meaning}" + (f" ({group.fixed})" if group.fixed else "")
-            hits.append(InterfaceHit(token, code, code.channels, code.ambiguous, note))
+            hits.append(InterfaceHit(token, code, code.channels, code.ambiguous, note, code.extra))
     # «(все модификации) — RS-485 и Bluetooth» (НАРТИС-Р1/Р3) к написанию больше не добавляется (14.12.2026,
     # раздел 189): аналитик — у «НАРТИС-Р1-С-1010-230-100-ZB» интерфейс «ZigBee», а не «RS, ZigBee, Bluetooth»;
     # интерфейс написания — только то, что закодировано в нём самом (как «н/д всегда» у НАРТИС-И, раздел 122).

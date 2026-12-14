@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0148_nartis_r_interfaces`), докстринг миграции объясняет «зачем».
+  (последняя — `0149_energomera_module_codes`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -63,6 +63,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Качество разбора ИИ — план и классы ошибок в `oracle-t/AI_REVIEW_QUALITY.md`; ответ заключения проверяется кодом (`ai_conclusion_service.answer_violations`/`enforce_rules`: «проверил на сайте», реестр как причина «не подходим» в работах), записи ГИСП — корпус словом и уровень локализации «D17-2» (`registry_polling`, правила v5); раздел 188.
 - Интерфейс НАРТИС-Р1/Р3 — только по коду в написании («(все модификации)» не добавляется, «BT», «ZB2»), решение
   у обозначения достаётся его двойникам (`dictionary.variant_twins`, `twins.twin_key`); раздел 189.
+- Интерфейс по коду — одно правило `meter_market_interface.decide` (справочник → таблица → запасное правило
+  Энергомеры); код модуля связи в конце обозначения (`code_decoder.module_hits`), свои записи аналитика без отметки
+  «проверено» (`ownership.own_code_entries`); раздел 190.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

@@ -559,7 +559,7 @@ def update_type(db: Session, type_id: int, values: dict[str, Any]) -> MeterMarke
         interface_rules.apply_interface_codes(db.connection(), [si_type.id])
     if reapply:
         db.flush()
-        _reapply_codebook(db, si_type.id)
+        reapply_codebook(db, si_type.id)
     db.flush()
     return si_type
 
@@ -608,8 +608,11 @@ def code_entries(db: Session, type_id: int) -> list[dict[str, Any]]:
 
 
 def save_code_entry(
-    db: Session, values: dict[str, Any], *, type_id: int | None = None, entry_id: int | None = None
+    db: Session, values: dict[str, Any], *, type_id: int | None = None, entry_id: int | None = None, reapply: bool = True
 ) -> MeterMarketCodeEntry:
+    """Запись «Расшифровки кодов». `reapply=False` — пересчёт сделает вызывающий после записи в журнал правок:
+    своя запись аналитика применяется без отметки «проверено» (`ownership.own_code_entries`, раздел 190)."""
+
     code = (values.get("code") or "").strip()
     meaning = (values.get("meaning") or "").strip()
     if not code or not meaning:
@@ -635,7 +638,8 @@ def save_code_entry(
         entry.code = code
         entry.meaning = meaning
     db.flush()
-    _reapply_codebook(db, entry.type_id)
+    if reapply:
+        reapply_codebook(db, entry.type_id)
     return entry
 
 
@@ -643,11 +647,11 @@ def delete_code_entry(db: Session, entry_id: int) -> MeterMarketCodeEntry:
     entry = _get(db, MeterMarketCodeEntry, entry_id, "Расшифровка")
     db.delete(entry)
     db.flush()
-    _reapply_codebook(db, entry.type_id)
+    reapply_codebook(db, entry.type_id)
     return entry
 
 
-def _reapply_codebook(db: Session, type_id: int) -> None:
+def reapply_codebook(db: Session, type_id: int) -> None:
     """Справочник расшифровки кодов — источник интерфейса написаний (раздел 144): правка сразу пересчитывает
     интерфейс написаний типа в отчёте и детализации, не дожидаясь ночной загрузки."""
 

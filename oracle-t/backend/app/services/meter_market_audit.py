@@ -213,13 +213,10 @@ def audit(data: dict[str, Any], *, maker: str | None = None, min_weight: int = 2
                     report.add("design_conflict", who, mit, v["raw"], design.note, cnt)
             # интерфейс — тем же порядком, что `apply_interface_codes` (+ правила Энергомеры), только без записи
             if v.get("interface_src") != "manual" and (book or table or who == "Энергомера"):
-                d = iface.decode_with_codebook(v["raw"], book, table) if book else None
-                if d is None and table:
-                    d = iface.decode(v["raw"], table)
-                new, review = iface.guard_against_modification(d, v.get("mod_interface"), confirmed=confirmed) if d else (None, None)
-                if who == "Энергомера":  # её однозначные коды вместо справочника (раздел 128)
-                    energomera = iface.energomera_interface(v["raw"])
-                    new, review = (energomera[0] if energomera else None), None
+                # своих записей аналитика в слепке нет — без них проверка строже отчёта, не мягче (раздел 190)
+                verdict = iface.decide(v["raw"], book or None, table, v.get("mod_interface"), confirmed=confirmed,
+                                       energomera=who == iface.ENERGOMERA)
+                new, review = (verdict.label, verdict.review) if verdict else (None, None)
                 stored = v.get("interface") if v.get("interface_src") == "rule" else None
                 if review and cnt >= min_weight:
                     report.add("interface_review", who, mit, v["raw"], review, cnt)

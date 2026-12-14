@@ -92,6 +92,42 @@ def touched(db: Session | Connection, type_ids: Iterable[int] | None = None) -> 
     return result
 
 
+def own_code_entries(db: Session | Connection, type_ids: Iterable[int]) -> dict[int, frozenset[str]]:
+    """Коды «Расшифровки кодов», которые аналитик внесла или поправила сама (по журналу правок), — нормализованные.
+
+    14.12.2026 (раздел 190): у CE208 «Расшифровка кодов» не отмечена проверенной, и расхождение кода с модификацией
+    шло «На согласование» (раздел 158) — даже по записи, которую аналитик только что внесла: «вношу изменения в
+    СЕ208, но они не подтягиваются к приборам». Проверка нужна записям, заведённым по описаниям типа скриптом;
+    свою запись аналитик уже проверила. Код записи — из изменения «code» или из контекста журнала (с 14.12); у
+    старых правок одного значения — по совпадению значения с нынешней записью типа."""
+
+    from app.services.meter_market_code_decoder import normalize
+
+    ids = list(type_ids)
+    if not ids:
+        return {}
+    meanings: dict[tuple[int, str], set[str]] = {}
+    for type_id, code, meaning in db.execute(
+        text("SELECT type_id, code, meaning FROM meter_market_code_entries WHERE type_id = ANY(:t)"), {"t": ids}
+    ).all():
+        meanings.setdefault((type_id, meaning.strip()), set()).add(code)
+    result: dict[int, set[str]] = {}
+    for type_id, changes, context in db.execute(
+        text("SELECT type_id, changes, context FROM meter_market_edits "
+             "WHERE action IN ('code_entry_add', 'code_entry_edit') AND type_id = ANY(:t) ORDER BY id"),
+        {"t": ids},
+    ).all():
+        found: set[str] = set()
+        code = ((changes or {}).get("code") or {}).get("after") or (context or {}).get("code")
+        if code:
+            found.add(code)
+        else:
+            meaning = ((changes or {}).get("meaning") or {}).get("after")
+            found |= meanings.get((type_id, (meaning or "").strip()), set())
+        result.setdefault(type_id, set()).update(normalize(c.strip()) for c in found)
+    return {type_id: frozenset(codes) for type_id, codes in result.items()}
+
+
 def touched_one(db: Session | Connection, *, modification_id: int | None = None, variant_id: int | None = None,
                 name: str) -> bool:
     """То же для одного места — на момент решения по предложению (пользователь мог тронуть его после запуска)."""

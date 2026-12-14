@@ -537,17 +537,18 @@ def _code_interface(db: Session, meter_type: MeterMarketType) -> Any:
     if not book and not table:
         return None
     confirmed = bool(meter_type.codes_confirmed) or bool((meter_type.interface_codes or "").strip())
+    own = interface_rules.ownership.own_code_entries(db.connection(), [meter_type.id]).get(meter_type.id, frozenset())
 
     def decide(raw: str, mod_interface: str | None) -> AttributeProposal | None:
-        decision = interface_rules.decode_with_codebook(raw, book, table) if book else None
-        if decision is None and table:
-            decision = interface_rules.decode(raw, table)
-        if decision is None:
+        # тем же правилом, что отчёт (`interface_rules.decide`, раздел 190); Энергомера — без её запасного правила:
+        # оно о написании, а не о модификации
+        verdict = interface_rules.decide(raw, book, table, mod_interface, confirmed=confirmed, own_codes=own)
+        if verdict is None:
             return None
-        label, review = interface_rules.guard_against_modification(decision, mod_interface, confirmed=confirmed)
+        label, review = verdict.label, verdict.review
         if review or not label or label == interface_rules.NO_INTERFACE:
             return None  # не решено (или «нет кода») — модификацию не расщепляем и не переписываем
-        return AttributeProposal(label, decision.note)
+        return AttributeProposal(label, verdict.decision.note)
 
     return decide
 
