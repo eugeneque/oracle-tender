@@ -39,6 +39,7 @@ from loguru import logger
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.adapters.http_utils import BrowserCheckError
 from app.adapters.registry import get_adapter
 from app.models.log import LogLevel
 from app.models.tender import Tender
@@ -177,8 +178,11 @@ def _protocol_missing(
     card_protocols: dict[str, Any],
     *,
     now: datetime | None = None,
+    lag: timedelta = timedelta(0),
 ) -> bool:
-    """Дата итогов наступила, а протокола нет (п. 69). Дата без времени ждёт конца суток."""
+    """Дата итогов наступила, а протокола нет (п. 69). Дата без времени ждёт конца суток.
+    `lag` — запас на отставание источника: открытые данные ЕИС приносят протоколы раз в сутки
+    (раздел 196), и без запаса протокол, размещённый в день итогов, считался бы пропавшим."""
 
     value = fields.get("result_date")
     if not value:
@@ -191,9 +195,46 @@ def _protocol_missing(
         expected = expected.replace(tzinfo=timezone.utc)
     if (expected.hour, expected.minute, expected.second) == (0, 0, 0):
         expected += timedelta(days=1)
+    expected += lag
     has_documents = any((item.get("class") == DocumentClass.PROTOCOL.value) for item in documents.values())
     has_card_protocols = any("недейств" not in (item.get("status") or "").lower() for item in card_protocols.values())
     return not has_documents and not has_card_protocols and (now or datetime.now(timezone.utc)) > expected
+
+
+# Отставание открытых данных ЕИС у Госплана (раздел 196): протоколы выкачиваются раз в сутки.
+OPEN_DATA_LAG = timedelta(days=1)
+
+# Блоки слепка, взятые из карточки ЕИС: при смене источника карточки они не сравниваются.
+_CARD_BLOCKS = ("stage", "journal", "card_protocols", "card_contracts", "card_changes", "protocol_missing")
+_CARD_DATES = ("auction_date", "rebid_date", "result_date")
+# Перенос срока подачи при смене источника — событие, только если сдвиг не меньше полусуток:
+# ошибка пояса даёт сдвиг на целые часы (до 9), а настоящий перенос — обычно на дни.
+_REBASE_DEADLINE_SHIFT = timedelta(hours=12)
+
+
+def _rebase_card(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """Прошлый слепок, в котором блоки карточки заменены новыми, если карточка сменила источник
+    (15.12.2026, раздел 196: страница ЕИС → открытые данные ЕИС). У источников разные названия
+    протоколов («Иной протокол №…-01» / «Протокол рассмотрения заявок №…-01»), полей обеспечения
+    и строк изменений, а страница, закрытая с 11.12, и вовсе устарела: сравнение выдало бы в
+    Bitrix24 «опубликован протокол» по каждому старому протоколу. Поэтому первая проверка на
+    новом источнике только запоминает его данные. Исключение — срок подачи: его перенос, не
+    замеченный, пока карточка не обновлялась, важнее всего остального, и он сравнивается по
+    моменту времени, который у обоих источников общий (`_REBASE_DEADLINE_SHIFT`)."""
+
+    if old.get("card_source") == new.get("card_source"):
+        return old
+    view = {key: value for key, value in old.items() if key not in _CARD_BLOCKS}
+    view["security"] = new.get("security") or {}
+    fields = dict(old.get("fields") or {})
+    new_fields = new.get("fields") or {}
+    for name in _CARD_DATES:
+        fields[name] = new_fields.get(name)
+    before, after = _parse_at(fields.get("application_end")), _parse_at(new_fields.get("application_end"))
+    if before is None or after is None or abs(after - before) < _REBASE_DEADLINE_SHIFT:
+        fields["application_end"] = new_fields.get("application_end")
+    view["fields"] = fields
+    return view
 
 
 def build_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
@@ -227,6 +268,7 @@ def build_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
     # изменения/разъяснения и позиции спецификации. Сравниваются, только если ключ был и в
     # прошлом слепке: у снятых раньше слепков их нет, и первая проверка не выдумывает событий.
     card_payload = payload or {}
+    card_source = tender_card_service.card_source_of(card_payload)
     positions = {
         _position_label(item):
         (str(item.quantity.normalize()) if item.quantity is not None else None) or item.quantity_text or ""
@@ -237,6 +279,9 @@ def build_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
         "security": security,
         # Карточка ЕИС прочитана: без неё пропажа полей обеспечения — не отмена, а нет данных.
         "card_loaded": bool(eis_card_dates._fields(payload)),  # noqa: SLF001
+        # Откуда карточка (раздел 196): сменился источник — блоки карточки не сравниваются
+        # (`_rebase_card`), у разных источников разные названия протоколов и полей.
+        "card_source": card_source,
         "documents": documents,
         "stage": eis_card_tables.official_stage(card_payload),
         "journal": eis_card_tables.notable_journal(card_payload),
@@ -248,7 +293,12 @@ def build_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
         # прежний `doc_security` в сравнении не участвует, иначе первая проверка после
         # обновления выдала бы «изменение» по каждой закупке только из-за формата строки.
         "doc_security_v2": _doc_security(db, tender),
-        "protocol_missing": _protocol_missing(fields, documents, card_payload and eis_card_tables.documents_map(card_payload, "protocols") or {}),
+        "protocol_missing": _protocol_missing(
+            fields,
+            documents,
+            card_payload and eis_card_tables.documents_map(card_payload, "protocols") or {},
+            lag=OPEN_DATA_LAG if card_source == "gosplan" else timedelta(0),
+        ),
         **_registry_snapshot(db, tender),
     }
 
@@ -473,6 +523,7 @@ def _document_event(url: str, doc: dict[str, Any], old_docs: dict[str, Any]) -> 
 def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
     """Изменения между двумя слепками. Чистая функция: без базы и сети."""
 
+    old = _rebase_card(old, new)
     changes: list[dict[str, Any]] = []
     of, nf = old.get("fields") or {}, new.get("fields") or {}
 
@@ -866,8 +917,18 @@ def _refresh_fields(db: Session, tender: Tender) -> None:
     adapter = get_adapter(tender.source.adapter_key)
     if adapter is None:
         return
-    details = adapter.get_tender_details(tender.external_id)
-    for name in _UPDATABLE_FIELDS:
+    names = _UPDATABLE_FIELDS
+    try:
+        details = adapter.get_tender_details(tender.external_id)
+    except BrowserCheckError:
+        # Страница ЕИС закрыта проверкой браузера (раздел 195) — этап и НМЦК из открытых данных
+        # ЕИС (раздел 196). Только они: название, способ закупки и ссылку Госплан пишет иначе,
+        # чем выдача ЕИС, и их подмена выглядела бы изменением закупки.
+        details = _open_data_details(tender)
+        if details is None:
+            raise
+        names = ("status", "price", "currency")
+    for name in names:
         value = getattr(details, name, None)
         if name == "customer_inn" and tender.customer_inn:
             continue
@@ -877,6 +938,14 @@ def _refresh_fields(db: Session, tender: Tender) -> None:
             continue
         setattr(tender, name, value)
     db.add(tender)
+
+
+def _open_data_details(tender: Tender):
+    from app.adapters.eis_documents import eis_number_of
+    from app.adapters.gosplan import GosplanAdapter
+
+    number = eis_number_of(tender.external_id, tender.registry_number, tender.source_url)
+    return GosplanAdapter.with_stored_key().purchase_details(number) if number else None
 
 
 def _refresh_documents(db: Session, tender: Tender) -> None:
@@ -908,7 +977,7 @@ def refresh_tender(db: Session, tender: Tender) -> list[str]:
     errors: list[str] = []
     for label, step in (
         ("страница площадки", lambda: _refresh_fields(db, tender)),
-        ("карточка ЕИС", lambda: tender_card_service.sync_card(db, tender, force=True)),
+        ("карточка ЕИС", lambda: tender_card_service.sync_card(db, tender, force=True, strict=True)),
         ("документы", lambda: _refresh_documents(db, tender)),
         # Новый протокол — сразу разбор: иначе слепок не увидит смену нашего результата до
         # следующего ручного анализа. Модель вызывается только при новом файле протокола.

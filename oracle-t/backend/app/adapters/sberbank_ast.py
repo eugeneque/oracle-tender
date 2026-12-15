@@ -229,7 +229,7 @@ def documents_from_xml(root) -> list[DocumentRef]:
 
 
 def card_from_xml(root, card_url: str) -> TenderCard:
-    card = TenderCard()
+    card = TenderCard(source="sberbank_ast")
     for group, title, fields in _CARD_SECTIONS:
         node = root.find(f".//{group}")
         if node is None:

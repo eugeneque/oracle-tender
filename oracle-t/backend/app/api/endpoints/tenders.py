@@ -901,6 +901,7 @@ def get_tender_card(
         tables=payload.get("tables", {}),
         tab_urls=payload.get("tab_urls", {}),
         fetched_at=card.fetched_at,
+        source=tender_card_service.card_source_of(payload),
     )
 
 

@@ -48,9 +48,8 @@ export function TenderCardTab({
       {showSections && (
         <div className="flex items-center justify-between gap-3">
           <span className="text-xs text-zinc-500">
-            {card.fetched_at
-              ? `Данные с сайта источника, получены ${new Date(card.fetched_at).toLocaleString("ru-RU")}`
-              : "Данные с сайта источника"}
+            {sourceLabel(card.source)}
+            {card.fetched_at ? `, получены ${new Date(card.fetched_at).toLocaleString("ru-RU")}` : ""}
           </span>
           <button
             onClick={onRefresh}
@@ -58,7 +57,7 @@ export function TenderCardTab({
             className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
           >
             <RefreshCw size={12} className={isRefreshing ? "animate-spin" : ""} />
-            {isRefreshing ? "Обновляю…" : "Обновить с сайта"}
+            {isRefreshing ? "Обновляю…" : "Обновить"}
           </button>
         </div>
       )}
@@ -85,6 +84,17 @@ export function TenderCardTab({
       ))}
     </div>
   );
+}
+
+/**
+ * Откуда карточка. С 15.12.2026 страницы ЕИС закрыты «Проверкой браузера», и карточка
+ * собирается из открытых данных ЕИС (XML извещений и протоколов) через Госплан — журнала
+ * событий в них нет, протоколы приходят с задержкой до суток.
+ */
+function sourceLabel(source?: string | null): string {
+  if (source === "gosplan") return "Открытые данные ЕИС (через Госплан)";
+  if (source === "sberbank_ast") return "Данные с площадки Сбербанк-АСТ";
+  return "Данные с сайта источника";
 }
 
 function CardTableBlock({ table, url }: { table: TenderCardTable; url?: string }) {

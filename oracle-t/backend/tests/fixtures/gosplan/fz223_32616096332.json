@@ -1,0 +1,654 @@
+{
+ "submission_close_at": "2026-06-25T09:00:00",
+ "currency_code": "RUB",
+ "customer": "3017041554",
+ "delivery_places": [],
+ "doc_created_at": "2026-06-09T12:22:41.855000",
+ "doc_updated_at": "2026-07-03T05:50:58.758000",
+ "max_price": 226976815.33,
+ "object_info": "Оказание услуг по контрольному снятию показаний индивидуальных (ИПУ) и коллективных (общедомовых) (ОДПУ) приборов учета,  приостановлению/возобновлению и контролю ранее введенного режима потребления электрической энергии жилых и нежилых помещений, в том числе с применением автогидроподъемника, комплексу работ с приборами учета электрической энергии",
+ "okpd2": [
+  "43.21.10.290"
+ ],
+ "placer": "3017041554",
+ "plan_numbers": [
+  "2250841928"
+ ],
+ "position_numbers": [
+  "48"
+ ],
+ "published_at": "2026-06-09T11:30:03",
+ "purchase_number": "32616096332",
+ "purchase_type": "purchaseNoticeKESMBO",
+ "region": 30,
+ "stage": 3,
+ "updated_at": "2026-07-02T11:11:22",
+ "docs": [
+  {
+   "doc_type": "purchaseNoticeKESMBO",
+   "published_at": "2026-06-09T11:30:03",
+   "source": {
+    "guid": "fe9fef9a-e86e-4b68-aba0-9c25d783fc68",
+    "createDateTime": "2026-06-09T11:24:26",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/details.html?noticeInfoId=19888134",
+    "urlVSRZ": "https://corp.roseltorg.ru/#notice/801352",
+    "registrationNumber": "32616096332",
+    "name": "Оказание услуг по контрольному снятию показаний индивидуальных (ИПУ) и коллективных (общедомовых) (ОДПУ) приборов учета,  приостановлению/возобновлению и контролю ранее введенного режима потребления электрической энергии жилых и нежилых помещений, в том числе с применением автогидроподъемника, комплексу работ с приборами учета электрической энергии",
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "purchaseMethodCode": "200608",
+    "purchaseCodeName": "Конкурс в электронной форме, участниками которого могут быть только субъекты малого и среднего предпринимательства",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "contact": {
+     "firstName": "Иван",
+     "middleName": "Иванович",
+     "lastName": "Иванов",
+     "phone": "+7 (000) 000-00-00",
+     "email": "zakupki@example.ru"
+    },
+    "publicationDateTime": "2026-06-09T11:30:03",
+    "documentationDelivery": {
+     "deliveryStartDateTime": "2026-06-09",
+     "deliveryEndDateTime": "2026-06-25",
+     "place": "https://corp.roseltorg.ru",
+     "procedure": "В соответствии с документацией"
+    },
+    "status": "P",
+    "version": "1",
+    "notDishonest": "true",
+    "attachments": {
+     "totalDocumentsCount": "3",
+     "document": [
+      {
+       "guid": "c469686e-63d1-11f1-a6dc-474fb51cd9ed",
+       "createDateTime": "2026-06-09T10:06:41",
+       "fileName": "Извещение.docx",
+       "description": "Извещение.docx",
+       "url": "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=D448536C06BB4EE0BA10B3CB4CA8F6FB"
+      },
+      {
+       "guid": "c4e9d8d2-63d1-11f1-9218-95ec5e9f2209",
+       "createDateTime": "2026-06-09T10:06:42",
+       "fileName": "Проект договора.docx",
+       "description": "Проект договора.docx",
+       "url": "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=94ADE6FA733F4E12968ECDFDEAEADD04"
+      },
+      {
+       "guid": "c408b168-63d1-11f1-b478-1d0f8bb180da",
+       "createDateTime": "2026-06-09T10:06:41",
+       "fileName": "Документация  конкурса СМП.docx",
+       "description": "Документация  конкурса СМП.docx",
+       "url": "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=CA20F8CA673749419FD30B71BED8B605"
+      }
+     ]
+    },
+    "modificationDate": "2026-06-09T11:30:03",
+    "saveUserId": "9009161",
+    "deliveryPlaceIndication": "DIFFERENT_PLACE",
+    "emergency": "false",
+    "jointPurchase": "false",
+    "forSmallOrMiddle": "false",
+    "antimonopolyDecisionTaken": "false",
+    "applSubmisionStartDate": "2026-06-09",
+    "applSubmisionOrder": "в соответствии с документацией",
+    "summingupOrder": "в соответствии с документацией",
+    "electronicPlaceInfo": {
+     "name": "АКЦИОНЕРНОЕ ОБЩЕСТВО «ЕДИНАЯ ЭЛЕКТРОННАЯ ТОРГОВАЯ ПЛОЩАДКА»",
+     "url": "http://roseltorg.ru",
+     "electronicPlaceId": "1",
+     "specialized": "false"
+    },
+    "placingProcedure": {
+     "summingupDateTime": "2026-07-02T00:00:00"
+    },
+    "submissionCloseDateTime": "2026-06-25T09:00:00",
+    "templateVersion": "2",
+    "extendFields": {
+     "noticeExtendField": [
+      {
+       "extendField": {
+        "integrCode": "functionalFeaturesFinalOffersProvision",
+        "description": "Предоставление окончательных предложений с учетом уточненных функциональных характеристик(потребительских свойств) закупаемых товаров, работ, услуг, иных условий исполнения договора",
+        "type": "BOOLEAN",
+        "value": {
+         "boolean": "false"
+        }
+       },
+       "position": {
+        "tabOrdinal": "2",
+        "tabName": "COMMISSION",
+        "sectionOrdinal": "2",
+        "sectionName": "COMISSION_SEC_Обсуждение функциональных характеристик"
+       }
+      },
+      {
+       "extendField": {
+        "integrCode": "finalOffersProvision",
+        "description": "Предоставление окончательных предложений с учетом уточненных функциональных характеристик(потребительских свойств) закупаемых товаров, работ, услуг, иных условий исполнения договора",
+        "type": "BOOLEAN",
+        "value": {
+         "boolean": "false"
+        }
+       },
+       "position": {
+        "tabOrdinal": "2",
+        "tabName": "COMMISSION",
+        "sectionOrdinal": "4",
+        "sectionName": "COMISSION_SEC_Обсуждение предложений о функциональных характеристиках"
+       }
+      },
+      {
+       "extendField": [
+        {
+         "integrCode": "applExamPeriodTime",
+         "description": "Дата рассмотрения первых частей заявок",
+         "type": "DATE",
+         "value": {
+          "date": "2026-06-25"
+         }
+        },
+        {
+         "integrCode": "applExaminationOrder",
+         "description": "Порядок рассмотрения первых частей заявок",
+         "type": "TEXT",
+         "value": {
+          "text": "в соответствии с документацией"
+         }
+        }
+       ],
+       "position": {
+        "tabOrdinal": "2",
+        "tabName": "COMMISSION",
+        "sectionOrdinal": "6",
+        "sectionName": "COMISSION_SEC_Рассмотрение первых частей заявок"
+       }
+      },
+      {
+       "extendField": {
+        "integrCode": "needEnterAdditionalPricesProvisionDates",
+        "description": "Указать информацию о сроках подачи дополнительных ценовых предложений",
+        "type": "BOOLEAN",
+        "value": {
+         "boolean": "false"
+        }
+       },
+       "position": {
+        "tabOrdinal": "2",
+        "tabName": "COMMISSION",
+        "sectionOrdinal": "7",
+        "sectionName": "COMISSION_SEC_Подача дополнительных ценовых предложений"
+       }
+      }
+     ]
+    },
+    "lots": {
+     "lot": {
+      "guid": "d5b96818-8e7a-4c16-9cde-78a5c958c4a9",
+      "ordinalNumber": "1",
+      "lotEditEnabled": "true",
+      "lotData": {
+       "subject": "Оказание услуг по контрольному снятию показаний индивидуальных (ИПУ) и коллективных (общедомовых) (ОДПУ) приборов учета,  приостановлению/возобновлению и контролю ранее введенного режима потребления электрической энергии жилых и нежилых помещений, в т.ч. с применением автогидроподъемника, комплексу работ с приборами учета электрической энергии",
+       "currency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "maxContractPrice": "226976815.33",
+       "orderPricing": "В соответствии с документацией",
+       "deliveryPlace": {
+        "state": "Южный федеральный округ",
+        "region": "Астраханская   обл",
+        "regionOkato": "12000000000",
+        "address": "Согласно закупочной документации"
+       },
+       "lotItems": {
+        "newCodes": "true",
+        "superiorityNationalRegime": "false",
+        "lotItem": {
+         "guid": "5353d0ae-5da8-c525-e063-06548d0a4099",
+         "ordinalNumber": "1",
+         "okpd2": {
+          "code": "43.21.10.290",
+          "name": "Работы электромонтажные прочие, не включенные в другие группировки"
+         },
+         "okved2": {
+          "code": "43.21",
+          "name": "Производство электромонтажных работ"
+         },
+         "okei": {
+          "code": "796",
+          "name": "Штука"
+         },
+         "qty": "1",
+         "additionalInfo": "Оказание услуг по приостановлению, возобновлению режима потребления электрической энергии, контролю введенного ограничения в отношении  жилых и нежилых помещений, контрольному снятию показаний с индивидуальных и коллективных (общедомовых) приборов учета, комплексу работ с приборами учета на территории г. Астрахани и Астраханской области",
+         "commodityItemPrice": "60080.28",
+         "prohibitionNationalRegime": "false",
+         "constraintNationalRegime": "false",
+         "exceptionNationalRegime": "false"
+        }
+       },
+       "forSmallOrMiddle": "true",
+       "excludePurchaseFromPlan": "false",
+       "subcontractorsRequirement": "false",
+       "ignoredPurchase": "false",
+       "centralized": "false",
+       "purchaseDescription": "В соответствии с документацией",
+       "applicationSupplyNeeded": "true",
+       "applicationSupplySumm": "4000000",
+       "applicationSupplyCurrency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "applicationSupplyExtra": "В соответствии с документацией",
+       "completingSupplyNeeded": "true",
+       "completingSupplyInfo": {
+        "sum": "10 000 000",
+        "currency": {
+         "code": "RUB",
+         "digitalCode": "643",
+         "name": "Российский рубль"
+        },
+        "extra": "В соответствии с документацией"
+       }
+      },
+      "deliveryPlaceIndication": "GL",
+      "jointLotData": {
+       "jointLot": "false"
+      },
+      "lotPlanInfo": {
+       "planRegistrationNumber": "2250841928",
+       "planGuid": "f9bbb31b-dda1-42f8-8b9c-c47c63523960",
+       "positionNumber": "48",
+       "lotPlanPosition": "COMMODITY",
+       "positionGuid": "b7098e60-39fd-4139-889a-8c0486b534fd"
+      },
+      "cancelled": "false"
+     }
+    }
+   }
+  },
+  {
+   "doc_type": "purchaseProtocolRZ1KESMBO",
+   "published_at": "2026-06-25T12:11:44",
+   "source": {
+    "guid": "24853ce3-8abf-42d8-beff-8a846637ac43",
+    "createDateTime": "2026-06-25T12:11:43",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/protocol-info/details.html?protocolInfoId=22432163",
+    "purchaseInfo": {
+     "guid": "fe9fef9a-e86e-4b68-aba0-9c25d783fc68",
+     "purchaseNoticeNumber": "32616096332",
+     "name": "Оказание услуг по контрольному снятию показаний индивидуальных (ИПУ) и коллективных (общедомовых) (ОДПУ) приборов учета,  приостановлению/возобновлению и контролю ранее введенного режима потребления электрической энергии жилых и нежилых помещений, в том числе с применением автогидроподъемника, комплексу работ с приборами учета электрической энергии",
+     "purchaseMethodCode": "200608",
+     "purchaseCodeName": "Конкурс в электронной форме, участниками которого могут быть только субъекты малого и среднего предпринимательства",
+     "emergency": "false"
+    },
+    "registrationNumber": "32616096332-01",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "publicationDateTime": "2026-06-25T12:11:44",
+    "status": "P",
+    "version": "1",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "2a4c8ca0-706c-11f1-b82a-e7731189993e",
+      "createDateTime": "2026-06-25T11:11:43",
+      "fileName": "32616096332 Протокол рассмотрения первых частей заявок лот №1.pdf",
+      "description": "32616096332 Протокол рассмотрения первых частей заявок лот №1.pdf",
+      "url": "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=0B916481261A470EBFB377533AA981DE"
+     }
+    },
+    "type": "200622",
+    "typeName": "Протокол рассмотрения первых частей заявок",
+    "targetPhaseCode": "0",
+    "procedureDate": "2026-06-25T08:00:00",
+    "procedurePlace": "https://corp.roseltorg.ru",
+    "protocolSignDate": "2026-06-25",
+    "templateVersion": "1",
+    "extendFields": {
+     "protocolExtendField": {
+      "extendField": [
+       {
+        "integrCode": "emPlacementDate",
+        "description": "Размещено на ЭП",
+        "type": "DATETIME",
+        "value": {
+         "dateTime": "2026-06-25T11:11:42"
+        }
+       },
+       {
+        "integrCode": "emProtocolUrl",
+        "description": "Протокол на ЭП",
+        "type": "LINK",
+        "value": {
+         "url": "https://corp.roseltorg.ru/#procedures/500007/lot/511054"
+        }
+       }
+      ],
+      "position": {
+       "tabOrdinal": "1",
+       "tabName": "MAIN",
+       "sectionOrdinal": "1",
+       "sectionName": "MAIN_INFO"
+      }
+     }
+    }
+   }
+  },
+  {
+   "doc_type": "purchaseProtocolRZ2KESMBO",
+   "published_at": "2026-06-30T14:35:46",
+   "source": {
+    "guid": "7094e6eb-6e08-4a63-9000-770afb3c9c7f",
+    "createDateTime": "2026-06-30T14:35:46",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/protocol-info/details.html?protocolInfoId=22451794",
+    "purchaseInfo": {
+     "guid": "fe9fef9a-e86e-4b68-aba0-9c25d783fc68",
+     "purchaseNoticeNumber": "32616096332",
+     "name": "Оказание услуг по контрольному снятию показаний индивидуальных (ИПУ) и коллективных (общедомовых) (ОДПУ) приборов учета,  приостановлению/возобновлению и контролю ранее введенного режима потребления электрической энергии жилых и нежилых помещений, в том числе с применением автогидроподъемника, комплексу работ с приборами учета электрической энергии",
+     "purchaseMethodCode": "200608",
+     "purchaseCodeName": "Конкурс в электронной форме, участниками которого могут быть только субъекты малого и среднего предпринимательства",
+     "emergency": "false"
+    },
+    "registrationNumber": "32616096332-02",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "publicationDateTime": "2026-06-30T14:35:46",
+    "status": "P",
+    "version": "1",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "5193c204-746f-11f1-a214-c30e0d291965",
+      "createDateTime": "2026-06-30T13:35:46",
+      "fileName": "32616096332 Протокол рассмотрения вторых частей заявок.pdf",
+      "description": "32616096332 Протокол рассмотрения вторых частей заявок.pdf",
+      "url": "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=43DE501F7C7F4D588743B9C5B3393573"
+     }
+    },
+    "type": "161907",
+    "typeName": "Протокол рассмотрения вторых частей заявок",
+    "targetPhaseCode": "0",
+    "procedureDate": "2026-06-29T08:00:00",
+    "procedurePlace": "https://corp.roseltorg.ru",
+    "protocolSignDate": "2026-06-29",
+    "templateVersion": "2",
+    "extendFields": {
+     "protocolExtendField": {
+      "extendField": [
+       {
+        "integrCode": "emPlacementDate",
+        "description": "Размещено на ЭП",
+        "type": "DATETIME",
+        "value": {
+         "dateTime": "2026-06-30T13:35:45"
+        }
+       },
+       {
+        "integrCode": "emProtocolUrl",
+        "description": "Протокол на ЭП",
+        "type": "LINK",
+        "value": {
+         "url": "https://corp.roseltorg.ru/#procedures/500007/lot/511054"
+        }
+       }
+      ],
+      "position": {
+       "tabOrdinal": "1",
+       "tabName": "MAIN",
+       "sectionOrdinal": "1",
+       "sectionName": "MAIN_INFO"
+      }
+     }
+    }
+   }
+  },
+  {
+   "doc_type": "purchaseProtocolSummingupKESMBO",
+   "published_at": "2026-07-02T11:11:22",
+   "source": {
+    "guid": "7e0896ba-38e3-441e-bc29-473e2bd4adb9",
+    "createDateTime": "2026-07-02T11:11:22",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/protocol-info/details.html?protocolInfoId=22461502",
+    "purchaseInfo": {
+     "guid": "fe9fef9a-e86e-4b68-aba0-9c25d783fc68",
+     "purchaseNoticeNumber": "32616096332",
+     "name": "Оказание услуг по контрольному снятию показаний индивидуальных (ИПУ) и коллективных (общедомовых) (ОДПУ) приборов учета,  приостановлению/возобновлению и контролю ранее введенного режима потребления электрической энергии жилых и нежилых помещений, в том числе с применением автогидроподъемника, комплексу работ с приборами учета электрической энергии",
+     "purchaseMethodCode": "200608",
+     "purchaseCodeName": "Конкурс в электронной форме, участниками которого могут быть только субъекты малого и среднего предпринимательства",
+     "emergency": "false"
+    },
+    "registrationNumber": "32616096332-03",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "shortName": "ПАО \"АСТРАХАНСКАЯ ЭНЕРГОСБЫТОВАЯ КОМПАНИЯ\"",
+      "iko": "53017041554302501001",
+      "inn": "3017041554",
+      "kpp": "302501001",
+      "ogrn": "1053000000041",
+      "legalAddress": "414000, АСТРАХАНСКАЯ ОБЛАСТЬ, г.о. ГОРОД АСТРАХАНЬ, Г.. АСТРАХАНЬ, УЛ. БАКИНСКАЯ, СТР. 149, ПОМЕЩ. 1",
+      "postalAddress": "414000, г Астрахань, ул Бакинская, дом 149, офис (квартира) 1",
+      "okato": "12401367000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "72614819",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "1",
+       "name": "МСК+1 (СГВ+4) Самара"
+      },
+      "region": "АСТРАХАНСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "missedContest": "true",
+    "missedReason": "Конкурентная закупка признана несостоявшейся в связи с тем, что на участие в закупке подана только одна заявка",
+    "purchaseCancellationReason": "ONE_APPLICATION_SUBMITTED",
+    "publicationDateTime": "2026-07-02T11:11:22",
+    "status": "P",
+    "version": "1",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "fce9ecde-75e4-11f1-acbe-79c496913dda",
+      "createDateTime": "2026-07-02T10:11:22",
+      "fileName": "Итоговый протокол №32616096332.pdf",
+      "description": "Итоговый протокол №32616096332.pdf",
+      "url": "https://zakupki.gov.ru/223/filestore/public/1.0/download/fz223/file.html?uid=354F79A3FE41434E8EC54E9877280F75"
+     }
+    },
+    "type": "200623",
+    "typeName": "Итоговый протокол",
+    "targetPhaseCode": "0",
+    "procedureDate": "2026-07-02T08:00:00",
+    "procedurePlace": "https://corp.roseltorg.ru",
+    "protocolSignDate": "2026-07-02",
+    "templateVersion": "2",
+    "extendFields": {
+     "protocolExtendField": {
+      "extendField": [
+       {
+        "integrCode": "emPlacementDate",
+        "description": "Размещено на ЭП",
+        "type": "DATETIME",
+        "value": {
+         "dateTime": "2026-07-02T10:11:21"
+        }
+       },
+       {
+        "integrCode": "emProtocolUrl",
+        "description": "Протокол на ЭП",
+        "type": "LINK",
+        "value": {
+         "url": "https://corp.roseltorg.ru/#procedures/500007/lot/511054"
+        }
+       }
+      ],
+      "position": {
+       "tabOrdinal": "1",
+       "tabName": "MAIN",
+       "sectionOrdinal": "1",
+       "sectionName": "MAIN_INFO"
+      }
+     }
+    }
+   }
+  }
+ ]
+}

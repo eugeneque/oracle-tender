@@ -74,6 +74,10 @@ class TenderCard:
     sections: list[CardSection] = field(default_factory=list)
     tables: dict[str, CardTable] = field(default_factory=dict)
     tab_urls: dict[str, str] = field(default_factory=dict)
+    # Откуда карточка (15.12.2026, раздел 196): «eis» — страница zakupki.gov.ru, «gosplan» —
+    # открытые данные ЕИС через Госплан (`eis_open_data`), «sberbank_ast» — карточка площадки.
+    # Отслеживание при смене источника снимает слепок карточки заново.
+    source: str = "eis"
 
 
 def _clean(text: str) -> str:

@@ -1510,6 +1510,8 @@ export interface TenderCard {
   tables: Record<string, TenderCardTable>;
   tab_urls: Record<string, string>;
   fetched_at: string | null;
+  /** «eis» — страница ЕИС, «gosplan» — открытые данные ЕИС через Госплан, «sberbank_ast» — площадка. */
+  source?: string | null;
 }
 
 // --- AI-оценка по профилю (раздел 5.5.1 ТЗ, решение 03.09.2026) ---

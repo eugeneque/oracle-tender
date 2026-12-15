@@ -1,0 +1,1203 @@
+{
+ "submission_close_at": "2026-04-06T10:00:00",
+ "currency_code": "RUB",
+ "customer": "5260200603",
+ "delivery_places": [],
+ "doc_created_at": "2026-03-20T02:34:26.444000",
+ "doc_updated_at": "2026-04-16T02:33:55.044000",
+ "max_price": 2767437782.5,
+ "object_info": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+ "okpd2": [
+  "26.30.23.119",
+  "26.51.63.130",
+  "27.11.42.000",
+  "27.12.31.000"
+ ],
+ "placer": "6901067107",
+ "plan_numbers": [
+  "2250849154"
+ ],
+ "position_numbers": [
+  "22005091"
+ ],
+ "published_at": "2026-03-19T18:44:09",
+ "purchase_number": "32615819388",
+ "purchase_type": "purchaseNotice",
+ "region": 77,
+ "stage": 3,
+ "updated_at": "2026-04-15T17:13:52",
+ "docs": [
+  {
+   "doc_type": "purchaseNotice",
+   "published_at": "2026-03-19T18:44:09",
+   "source": {
+    "guid": "a8c9005c-6544-409d-8356-4233740c53d1",
+    "createDateTime": "2026-03-19T18:42:03",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/details.html?noticeInfoId=19539232",
+    "urlVSRZ": "https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=Scorebo19718u80000pq1legmuq2s8368",
+    "registrationNumber": "32615819388",
+    "name": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "iko": "55260200603526001001",
+      "inn": "5260200603",
+      "kpp": "526001001",
+      "ogrn": "1075260020043",
+      "legalAddress": "603001, Г.. НИЖНИЙ НОВГОРОД, УЛ. РОЖДЕСТВЕНСКАЯ, Д.33",
+      "postalAddress": "603001, обл. Нижегородская, г. Нижний Новгород, ул. Рождественская, д. 33, дом 33",
+      "okato": "22401373000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "81296703",
+      "okfs": "43",
+      "okfsName": "Смешанная российская собственность с долями федеральной собственности и собственности субъектов Российской Федерации",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "НИЖЕГОРОДСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "purchaseMethodCode": "376620",
+    "purchaseCodeName": "Конкурс в электронной форме",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "contact": {
+     "firstName": "Иван",
+     "middleName": "Иванович",
+     "lastName": "Иванов",
+     "phone": "+7 (000) 000-00-00",
+     "email": "zakupki@example.ru"
+    },
+    "publicationDateTime": "2026-03-19T18:44:09",
+    "documentationDelivery": {
+     "deliveryStartDateTime": "2026-03-19",
+     "deliveryEndDateTime": "2026-04-06",
+     "place": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)",
+     "procedure": "В электронной форме"
+    },
+    "status": "P",
+    "version": "1",
+    "notDishonest": "true",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "e6849ca3-8593-4575-ad6b-06733ee9e749",
+      "createDateTime": "2026-03-19T18:33:05",
+      "fileName": "КЭФ-ВСЕ, КОНС_ЦиП.rar",
+      "description": "КЭФ-ВСЕ, КОНС_ЦиП.rar",
+      "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=109378947"
+     }
+    },
+    "modificationDate": "2026-03-19T18:44:09",
+    "saveUserId": "8973626",
+    "deliveryPlaceIndication": "DIFFERENT_PLACE",
+    "emergency": "false",
+    "jointPurchase": "false",
+    "hidePurchase": "false",
+    "antimonopolyDecisionTaken": "false",
+    "applSubmisionStartDate": "2026-03-19",
+    "applSubmisionOrder": "В электронной форме",
+    "summingupOrder": "В соответствии с извещением о закупке.",
+    "electronicPlaceInfo": {
+     "name": "АО \"РАД\"",
+     "url": "https://tender.lot-online.ru/",
+     "electronicPlaceId": "2938"
+    },
+    "placingProcedure": {
+     "summingupDateTime": "2026-04-22T00:00:00",
+     "summingupPlace": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)"
+    },
+    "submissionCloseDateTime": "2026-04-06T10:00:00",
+    "isLotOriented": "false",
+    "lots": {
+     "lot": {
+      "guid": "83c3352a-eab7-465c-bea7-1c922f2b81a1",
+      "ordinalNumber": "1",
+      "lotEditEnabled": "true",
+      "lotData": {
+       "subject": "Поставка приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнерго», «Нижновэнерго», «Рязаньэн",
+       "currency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "maxContractPrice": "2767437782.5",
+       "orderPricing": "В соответствии с документацией о закупке.",
+       "deliveryPlace": {
+        "address": "Город Москва столица Российской Федерации город федерального значения"
+       },
+       "lotItems": {
+        "newCodes": "true",
+        "superiorityNationalRegime": "false",
+        "lotItem": [
+         {
+          "guid": "4d332555-a689-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "1",
+          "okpd2": {
+           "code": "26.51.63.130",
+           "name": "Счетчики производства или потребления электроэнергии"
+          },
+          "okved2": {
+           "code": "26.51",
+           "name": "Производство инструментов и приборов для измерения, тестирования и навигации"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "4099349.36",
+          "prohibitionNationalRegime": "true",
+          "constraintNationalRegime": "false",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68a-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "2",
+          "okpd2": {
+           "code": "27.11.42.000",
+           "name": "Трансформаторы прочие мощностью не более 16 кВА"
+          },
+          "okved2": {
+           "code": "27.11",
+           "name": "Производство электродвигателей, электрогенераторов и трансформаторов"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "48799.67",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68b-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "3",
+          "okpd2": {
+           "code": "27.12.31.000",
+           "name": "Панели и прочие комплекты электрической аппаратуры коммутации или защиты на напряжение не более 1 кВ"
+          },
+          "okved2": {
+           "code": "27.12",
+           "name": "Производство электрической распределительной и регулирующей аппаратуры"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "1227354.9",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68c-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "4",
+          "okpd2": {
+           "code": "26.30.23.119",
+           "name": "Модемы и модули связи для работы в сетях связи прочие"
+          },
+          "okved2": {
+           "code": "26.30",
+           "name": "Производство коммуникационного оборудования"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "739747.89",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         }
+        ]
+       },
+       "forSmallOrMiddle": "false",
+       "excludePurchaseFromPlan": "false",
+       "subcontractorsRequirement": "false",
+       "ignoredPurchase": "true",
+       "purchaseCategory": {
+        "code": "31",
+        "name": "закупки гарантирующими поставщиками и сетевыми организациями приборов учета электрической энергии, иного оборудования и нематериальных активов, которые необходимы для обеспечения коммерческого учета электрической энергии (мощности) в соответствии с пунктом 5 статьи 37 Федерального закона «Об электроэнергетике»"
+       },
+       "centralized": "false",
+       "applicationSupplyNeeded": "true",
+       "applicationSupplySumm": "27674377.83",
+       "applicationSupplyCurrency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "applicationSupplyExtra": "В соответствии с документацией о закупке.",
+       "completingSupplyNeeded": "true",
+       "completingSupplyInfo": {
+        "sum": "Размер обеспечения по Договору установлен в закупочной документации",
+        "currency": {
+         "code": "RUB",
+         "digitalCode": "643",
+         "name": "Российский рубль"
+        },
+        "extra": "В соответствии с документацией о закупке."
+       }
+      },
+      "deliveryPlaceIndication": "GL",
+      "jointLotData": {
+       "jointLot": "false"
+      },
+      "lotPlanInfo": {
+       "planRegistrationNumber": "2250849154",
+       "planGuid": "0c8ed4fa-4e2b-40db-bc74-3f999d8171eb",
+       "positionNumber": "22005091",
+       "lotPlanPosition": "COMMODITY",
+       "positionGuid": "b581ce7c-1ce7-4dca-91e5-62001016b68c"
+      },
+      "cancelled": "false"
+     }
+    }
+   }
+  },
+  {
+   "doc_type": "purchaseNotice",
+   "published_at": "2026-03-24T10:50:43",
+   "source": {
+    "guid": "c9ee4a87-fba5-46e9-afc1-d7e04d772259",
+    "createDateTime": "2026-03-24T10:48:00",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/details.html?noticeInfoId=19555028",
+    "urlVSRZ": "https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=Scorebo19718u80000pq1legmuq2s8368",
+    "registrationNumber": "32615819388",
+    "name": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "iko": "55260200603526001001",
+      "inn": "5260200603",
+      "kpp": "526001001",
+      "ogrn": "1075260020043",
+      "legalAddress": "603001, Г.. НИЖНИЙ НОВГОРОД, УЛ. РОЖДЕСТВЕНСКАЯ, Д.33",
+      "postalAddress": "603001, обл. Нижегородская, г. Нижний Новгород, ул. Рождественская, д. 33, дом 33",
+      "email": "zakupki@example.ru",
+      "okato": "22401373000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "81296703",
+      "okfs": "43",
+      "okfsName": "Смешанная российская собственность с долями федеральной собственности и собственности субъектов Российской Федерации",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "НИЖЕГОРОДСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "purchaseMethodCode": "376620",
+    "purchaseCodeName": "Конкурс в электронной форме",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "contact": {
+     "firstName": "Иван",
+     "middleName": "Иванович",
+     "lastName": "Иванов",
+     "phone": "+7 (000) 000-00-00",
+     "email": "zakupki@example.ru"
+    },
+    "publicationDateTime": "2026-03-24T10:50:43",
+    "documentationDelivery": {
+     "deliveryStartDateTime": "2026-03-19",
+     "deliveryEndDateTime": "2026-04-06",
+     "place": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)",
+     "procedure": "В электронной форме"
+    },
+    "status": "P",
+    "version": "2",
+    "modificationDescription": "Уведомление об изменении №1",
+    "notDishonest": "true",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "85a7fe21-b786-47c0-a63f-45f064a79b91",
+      "createDateTime": "2026-03-24T10:32:16",
+      "fileName": "32615819388_Уведомление об изменении №1.rar",
+      "description": "32615819388_Уведомление об изменении №1.rar",
+      "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=109464767"
+     }
+    },
+    "modificationDate": "2026-03-24T10:50:43",
+    "saveUserId": "8973626",
+    "deliveryPlaceIndication": "DIFFERENT_PLACE",
+    "emergency": "false",
+    "jointPurchase": "false",
+    "hidePurchase": "false",
+    "changeDecisionDate": "2026-03-24",
+    "antimonopolyDecisionTaken": "false",
+    "applSubmisionStartDate": "2026-03-19",
+    "applSubmisionOrder": "В электронной форме",
+    "summingupOrder": "В соответствии с извещением о закупке.",
+    "electronicPlaceInfo": {
+     "name": "АО \"РАД\"",
+     "url": "https://tender.lot-online.ru/",
+     "electronicPlaceId": "2938"
+    },
+    "placingProcedure": {
+     "summingupDateTime": "2026-04-22T00:00:00",
+     "summingupPlace": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)"
+    },
+    "submissionCloseDateTime": "2026-04-06T10:00:00",
+    "isLotOriented": "false",
+    "lots": {
+     "lot": {
+      "guid": "83c3352a-eab7-465c-bea7-1c922f2b81a1",
+      "ordinalNumber": "1",
+      "lotEditEnabled": "true",
+      "lotData": {
+       "subject": "Поставка приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнерго», «Нижновэнерго», «Рязаньэн",
+       "currency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "maxContractPrice": "2767437782.5",
+       "orderPricing": "В соответствии с документацией о закупке.",
+       "deliveryPlace": {
+        "address": "Город Москва столица Российской Федерации город федерального значения"
+       },
+       "lotItems": {
+        "newCodes": "true",
+        "superiorityNationalRegime": "false",
+        "lotItem": [
+         {
+          "guid": "4d332555-a689-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "1",
+          "okpd2": {
+           "code": "26.51.63.130",
+           "name": "Счетчики производства или потребления электроэнергии"
+          },
+          "okved2": {
+           "code": "26.51",
+           "name": "Производство инструментов и приборов для измерения, тестирования и навигации"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "4099349.36",
+          "prohibitionNationalRegime": "true",
+          "constraintNationalRegime": "false",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68a-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "2",
+          "okpd2": {
+           "code": "27.11.42.000",
+           "name": "Трансформаторы прочие мощностью не более 16 кВА"
+          },
+          "okved2": {
+           "code": "27.11",
+           "name": "Производство электродвигателей, электрогенераторов и трансформаторов"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "48799.67",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68b-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "3",
+          "okpd2": {
+           "code": "27.12.31.000",
+           "name": "Панели и прочие комплекты электрической аппаратуры коммутации или защиты на напряжение не более 1 кВ"
+          },
+          "okved2": {
+           "code": "27.12",
+           "name": "Производство электрической распределительной и регулирующей аппаратуры"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "1227354.9",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68c-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "4",
+          "okpd2": {
+           "code": "26.30.23.119",
+           "name": "Модемы и модули связи для работы в сетях связи прочие"
+          },
+          "okved2": {
+           "code": "26.30",
+           "name": "Производство коммуникационного оборудования"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "739747.89",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         }
+        ]
+       },
+       "forSmallOrMiddle": "false",
+       "excludePurchaseFromPlan": "false",
+       "subcontractorsRequirement": "false",
+       "ignoredPurchase": "true",
+       "purchaseCategory": {
+        "code": "31",
+        "name": "закупки гарантирующими поставщиками и сетевыми организациями приборов учета электрической энергии, иного оборудования и нематериальных активов, которые необходимы для обеспечения коммерческого учета электрической энергии (мощности) в соответствии с пунктом 5 статьи 37 Федерального закона «Об электроэнергетике»"
+       },
+       "centralized": "false",
+       "applicationSupplyNeeded": "true",
+       "applicationSupplySumm": "27674377.83",
+       "applicationSupplyCurrency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "applicationSupplyExtra": "В соответствии с документацией о закупке.",
+       "completingSupplyNeeded": "true",
+       "completingSupplyInfo": {
+        "sum": "Размер обеспечения по Договору установлен в закупочной документации",
+        "currency": {
+         "code": "RUB",
+         "digitalCode": "643",
+         "name": "Российский рубль"
+        },
+        "extra": "В соответствии с документацией о закупке."
+       }
+      },
+      "deliveryPlaceIndication": "GL",
+      "jointLotData": {
+       "jointLot": "false"
+      },
+      "lotPlanInfo": {
+       "planRegistrationNumber": "2250849154",
+       "planGuid": "3f8a55f7-d5a6-4131-86ba-edae3e2a1dab",
+       "positionNumber": "22005091",
+       "lotPlanPosition": "COMMODITY",
+       "positionGuid": "b581ce7c-1ce7-4dca-91e5-62001016b68c"
+      },
+      "cancelled": "false"
+     }
+    }
+   }
+  },
+  {
+   "doc_type": "explanation",
+   "published_at": "2026-03-27T10:50:44",
+   "source": {
+    "guid": "c3c7e3dc-dee0-4fd5-8fd6-d300ad16fa7c",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/explanation/details.html?explanationId=1876019",
+    "description": "Разъяснения положений документации №32615819388",
+    "requestSubjectInfo": "Тема запроса: Просим предоставить однолинейные схемы шкафов учета.. Текст запроса: Добрый день! Просим предоставить однолинейные схемы шкафов учета.. Текст ответа: Требования к шкафам учета, в том числе составу входящих в них компонентов, указаны в разделе «3.5. Требования к ВШУ». Входящие в состав шкафов учета компоненты должны быть соединены по схеме, установленной заводом-производителем шкафов ",
+    "requestDate": "2026-03-24T15:14:09",
+    "status": "P",
+    "creationDate": "2026-03-27T10:46:37",
+    "modificationDate": "2026-03-27T10:50:44",
+    "decisionDate": "2026-03-27T10:46:38",
+    "publishDate": "2026-03-27T10:50:44",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "25e5c4ab-0459-4894-969e-b06538a0bee5",
+      "createDateTime": "2026-03-27T10:47:04",
+      "fileName": "2026-03-27_32615819388_ОК_РазъяснЗакДок.doc",
+      "description": "2026-03-27_32615819388_ОК_РазъяснЗакДок.doc",
+      "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=109579092"
+     }
+    },
+    "purchaseRegNum": "32615819388",
+    "purchaseMethodCode": "376620",
+    "purchaseMethodName": "Конкурс в электронной форме",
+    "purchaseName": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "emergency": "false"
+   }
+  },
+  {
+   "doc_type": "purchaseNotice",
+   "published_at": "2026-04-14T10:52:41",
+   "source": {
+    "guid": "d6302ac7-bd35-4dee-96c0-5a5f5fca9dae",
+    "createDateTime": "2026-04-14T10:52:18",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/notice-info/details.html?noticeInfoId=19651408",
+    "urlVSRZ": "https://tender.lot-online.ru/app/OfferCard/page?OfferCard.offerUUID=Scorebo19718u80000pq1legmuq2s8368",
+    "registrationNumber": "32615819388",
+    "name": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "iko": "55260200603526001001",
+      "inn": "5260200603",
+      "kpp": "526001001",
+      "ogrn": "1075260020043",
+      "legalAddress": "603001, Г.. НИЖНИЙ НОВГОРОД, УЛ. РОЖДЕСТВЕНСКАЯ, Д.33",
+      "postalAddress": "603001, обл. Нижегородская, г. Нижний Новгород, ул. Рождественская, д. 33, дом 33",
+      "okato": "22401373000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "81296703",
+      "okfs": "43",
+      "okfsName": "Смешанная российская собственность с долями федеральной собственности и собственности субъектов Российской Федерации",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "НИЖЕГОРОДСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "purchaseMethodCode": "376620",
+    "purchaseCodeName": "Конкурс в электронной форме",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "contact": {
+     "firstName": "Иван",
+     "middleName": "Иванович",
+     "lastName": "Иванов",
+     "phone": "+7 (000) 000-00-00",
+     "email": "zakupki@example.ru"
+    },
+    "publicationDateTime": "2026-04-14T10:52:41",
+    "documentationDelivery": {
+     "deliveryStartDateTime": "2026-03-19",
+     "deliveryEndDateTime": "2026-04-06",
+     "place": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)",
+     "procedure": "В электронной форме"
+    },
+    "status": "P",
+    "version": "3",
+    "modificationDescription": "решение комиссии",
+    "notDishonest": "true",
+    "attachments": {
+     "totalDocumentsCount": "2",
+     "document": [
+      {
+       "guid": "112666fb-a832-475b-aade-ba9fe822534d",
+       "createDateTime": "2026-04-14T10:50:02",
+       "fileName": "32615819388_Уведомление об изменении №1.rar",
+       "description": "32615819388_Уведомление об изменении №1.rar",
+       "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=110006472"
+      },
+      {
+       "guid": "095baf8b-3eef-4ce8-a88f-effc4d011093",
+       "createDateTime": "2026-04-14T10:52:08",
+       "fileName": "0040-ЦП-26-П1 Протокол о внесении изменений.docx",
+       "description": "0040-ЦП-26-П1 Протокол о внесении изменений.docx",
+       "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=110006473"
+      }
+     ]
+    },
+    "modificationDate": "2026-04-14T10:52:41",
+    "saveUserId": "100614",
+    "deliveryPlaceIndication": "DIFFERENT_PLACE",
+    "emergency": "false",
+    "jointPurchase": "false",
+    "hidePurchase": "false",
+    "changeDecisionDate": "2026-04-14",
+    "antimonopolyDecisionTaken": "false",
+    "applSubmisionStartDate": "2026-03-19",
+    "applSubmisionOrder": "В электронной форме",
+    "summingupOrder": "В соответствии с извещением о закупке.",
+    "electronicPlaceInfo": {
+     "name": "АО \"РАД\"",
+     "url": "https://tender.lot-online.ru/",
+     "electronicPlaceId": "2938"
+    },
+    "placingProcedure": {
+     "summingupDateTime": "2026-04-15T00:00:00",
+     "summingupPlace": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)"
+    },
+    "submissionCloseDateTime": "2026-04-06T10:00:00",
+    "isLotOriented": "false",
+    "lots": {
+     "lot": {
+      "guid": "83c3352a-eab7-465c-bea7-1c922f2b81a1",
+      "ordinalNumber": "1",
+      "lotEditEnabled": "true",
+      "lotData": {
+       "subject": "Поставка приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнерго», «Нижновэнерго», «Рязаньэн",
+       "currency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "maxContractPrice": "2767437782.5",
+       "orderPricing": "В соответствии с документацией о закупке.",
+       "deliveryPlace": {
+        "address": "Город Москва столица Российской Федерации город федерального значения"
+       },
+       "lotItems": {
+        "newCodes": "true",
+        "superiorityNationalRegime": "false",
+        "lotItem": [
+         {
+          "guid": "4d332555-a689-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "1",
+          "okpd2": {
+           "code": "26.51.63.130",
+           "name": "Счетчики производства или потребления электроэнергии"
+          },
+          "okved2": {
+           "code": "26.51",
+           "name": "Производство инструментов и приборов для измерения, тестирования и навигации"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "4099349.36",
+          "prohibitionNationalRegime": "true",
+          "constraintNationalRegime": "false",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68a-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "2",
+          "okpd2": {
+           "code": "27.11.42.000",
+           "name": "Трансформаторы прочие мощностью не более 16 кВА"
+          },
+          "okved2": {
+           "code": "27.11",
+           "name": "Производство электродвигателей, электрогенераторов и трансформаторов"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "48799.67",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68b-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "3",
+          "okpd2": {
+           "code": "27.12.31.000",
+           "name": "Панели и прочие комплекты электрической аппаратуры коммутации или защиты на напряжение не более 1 кВ"
+          },
+          "okved2": {
+           "code": "27.12",
+           "name": "Производство электрической распределительной и регулирующей аппаратуры"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "1227354.9",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         },
+         {
+          "guid": "4d332555-a68c-67a0-e063-06548d0a7d94",
+          "ordinalNumber": "4",
+          "okpd2": {
+           "code": "26.30.23.119",
+           "name": "Модемы и модули связи для работы в сетях связи прочие"
+          },
+          "okved2": {
+           "code": "26.30",
+           "name": "Производство коммуникационного оборудования"
+          },
+          "okei": {
+           "code": "876",
+           "name": "Условная единица"
+          },
+          "qty": "1",
+          "commodityItemPrice": "739747.89",
+          "prohibitionNationalRegime": "false",
+          "constraintNationalRegime": "true",
+          "exceptionNationalRegime": "false"
+         }
+        ]
+       },
+       "forSmallOrMiddle": "false",
+       "excludePurchaseFromPlan": "false",
+       "subcontractorsRequirement": "false",
+       "ignoredPurchase": "true",
+       "purchaseCategory": {
+        "code": "31",
+        "name": "закупки гарантирующими поставщиками и сетевыми организациями приборов учета электрической энергии, иного оборудования и нематериальных активов, которые необходимы для обеспечения коммерческого учета электрической энергии (мощности) в соответствии с пунктом 5 статьи 37 Федерального закона «Об электроэнергетике»"
+       },
+       "centralized": "false",
+       "applicationSupplyNeeded": "true",
+       "applicationSupplySumm": "27674377.83",
+       "applicationSupplyCurrency": {
+        "code": "RUB",
+        "digitalCode": "643",
+        "name": "Российский рубль"
+       },
+       "applicationSupplyExtra": "В соответствии с документацией о закупке.",
+       "completingSupplyNeeded": "true",
+       "completingSupplyInfo": {
+        "sum": "Размер обеспечения по Договору установлен в закупочной документации",
+        "currency": {
+         "code": "RUB",
+         "digitalCode": "643",
+         "name": "Российский рубль"
+        },
+        "extra": "В соответствии с документацией о закупке."
+       }
+      },
+      "deliveryPlaceIndication": "GL",
+      "jointLotData": {
+       "jointLot": "false"
+      },
+      "lotPlanInfo": {
+       "planRegistrationNumber": "2250849154",
+       "planGuid": "2084f419-ffb6-47a4-b6b5-3222c95f1a92",
+       "positionNumber": "22005091",
+       "lotPlanPosition": "COMMODITY",
+       "positionGuid": "b581ce7c-1ce7-4dca-91e5-62001016b68c"
+      },
+      "cancelled": "false"
+     }
+    }
+   }
+  },
+  {
+   "doc_type": "purchaseProtocol",
+   "published_at": "2026-04-14T10:55:56",
+   "source": {
+    "guid": "3f8aac19-07e9-4d33-ab46-27dac2345e32",
+    "createDateTime": "2026-04-14T10:53:56",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/protocol-info/details.html?protocolInfoId=22091661",
+    "purchaseInfo": {
+     "guid": "d6302ac7-bd35-4dee-96c0-5a5f5fca9dae",
+     "purchaseNoticeNumber": "32615819388",
+     "name": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+     "purchaseMethodCode": "376620",
+     "purchaseCodeName": "Конкурс в электронной форме",
+     "emergency": "false"
+    },
+    "registrationNumber": "32615819388-01",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "iko": "55260200603526001001",
+      "inn": "5260200603",
+      "kpp": "526001001",
+      "ogrn": "1075260020043",
+      "legalAddress": "603001, Г.. НИЖНИЙ НОВГОРОД, УЛ. РОЖДЕСТВЕНСКАЯ, Д.33",
+      "postalAddress": "603001, обл. Нижегородская, г. Нижний Новгород, ул. Рождественская, д. 33, дом 33",
+      "okato": "22401373000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "81296703",
+      "okfs": "43",
+      "okfsName": "Смешанная российская собственность с долями федеральной собственности и собственности субъектов Российской Федерации",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "НИЖЕГОРОДСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "publicationDateTime": "2026-04-14T10:55:56",
+    "status": "P",
+    "version": "1",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "d51f98f7-c854-478b-8a6b-7c9efaa054da",
+      "createDateTime": "2026-04-14T10:53:49",
+      "fileName": "0040-ЦП-26-1 Протокол заседания - 1.docx",
+      "description": "0040-ЦП-26-1 Протокол заседания - 1.docx",
+      "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=110006583"
+     }
+    },
+    "type": "1391",
+    "typeName": "Протокол заседания комиссии по предварительному рассмотрению и оценке по отборочным критериям заявок участников/pID1391pID/",
+    "procedureDate": "2026-04-14T00:00:00",
+    "procedurePlace": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)",
+    "protocolSignDate": "2026-04-14",
+    "isLotOriented": "false"
+   }
+  },
+  {
+   "doc_type": "purchaseProtocol",
+   "published_at": "2026-04-14T10:56:19",
+   "source": {
+    "guid": "87c8efd3-24bd-4219-bbfe-b7cf40db4a1d",
+    "createDateTime": "2026-04-14T10:55:31",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/protocol-info/details.html?protocolInfoId=22091691",
+    "purchaseInfo": {
+     "guid": "d6302ac7-bd35-4dee-96c0-5a5f5fca9dae",
+     "purchaseNoticeNumber": "32615819388",
+     "name": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+     "purchaseMethodCode": "376620",
+     "purchaseCodeName": "Конкурс в электронной форме",
+     "emergency": "false"
+    },
+    "registrationNumber": "32615819388-02",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "iko": "55260200603526001001",
+      "inn": "5260200603",
+      "kpp": "526001001",
+      "ogrn": "1075260020043",
+      "legalAddress": "603001, Г.. НИЖНИЙ НОВГОРОД, УЛ. РОЖДЕСТВЕНСКАЯ, Д.33",
+      "postalAddress": "603001, обл. Нижегородская, г. Нижний Новгород, ул. Рождественская, д. 33, дом 33",
+      "okato": "22401373000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "81296703",
+      "okfs": "43",
+      "okfsName": "Смешанная российская собственность с долями федеральной собственности и собственности субъектов Российской Федерации",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "НИЖЕГОРОДСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "additionalInfo": "Сведения об объявлении проведения следующего этапа закупки: не завершать закупку и объявить следующий этап (переторжка) с проведением торгов (в режиме реального времени) по лотам №1. Дата и время начала торгов по предоставлению улучшенных предложений: 15 апреля 2026 года в 11:00 MCK. Дата и время подведения итогов:  в .",
+    "publicationDateTime": "2026-04-14T10:56:19",
+    "status": "P",
+    "version": "1",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "457a992d-78e1-4cdb-89a5-7a1e528a376a",
+      "createDateTime": "2026-04-14T10:55:19",
+      "fileName": "0040-ЦП-26-2 Протокол заседания - 2.docx",
+      "description": "0040-ЦП-26-2 Протокол заседания - 2.docx",
+      "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=110006664"
+     }
+    },
+    "type": "1390",
+    "typeName": "Протокол заседания комиссии по фиксированию цен заявок/pID1390pID/",
+    "procedureDate": "2026-04-14T00:00:00",
+    "procedurePlace": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)",
+    "protocolSignDate": "2026-04-14",
+    "isLotOriented": "false"
+   }
+  },
+  {
+   "doc_type": "purchaseProtocol",
+   "published_at": "2026-04-15T17:13:30",
+   "source": {
+    "guid": "0d2573ed-4726-41d9-9862-1f8523aa350d",
+    "createDateTime": "2026-04-15T17:07:26",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/protocol-info/details.html?protocolInfoId=22102143",
+    "purchaseInfo": {
+     "guid": "d6302ac7-bd35-4dee-96c0-5a5f5fca9dae",
+     "purchaseNoticeNumber": "32615819388",
+     "name": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+     "purchaseMethodCode": "376620",
+     "purchaseCodeName": "Конкурс в электронной форме",
+     "emergency": "false"
+    },
+    "registrationNumber": "32615819388-03",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "iko": "55260200603526001001",
+      "inn": "5260200603",
+      "kpp": "526001001",
+      "ogrn": "1075260020043",
+      "legalAddress": "603001, Г.. НИЖНИЙ НОВГОРОД, УЛ. РОЖДЕСТВЕНСКАЯ, Д.33",
+      "postalAddress": "603001, обл. Нижегородская, г. Нижний Новгород, ул. Рождественская, д. 33, дом 33",
+      "okato": "22401373000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "81296703",
+      "okfs": "43",
+      "okfsName": "Смешанная российская собственность с долями федеральной собственности и собственности субъектов Российской Федерации",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "НИЖЕГОРОДСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "publicationDateTime": "2026-04-15T17:13:30",
+    "status": "P",
+    "version": "1",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "9642fc90-6eef-437c-94d2-d218cc91d8bc",
+      "createDateTime": "2026-04-15T17:07:14",
+      "fileName": "0040-ЦП-26-3 Протокол заседания - 3.docx",
+      "description": "0040-ЦП-26-3 Протокол заседания - 3.docx",
+      "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=110059997"
+     }
+    },
+    "type": "1392",
+    "typeName": "Протокол заседания комиссии по вскрытию конвертов, представленных на аукционную процедуру на понижение цены (переторжку)/pID1392pID/",
+    "procedureDate": "2026-04-15T00:00:00",
+    "procedurePlace": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)",
+    "protocolSignDate": "2026-04-15",
+    "isLotOriented": "false"
+   }
+  },
+  {
+   "doc_type": "purchaseProtocol",
+   "published_at": "2026-04-15T17:13:52",
+   "source": {
+    "guid": "2dc982df-d6c1-4181-85a4-0d80e7446706",
+    "createDateTime": "2026-04-15T17:11:21",
+    "urlEIS": "https://lk.zakupki.gov.ru/223/purchase/private/purchase/protocol-info/details.html?protocolInfoId=22102166",
+    "purchaseInfo": {
+     "guid": "d6302ac7-bd35-4dee-96c0-5a5f5fca9dae",
+     "purchaseNoticeNumber": "32615819388",
+     "name": "Право заключения Договоров на поставку приборов учета электроэнергии и/или иного оборудования интеллектуальных систем учета электрической энергии (мощности) в целях исполнения обязанностей сетевых организаций по обеспечению коммерческого учета электроэнергии на розничных рынках для нужд ПАО «Россети Центр и Приволжье» (филиалов «Владимирэнерго», «Ивэнерго», «Калугаэнерго», «Кировэнерго», «Мариэнер",
+     "purchaseMethodCode": "376620",
+     "purchaseCodeName": "Конкурс в электронной форме",
+     "emergency": "false"
+    },
+    "registrationNumber": "32615819388-04",
+    "placer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР\"",
+      "iko": "56901067107770501001",
+      "inn": "6901067107",
+      "kpp": "770501001",
+      "ogrn": "1046900099498",
+      "legalAddress": "119017, УЛ. МАЛАЯ ОРДЫНКА, Д. 15",
+      "postalAddress": "119017, г. Москва, ул. Малая Ордынка, д. 15, дом 15",
+      "okato": "45286565000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "75720657",
+      "okfs": "16",
+      "okfsName": "Частная собственность",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "Г.МОСКВА"
+     }
+    },
+    "customer": {
+     "mainInfo": {
+      "fullName": "ПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "shortName": "ПАО \"РОССЕТИ ЦЕНТР И ПРИВОЛЖЬЕ\"",
+      "iko": "55260200603526001001",
+      "inn": "5260200603",
+      "kpp": "526001001",
+      "ogrn": "1075260020043",
+      "legalAddress": "603001, Г.. НИЖНИЙ НОВГОРОД, УЛ. РОЖДЕСТВЕНСКАЯ, Д.33",
+      "postalAddress": "603001, обл. Нижегородская, г. Нижний Новгород, ул. Рождественская, д. 33, дом 33",
+      "okato": "22401373000",
+      "okopf": "12247",
+      "okopfName": "Публичные акционерные общества",
+      "okpo": "81296703",
+      "okfs": "43",
+      "okfsName": "Смешанная российская собственность с долями федеральной собственности и собственности субъектов Российской Федерации",
+      "timeZone": {
+       "offset": "0",
+       "name": "МСК (СГВ+3) Москва, Волгоград"
+      },
+      "region": "НИЖЕГОРОДСКАЯ ОБЛАСТЬ"
+     }
+    },
+    "publicationDateTime": "2026-04-15T17:13:52",
+    "status": "P",
+    "version": "1",
+    "attachments": {
+     "totalDocumentsCount": "1",
+     "document": {
+      "guid": "78b52e94-d9e1-4ba3-852d-c4e2ce055d40",
+      "createDateTime": "2026-04-15T17:10:09",
+      "fileName": "0040-ЦП-26-4 Протокол заседания - 4.docx",
+      "description": "0040-ЦП-26-4 Протокол заседания - 4.docx",
+      "url": "https://zakupki.gov.ru/223/purchase/public/download/download.html?id=110060144"
+     }
+    },
+    "type": "1393",
+    "typeName": "Протокол заседания комиссии по подведению итогов",
+    "procedureDate": "2026-04-15T00:00:00",
+    "procedurePlace": "АКЦИОНЕРНОЕ ОБЩЕСТВО «РОССИЙСКИЙ АУКЦИОННЫЙ ДОМ» (https://lot-online.ru)",
+    "protocolSignDate": "2026-04-15",
+    "isLotOriented": "false"
+   }
+  }
+ ]
+}

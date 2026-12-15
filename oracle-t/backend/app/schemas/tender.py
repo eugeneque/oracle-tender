@@ -397,6 +397,9 @@ class TenderCardOut(BaseModel):
     tables: dict[str, TenderCardTable]
     tab_urls: dict[str, str]
     fetched_at: datetime | None
+    # Источник (раздел 196): «eis» — страница ЕИС, «gosplan» — открытые данные ЕИС через Госплан,
+    # «sberbank_ast» — карточка площадки.
+    source: str | None = None
 
 
 class StageUpdate(BaseModel):

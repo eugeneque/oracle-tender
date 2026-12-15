@@ -63,6 +63,20 @@ def _no_eis_file_list_mirrors(monkeypatch):
     monkeypatch.setattr(eis_file_list, "mirror_sources", lambda: [])
 
 
+@pytest.fixture(autouse=True)
+def _no_open_data_card(monkeypatch):
+    """Карточка ЕИС и этап закупки с 15.12.2026 сначала берутся из открытых данных ЕИС через
+    Госплан (раздел 196) — живой сервис; тесты разбора вызывают `eis_open_data` напрямую."""
+
+    from app.adapters import gosplan
+    from app.services import tender_card_service, tender_monitor_service
+
+    # Ответы Госплана помнятся пять минут (`gosplan._CACHE`) — тесты не должны видеть чужие.
+    gosplan._CACHE.clear()
+    monkeypatch.setattr(tender_card_service, "open_data_card", lambda number: None)
+    monkeypatch.setattr(tender_monitor_service, "_open_data_details", lambda tender: None)
+
+
 @pytest.fixture()
 def client():
     from fastapi.testclient import TestClient

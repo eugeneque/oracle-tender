@@ -80,6 +80,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   хранилище файлов — нет: перечень файлов ЕИС — Госплан → сайт ЕИС → Тендерплан (`eis_file_list`,
   `EisAdapter.download_documents`), файлы площадки, закрытые входом, — из ЕИС (`document_service._eis_instead_of_gated`),
   промежуточный сертификат zakazrf/Газпромбанка — по AIA, формат файла — по содержимому (`real_extension`); раздел 195.
+- «Карточка ЕИС», этап и статус закупок ЕИС с 15.12.2026 — из открытых данных ЕИС через Госплан (`eis_open_data`,
+  `GosplanAdapter.eis_card`/`purchase_details`, ответы помнятся 5 мин): подписи полей как на сайте, источник в
+  `payload["source"]`; отслеживание при смене источника карточки снимает слепок заново без событий
+  (`tender_monitor_service._rebase_card`, срок подачи — при сдвиге ≥ 12 ч); раздел 196.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

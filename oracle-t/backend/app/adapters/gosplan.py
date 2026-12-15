@@ -101,6 +101,14 @@ _MSK = ZoneInfo("Europe/Moscow")
 _PACE_LOCK = threading.Lock()
 _LAST_REQUEST_AT = [0.0]
 
+# Короткая память ответов по одной закупке (15.12.2026, раздел 196): проверка отслеживания
+# за минуту просит один и тот же XML дважды — для перечня документов и для карточки, — а на
+# бесплатном контуре каждый запрос стоит семь секунд. Пять минут — меньше, чем шаг опроса и
+# отслеживания, поэтому устаревших данных проверка не получит.
+_CACHE_TTL = 300.0
+_CACHE_LIMIT = 256
+_CACHE: dict[tuple[str, str], tuple[float, dict | None]] = {}
+
 _EIS_SEARCH_URL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString={number}"
 _EIS_223_URL = "https://zakupki.gov.ru/epz/order/notice/notice223/common-info.html?regNumber={number}"
 
@@ -358,13 +366,48 @@ class GosplanAdapter(SourceAdapter):
         self._history_window(client, law, query, middle, end, seen)
 
     def get_tender_details(self, external_id: str) -> TenderDetails:
+        """Строка закупки из самого Госплана (15.12.2026, раздел 196) — в том же виде, в каком
+        её дал опрос; Госплан закупку ещё не знает — выдача ЕИС, как раньше."""
+
+        details = self.purchase_details(external_id)
+        if details is not None:
+            return details
         from app.adapters.eis import EisAdapter
 
         return EisAdapter().get_tender_details(external_id)
 
-    def _get_object(self, client: httpx.Client, path: str) -> dict | None:
-        """Один объект API; `None` — Госплан такого не знает (404)."""
+    def purchase_details(self, number: str) -> TenderDetails | None:
+        """Закупка по реестровому номеру (`/fz44/purchases/{n}`, `/fz223/purchases/{n}`); `None` —
+        номер не ЕИС или Госплан его не знает."""
 
+        number = str(number or "").strip()
+        if not number.isdigit() or len(number) not in (11, 19):
+            return None
+        law = "fz223" if len(number) == 11 else "fz44"
+        with self._client() as client:
+            data = self._get_object(client, f"/{law}/purchases/{number}")
+        summary = self._summary(law, data) if data else None
+        return TenderDetails(**summary.__dict__) if summary is not None else None
+
+    def _get_object(self, client: httpx.Client, path: str, *, expect: type = dict):
+        """Один объект API; `None` — Госплан такого не знает (404). Ответ помнится пять минут
+        (`_CACHE_TTL`): его просят и перечень документов, и карточка одной проверки."""
+
+        key = (self.base_url, path)
+        now = time.monotonic()
+        with _PACE_LOCK:
+            cached = _CACHE.get(key)
+        if cached is not None and now - cached[0] < _CACHE_TTL:
+            return cached[1]
+        data = self._fetch_object(client, path, expect=expect)
+        with _PACE_LOCK:
+            if len(_CACHE) >= _CACHE_LIMIT:
+                for stale in sorted(_CACHE, key=lambda k: _CACHE[k][0])[: _CACHE_LIMIT // 4]:
+                    _CACHE.pop(stale, None)
+            _CACHE[key] = (time.monotonic(), data)
+        return data
+
+    def _fetch_object(self, client: httpx.Client, path: str, *, expect: type = dict):
         self._throttle()
         response = fetch_with_retry(client, "GET", path, backoff_base=15.0)
         if response.status_code == 404:
@@ -373,7 +416,7 @@ class GosplanAdapter(SourceAdapter):
             raise ValueError("Госплан отклонил ключ API (401) — проверьте ключ в «Настройки → Доступы к площадкам»")
         response.raise_for_status()
         data = response.json()
-        if not isinstance(data, dict):
+        if not isinstance(data, expect):
             raise ValueError(f"Госплан вернул неожиданный ответ: {str(data)[:200]}")
         return data
 
@@ -382,6 +425,7 @@ class GosplanAdapter(SourceAdapter):
         закупки в Госплане нет (новая, ещё не выкачана)."""
 
         from app.adapters.eis_file_list import gosplan_223_attachments, gosplan_44_attachments
+        from app.adapters.eis_open_data import latest_notice_44
 
         with self._client() as client:
             if len(number) == 11:
@@ -389,8 +433,58 @@ class GosplanAdapter(SourceAdapter):
                 # Без документов извещения (`docs`) Госплан знает закупку только по реестру —
                 # это «не знаю», а не «файлов нет».
                 return gosplan_223_attachments(data) if data and data.get("docs") else None
-            data = self._get_object(client, f"/fz44/purchases/{number}/notification")
+            # Извещение — из ответа о закупке (его же берёт карточка, раздел 196: один запрос на
+            # двоих, `_CACHE`); нет его там — отдельный раздел `/notification`.
+            summary = self._get_object(client, f"/fz44/purchases/{number}")
+            data = latest_notice_44(summary) if summary else None
+            if data is None:
+                data = self._get_object(client, f"/fz44/purchases/{number}/notification")
             return gosplan_44_attachments(data) if data and data.get("source") else None
+
+    def eis_card(self, number: str):
+        """Карточка закупки ЕИС из открытых данных (раздел 196, `eis_open_data`). `None` —
+        Госплан закупку ещё не знает (извещения выкачиваются в течение двух часов).
+
+        Карточка собирается целиком или не собирается: не ответил хоть один нужный раздел —
+        исключение. Карточка без протоколов из-за сбоя выглядела бы для отслеживания как
+        «протоколов нет», а следующая — как «опубликованы протоколы»."""
+
+        from app.adapters import eis_open_data
+
+        with self._client() as client:
+            if len(number) == 11:
+                data = self._get_object(client, f"/fz223/purchases/{number}")
+                if not data or not data.get("docs"):
+                    return None
+                # Договоры заключают после итогов: раньше этапа «Закупка завершена» их нет.
+                contracts = (
+                    self._get(client, "/fz223/contracts", {"purchase_number": number, "limit": PAGE_SIZE})
+                    if data.get("stage") == 3
+                    else None
+                )
+                return eis_open_data.card_223(data, contracts)
+            if len(number) != 19:
+                return None
+            # Ответ о закупке 44-ФЗ несёт и извещение, и протоколы (`docs`; сверено 15.12.2026 на
+            # 0818500000826003930 — совпадают с `/notification` и `/protocols` байт в байт),
+            # поэтому отдельно спрашиваются только разъяснения и договоры.
+            summary = self._get_object(client, f"/fz44/purchases/{number}")
+            if not summary:
+                return None
+            notification = None
+            if eis_open_data.latest_notice_44(summary) is None:
+                notification = self._get_object(client, f"/fz44/purchases/{number}/notification")
+                if not notification or not notification.get("source"):
+                    return None
+            # Разъяснения — список документов (пустой, если их нет).
+            clarifications = self._get_object(client, f"/fz44/purchases/{number}/clarifications", expect=list)
+            # Договоры заключают после итогов: раньше этапа «Определение поставщика завершено» их нет.
+            contracts = (
+                self._get(client, "/fz44/contracts", {"purchase_number": number, "limit": PAGE_SIZE})
+                if summary.get("stage") == 3
+                else None
+            )
+            return eis_open_data.card_44(summary, notification, None, clarifications, contracts)
 
     def download_documents(
         self, external_id: str, source_url: str | None = None

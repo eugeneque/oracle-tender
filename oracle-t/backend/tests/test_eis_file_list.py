@@ -148,6 +148,9 @@ def test_gosplan_adapter_asks_the_right_endpoint_and_knows_unknown(monkeypatch):
     assert adapter.document_refs("32699999999") is None
     assert asked == [
         f"/fz223/purchases/{NUMBER}",
+        # С 15.12.2026 (раздел 196) извещение 44-ФЗ сначала ищется в ответе о закупке — его же
+        # берёт карточка; нет его там — раздел `/notification`.
+        "/fz44/purchases/0373200026426000234",
         "/fz44/purchases/0373200026426000234/notification",
         "/fz223/purchases/32699999999",
     ]

@@ -1,0 +1,554 @@
+{
+ "collecting_finished_at": "2026-06-29T09:00:00",
+ "contract_guarantee_amount": 35125051.95,
+ "contract_guarantee_part": 10.0,
+ "currency_code": "RUB",
+ "customers": [
+  "2308077190"
+ ],
+ "delivery_places": [],
+ "delivery_places_kladr": [],
+ "doc_created_at": "2026-06-11T08:12:52.930000",
+ "doc_updated_at": "2026-06-30T23:32:30.220000",
+ "drug": 0,
+ "ikzs": [
+  "262230807719023080100100630014211244"
+ ],
+ "ktru": [],
+ "max_price": 351250519.54,
+ "medical_product": false,
+ "object_info": "Содержание автомобильных дорог регионального или межмуниципального значения Краснодарского края и сооружений на них в 2026-2027 годах в Брюховецком муниципальном районе Краснодарского края",
+ "okpd2": [
+  "42.11.20.300"
+ ],
+ "owners": [
+  "2308077190"
+ ],
+ "plan_numbers": [
+  "202601182000015001"
+ ],
+ "position_numbers": [
+  "202601182000015001000067"
+ ],
+ "published_at": "2026-06-11T06:13:54.106000",
+ "purchase_number": "0818500000826003930",
+ "purchase_type": "epNotificationEOK2020",
+ "region": 23,
+ "responsible": "2308265684",
+ "stage": 3,
+ "updated_at": "2026-06-30T15:07:53",
+ "docs": [
+  {
+   "doc_type": "epNotificationEOK2020",
+   "published_at": "2026-06-11T06:13:54.106000",
+   "source": {
+    "id": "43256750",
+    "externalId": "krista.23900000.14097776540",
+    "versionNumber": "1",
+    "commonInfo": {
+     "purchaseNumber": "0818500000826003930",
+     "docNumber": "№0818500000826003930",
+     "plannedPublishDate": "2026-06-11+03:00",
+     "publishDTInEIS": "2026-06-11T09:13:54.106+03:00",
+     "href": "https://zakupki.gov.ru/epz/order/notice/ok20/view/common-info.html?regNumber=0818500000826003930",
+     "notPublishedOnEIS": "true",
+     "placingWay": {
+      "code": "OKP20",
+      "name": "Открытый конкурс в электронной форме"
+     },
+     "ETP": {
+      "code": "ETP_RTS",
+      "name": "РТС-тендер",
+      "url": "http://www.rts-tender.ru"
+     },
+     "contractConclusionOnSt83Ch2": "true",
+     "purchaseObjectInfo": "Содержание автомобильных дорог регионального или межмуниципального значения Краснодарского края и сооружений на них в 2026-2027 годах в Брюховецком муниципальном районе Краснодарского края"
+    },
+    "purchaseResponsibleInfo": {
+     "responsibleOrgInfo": {
+      "regNum": "08185000008",
+      "consRegistryNum": "032J7388",
+      "fullName": "ГОСУДАРСТВЕННОЕ КАЗЕННОЕ УЧРЕЖДЕНИЕ КРАСНОДАРСКОГО КРАЯ \"ДИРЕКЦИЯ ГОСУДАРСТВЕННЫХ ЗАКУПОК\"",
+      "shortName": "ГКУ КК \"ДГЗ\"",
+      "postAddress": "350000, КРАСНОДАРСКИЙ КРАЙ , Г. КРАСНОДАР, УЛ. КРАСНАЯ, Д. 35",
+      "factAddress": "350000, КРАСНОДАРСКИЙ КРАЙ , Г. КРАСНОДАР, УЛ. КРАСНАЯ, Д. 35",
+      "INN": "2308265684",
+      "KPP": "230801001"
+     },
+     "responsibleRole": "AI",
+     "responsibleInfo": {
+      "orgPostAddress": "350000, КРАСНОДАРСКИЙ КРАЙ , Г. КРАСНОДАР, УЛ. КРАСНАЯ, Д. 35",
+      "orgFactAddress": "350000, КРАСНОДАРСКИЙ КРАЙ , Г. КРАСНОДАР, УЛ. КРАСНАЯ, Д. 35",
+      "contactPersonInfo": {
+       "lastName": "Иванов",
+       "firstName": "Иван",
+       "middleName": "Иванович"
+      },
+      "contactEMail": "zakupki@example.ru",
+      "contactPhone": "+7 (000) 000-00-00",
+      "addInfo": "1.Информация о заказчике: МИНИСТЕРСТВО ТРАНСПОРТА И ДОРОЖНОГО ХОЗЯЙСТВА КРАСНОДАРСКОГО КРАЯ"
+     }
+    },
+    "printFormInfo": {
+     "url": "https://zakupki.gov.ru/epz/order/notice/printForm/view.html?regNumber=0818500000826003930"
+    },
+    "attachmentsInfo": {
+     "attachmentInfo": [
+      {
+       "publishedContentId": "DB24D6DDE36E45B3A8B29C97351555DA",
+       "fileName": "Обоснование НМЦК.xlsx",
+       "fileSize": "464677",
+       "docDescription": "Обоснование НМЦК.xlsx",
+       "docDate": "2026-06-11T08:55:15+03:00",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=DB24D6DDE36E45B3A8B29C97351555DA",
+       "docKindInfo": {
+        "code": "MRJ"
+       }
+      },
+      {
+       "publishedContentId": "A09C9FDF70FD46F9A487EBB8EBF399AB",
+       "fileName": "Проект контракта.rar",
+       "fileSize": "30038495",
+       "docDescription": "Проект контракта.rar",
+       "docDate": "2026-06-11T08:55:15+03:00",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=A09C9FDF70FD46F9A487EBB8EBF399AB",
+       "docKindInfo": {
+        "code": "CP"
+       }
+      },
+      {
+       "publishedContentId": "8634DCF59677401DBAEAF85C640883B5",
+       "fileName": "Описание объекта закупки.rar",
+       "fileSize": "29836144",
+       "docDescription": "Описание объекта закупки.rar",
+       "docDate": "2026-06-11T08:55:15+03:00",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=8634DCF59677401DBAEAF85C640883B5",
+       "docKindInfo": {
+        "code": "POD"
+       }
+      },
+      {
+       "publishedContentId": "B7B7B1D35F544108A2A2E76A06FFB2A9",
+       "fileName": "Требования к содержанию, составу заявки на участие в закупке и инструкция по ее заполнению содержание АД.docx",
+       "fileSize": "109210",
+       "docDescription": "Требования к содержанию, составу заявки на участие в закупке и инструкция по ее заполнению содержание АД.docx",
+       "docDate": "2026-06-11T08:55:15+03:00",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=B7B7B1D35F544108A2A2E76A06FFB2A9",
+       "docKindInfo": {
+        "code": "CAR"
+       }
+      }
+     ]
+    },
+    "serviceSigns": {
+     "isIncludeKOKS": "false",
+     "isControlP1Ch5St99": "true"
+    },
+    "notificationInfo": {
+     "procedureInfo": {
+      "collectingInfo": {
+       "startDT": "2026-06-11T09:13:54+03:00",
+       "endDT": "2026-06-29T12:00:00+03:00"
+      },
+      "secondPartsDate": "2026-07-01+03:00",
+      "summarizingDate": "2026-07-02+03:00"
+     },
+     "contractConditionsInfo": {
+      "maxPriceInfo": {
+       "maxPrice": "351250519.54",
+       "currency": {
+        "code": "RUB",
+        "name": "РОССИЙСКИЙ РУБЛЬ"
+       },
+       "isContractPriceFormula": "true"
+      },
+      "contractMultiInfo": {
+       "notProvided": "true"
+      }
+     },
+     "customerRequirementsInfo": {
+      "customerRequirementInfo": {
+       "customer": {
+        "regNum": "01182000015",
+        "consRegistryNum": "03200123",
+        "fullName": "МИНИСТЕРСТВО ТРАНСПОРТА И ДОРОЖНОГО ХОЗЯЙСТВА КРАСНОДАРСКОГО КРАЯ"
+       },
+       "applicationGuarantee": {
+        "amount": "17562525.98",
+        "account": {
+         "bik": "010349101",
+         "settlementAccount": "03100643000000011800",
+         "personalAccount": "04182001230",
+         "creditOrgName": "ОКЦ № 1 ЮГУ Банка России//УФК по Краснодарскому краю, г Краснодар",
+         "corrAccountNumber": "40102810945370000010"
+        },
+        "procedureInfo": "Обеспечение заявки на участие в закупке предоставляется в соответствии с требованиями ст. 44 Закона № 44-ФЗ. Заявка на участие в закупке обеспечивается одним из следующих способов: а) путем блокирования денежных средств, на банковском счете, открытом таким участником в банке, включенном в перечень, утвержденный распоряжением Правительства РФ от 13.07.2018 № 1451-р (спец. счет), для их перевода в с",
+        "part": "5.0"
+       },
+       "contractGuarantee": {
+        "amount": "35125051.95",
+        "account": {
+         "bik": "010349101",
+         "settlementAccount": "03222643030000001800",
+         "personalAccount": "842412930",
+         "creditOrgName": "ОКЦ № 1 ЮГУ Банка России//УФК по Краснодарскому краю, г Краснодар",
+         "corrAccountNumber": "40102810945370000010"
+        },
+        "procedureInfo": "Контракт заключается после предоставления участником закупки, с которым заключается контракт, обеспечения исполнения контракта в соответствии с требованиями статьи 96 Федерального закона от 05.04.2013 № 44- ФЗ «О контрактной системе в сфере закупок товаров, работ, услуг для обеспечения государственных и муниципальных нужд». Исполнение контракта обеспечивается предоставлением независимой гарантии, ",
+        "part": "10.0"
+       },
+       "contractConditionsInfo": {
+        "maxPriceInfo": {
+         "maxPrice": "351250519.54"
+        },
+        "mustPublicDiscussion": "false",
+        "IKZInfo": {
+         "purchaseCode": "262230807719023080100100630014211244",
+         "publishYear": "2026",
+         "OKPD2Info": {
+          "OKPD2": {
+           "OKPDCode": "42.11",
+           "OKPDName": "Дороги автомобильные и автомагистрали; строительные работы по строительству автомобильных дорог и автомагистралей"
+          }
+         },
+         "KVRInfo": {
+          "KVR": {
+           "code": "244",
+           "name": "Прочая закупка товаров, работ и услуг"
+          }
+         },
+         "customerCode": "22308077190230801001",
+         "purchaseNumber": "0063",
+         "purchaseOrderNumber": "001"
+        },
+        "tenderPlan2020Info": {
+         "plan2020Number": "202601182000015001",
+         "position2020Number": "202601182000015001000067"
+        },
+        "contractExecutionPaymentPlan": {
+         "contractExecutionTermsInfo": {
+          "notRelativeTermsInfo": {
+           "isFromConclusionDate": "true",
+           "endDate": "2027-08-13+03:00"
+          }
+         }
+        },
+        "deliveryPlacesInfo": {
+         "byGARInfo": {
+          "sid": "60416942",
+          "externalSid": "14097755180",
+          "countryInfo": {
+           "countryCode": "643",
+           "countryFullName": "Российская Федерация"
+          },
+          "GARInfo": {
+           "GARGuid": "d00e1013-16bd-4c09-b3d5-3cb09fc54bd8",
+           "GARAddress": "край Краснодарский"
+          },
+          "deliveryPlace": "автомобильные дороги регионального или межмуниципального значения в Брюховецком  муниципальных районах (перечень дорог согласно описанию объекта закупки)"
+         }
+        },
+        "isOneSideRejectionSt95": "true",
+        "isExecutionStagesTerms": "true"
+       },
+       "warrantyInfo": {
+        "warrantyServiceRequirement": "В соответствии с проектом контракта, являющимся электронным документом к настоящему извещению",
+        "manufacturersWarrantyRequirement": "В соответствии с проектом контракта, являющимся электронным документом к настоящему извещению",
+        "warrantyTerm": "Гарантийный срок нормальной эксплуатации объекта и входящих в него инженерных систем с даты подписания Сторонами акта приемки законченных работ по объекту составляет: \n- дорожные знаки с применением световозвращающего материала I класса -  5 лет;\n- дорожные знаки с применением световозвращающего материала II и III классов -  10 лет;\n- функциональная долговечность постоянной горизонтальной разметки"
+       },
+       "contractPriceFormula": "Начальная (максимальная) цена контракта определена в соответствии с требованиями ст.22 Федерального закона от 05.04.2013 № 44-ФЗ \"О контрактной системе в сфере закупок товаров, работ, услуг для государственных и муниципальных нужд\"."
+      }
+     },
+     "purchaseObjectsInfo": {
+      "notDrugPurchaseObjectsInfo": {
+       "purchaseObject": [
+        {
+         "sid": "216942421",
+         "externalSid": "14098169954",
+         "OKPD2": {
+          "OKPDCode": "42.11.20.300",
+          "OKPDName": "Работы по содержанию автомобильных дорог"
+         },
+         "name": "Паспортизация и инвентаризация автомобильной дороги",
+         "OKEI": {
+          "code": "008",
+          "nationalCode": "км; 10[3*] м",
+          "name": "Километр; тысяча метров"
+         },
+         "customerQuantities": {
+          "customerQuantity": {
+           "customer": {
+            "regNum": "01182000015",
+            "consRegistryNum": "03200123",
+            "fullName": "МИНИСТЕРСТВО ТРАНСПОРТА И ДОРОЖНОГО ХОЗЯЙСТВА КРАСНОДАРСКОГО КРАЯ"
+           }
+          }
+         },
+         "price": "40042.8",
+         "volumeSpecifyingMethod": "QF",
+         "quantity": {
+          "undefined": "true"
+         },
+         "sum": "40042.8",
+         "type": "WORK",
+         "hierarchyType": "ND"
+        },
+        {
+         "sid": "216942422",
+         "externalSid": "14098169955",
+         "OKPD2": {
+          "OKPDCode": "42.11.20.300",
+          "OKPDName": "Работы по содержанию автомобильных дорог"
+         },
+         "name": "Паспортизация и инвентаризация малого искусственного сооружения",
+         "OKEI": {
+          "code": "796",
+          "nationalCode": "шт",
+          "name": "Штука"
+         },
+         "customerQuantities": {
+          "customerQuantity": {
+           "customer": {
+            "regNum": "01182000015",
+            "consRegistryNum": "03200123",
+            "fullName": "МИНИСТЕРСТВО ТРАНСПОРТА И ДОРОЖНОГО ХОЗЯЙСТВА КРАСНОДАРСКОГО КРАЯ"
+           }
+          }
+         },
+         "price": "8065.57",
+         "volumeSpecifyingMethod": "QF",
+         "quantity": {
+          "undefined": "true"
+         },
+         "sum": "8065.57",
+         "type": "WORK",
+         "hierarchyType": "ND"
+        },
+        {
+         "sid": "216942423",
+         "externalSid": "14098169956",
+         "OKPD2": {
+          "OKPDCode": "42.11.20.300",
+          "OKPDName": "Работы по содержанию автомобильных дорог"
+         },
+         "name": "Внеплановое обследование искусственных сооружений",
+         "OKEI": {
+          "code": "055",
+          "nationalCode": "м[2*]",
+          "name": "Квадратный метр"
+         },
+         "customerQuantities": {
+          "customerQuantity": {
+           "customer": {
+            "regNum": "01182000015",
+            "consRegistryNum": "03200123",
+            "fullName": "МИНИСТЕРСТВО ТРАНСПОРТА И ДОРОЖНОГО ХОЗЯЙСТВА КРАСНОДАРСКОГО КРАЯ"
+           }
+          }
+         },
+         "price": "2270.42",
+         "volumeSpecifyingMethod": "QF",
+         "quantity": {
+          "undefined": "true"
+         },
+         "sum": "2270.42",
+         "type": "WORK",
+         "hierarchyType": "ND"
+        },
+        {
+         "sid": "216942424",
+         "externalSid": "14098169957",
+         "OKPD2": {
+          "OKPDCode": "42.11.20.300",
+          "OKPDName": "Работы по содержанию автомобильных дорог"
+         },
+         "name": "Корректировка проектов организации дорожного движения",
+         "OKEI": {
+          "code": "008",
+          "nationalCode": "км; 10[3*] м",
+          "name": "Километр; тысяча метров"
+         },
+         "customerQuantities": {
+          "customerQuantity": {
+           "customer": {
+            "regNum": "01182000015",
+            "consRegistryNum": "03200123",
+            "fullName": "МИНИСТЕРСТВО ТРАНСПОРТА И ДОРОЖНОГО ХОЗЯЙСТВА КРАСНОДАРСКОГО КРАЯ"
+           }
+          }
+         },
+         "price": "36163.59",
+         "volumeSpecifyingMethod": "QF",
+         "quantity": {
+          "undefined": "true"
+         },
+         "sum": "36163.59",
+         "type": "WORK",
+         "hierarchyType": "ND"
+        }
+       ],
+       "totalSum": "171560337.46",
+       "quantityUndefined": "true"
+      }
+     },
+     "requirementsInfo": {
+      "requirementInfo": [
+       {
+        "preferenseRequirementInfo": {
+         "shortName": "ET44",
+         "name": "Единые требования к участникам закупок в соответствии с ч. 1 ст. 31 Закона № 44-ФЗ"
+        }
+       },
+       {
+        "preferenseRequirementInfo": {
+         "shortName": "TR442",
+         "name": "Требования к участникам закупок в соответствии с ч. 1.1 ст. 31 Закона № 44-ФЗ"
+        }
+       },
+       {
+        "preferenseRequirementInfo": {
+         "shortName": "TU44",
+         "name": "Требования к участникам закупок в соответствии с ч. 2 ст. 31 Закона № 44-ФЗ"
+        },
+        "addRequirements": {
+         "addRequirement": {
+          "shortName": "TVS33BN",
+          "name": "Требования в соответствии с позицией 18 раздела III приложения к ПП РФ от 29.12.2021 № 2571",
+          "content": "Наличие у участника закупки одного из следующих видов опыта выполнения работ:\n1) опыт исполнения договора, предусматривающего выполнение работ по ремонту, содержанию автомобильной дороги;\n2) опыт исполнения договора, предусматривающего выполнение работ по капитальному ремонту автомобильной дороги;\n3) опыт исполнения договора строительного подряда, предусматривающего выполнение работ по строительст"
+         }
+        }
+       },
+       {
+        "preferenseRequirementInfo": {
+         "shortName": "TU1131",
+         "name": "Требование к участникам закупок в соответствии с п. 1 ч. 1 ст. 31 Закона № 44-ФЗ"
+        },
+        "content": "Не установлено"
+       }
+      ]
+     },
+     "flags": {
+      "purchaseObjectsCh9St37": "false",
+      "competitionCh19St48": "true"
+     }
+    },
+    "@schemeVersion": "16.1"
+   }
+  },
+  {
+   "doc_type": "epProtocolEOK2020Final",
+   "published_at": "2026-06-30T15:07:53",
+   "source": {
+    "id": "52920726",
+    "externalId": "RTS_14441407",
+    "versionNumber": "1",
+    "foundationDocInfo": {
+     "foundationDocNumber": "№0818500000826003930",
+     "foundationDocNumberExternal": "krista.23900000.14097776540"
+    },
+    "commonInfo": {
+     "purchaseNumber": "0818500000826003930",
+     "docNumber": "ИЭОК1",
+     "publishDTInEIS": "2026-06-30T18:07:53+03:00",
+     "href": "https://lk.zakupki.gov.ru/44fz/priz/notice/ok20/view/documents.html?orderId=38779242",
+     "docNumberExternal": "0818500000826003930-0",
+     "publishDTInETP": "2026-06-30T18:04:43+03:00",
+     "procedureDT": "2026-06-30T00:00:00+03:00",
+     "signDT": "2026-06-30+03:00",
+     "hrefExternal": "https://example.ru/protocol"
+    },
+    "protocolPublisherInfo": {
+     "publisherOrg": {
+      "regNum": "08185000008",
+      "consRegistryNum": "032J7388",
+      "fullName": "ГОСУДАРСТВЕННОЕ КАЗЕННОЕ УЧРЕЖДЕНИЕ КРАСНОДАРСКОГО КРАЯ \"ДИРЕКЦИЯ ГОСУДАРСТВЕННЫХ ЗАКУПОК\"",
+      "shortName": "ГКУ КК \"ДГЗ\"",
+      "postAddress": "350000, КРАСНОДАРСКИЙ КРАЙ, г.о. ГОРОД КРАСНОДАР, Г КРАСНОДАР, УЛ КРАСНАЯ, Д. 35",
+      "factAddress": "350014, КРАСНОДАРСКИЙ КРАЙ, г.о. ГОРОД КРАСНОДАР, Г КРАСНОДАР, УЛ КРАСНАЯ, Д. 35",
+      "INN": "2308265684",
+      "KPP": "230801001"
+     },
+     "publisherRole": "AI"
+    },
+    "extPrintFormInfo": {
+     "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/priz/file.html?uid=72B7D5A21A084E4D922C9F43D45414F4",
+     "fileType": "docx"
+    },
+    "protocolInfo": {
+     "applicationsInfo": {
+      "applicationInfo": {
+       "commonInfo": {
+        "appNumber": "121529847",
+        "appDT": "2026-06-26T15:59:59+03:00",
+        "admissionResultsInfo": {
+         "admissionResultInfo": [
+          {
+           "commissionMemberInfo": {
+            "memberNumber": "213773020",
+            "nameInfo": {
+             "lastName": "Иванов",
+             "firstName": "Иван",
+             "middleName": "Иванович"
+            },
+            "role": {
+             "code": "1",
+             "name": "Председатель комиссии",
+             "rightVote": "true"
+            }
+           },
+           "admitted": "true"
+          },
+          {
+           "commissionMemberInfo": {
+            "memberNumber": "213773024",
+            "nameInfo": {
+             "lastName": "Иванов",
+             "firstName": "Иван",
+             "middleName": "Иванович"
+            },
+            "role": {
+             "code": "2",
+             "name": "Зам. председателя комиссии",
+             "rightVote": "true"
+            }
+           },
+           "admitted": "true"
+          },
+          {
+           "commissionMemberInfo": {
+            "memberNumber": "213773019",
+            "nameInfo": {
+             "lastName": "Иванов",
+             "firstName": "Иван",
+             "middleName": "Иванович"
+            },
+            "role": {
+             "code": "5",
+             "name": "Секретарь",
+             "rightVote": "true"
+            }
+           },
+           "admitted": "true"
+          }
+         ]
+        }
+       },
+       "admittedInfo": {
+        "singleAppAdmittedInfo": {
+         "admitted": "true",
+         "finalPrice": "171560337",
+         "rightConcludeContractPrice": "false"
+        }
+       }
+      }
+     },
+     "abandonedReason": {
+      "code": "OK20IEOKOR",
+      "name": "По окончании срока подачи заявок подана только одна заявка на участие в закупке (п. 1 ч. 1 ст. 52 Закона № 44-ФЗ). Заявка соответствует требованиям"
+     }
+    },
+    "@schemeVersion": "16.2"
+   }
+  }
+ ]
+}
