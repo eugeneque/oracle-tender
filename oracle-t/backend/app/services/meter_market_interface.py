@@ -308,7 +308,10 @@ def decode_with_codebook(
             explained.append(f"{hit.token} — {entry.label or '?'} (таблица кодов" + (f": {entry.comment})" if entry.comment else ")"))
             if entry.review:
                 reviews.append(f"код {hit.token}: канал зависит от номера модуля" + (f" — {entry.comment}" if entry.comment else ""))
-        elif hit.channels:
+        elif hit.review:
+            explained.append(hit.note)
+            reviews.append(hit.review)
+        elif hit.channels or hit.extra:
             parts.extend(hit.channels)
             explained.append(hit.note)
         else:
@@ -469,6 +472,16 @@ def codes_from_description(description: str | None) -> str:
 CONFIRMED_SQL = "(t.codes_confirmed OR coalesce(trim(t.interface_codes), '') <> '')"
 
 
+def _without_swappable(label: str | None) -> str | None:
+    """«Bluetooth + mod (GSM)» → «Bluetooth»; без сменного модуля — None."""
+
+    if not label or " + " not in label:
+        return None
+    parts = label.split(" + ")
+    base = [p for p in parts if not p.strip().lower().startswith("mod")]
+    return " + ".join(base) if base and len(base) < len(parts) else None
+
+
 def guard_against_modification(d: Decision, mod: str | None, *, confirmed: bool) -> tuple[str | None, str | None]:
     """Итог и причина согласования: расшифровка, расходящаяся с интерфейсом модификации, без подтверждения
     аналитиком модификацию не перекрывает.
@@ -486,7 +499,11 @@ def guard_against_modification(d: Decision, mod: str | None, *, confirmed: bool)
 
     label, review = d.label, d.review
     mod = canonical_interface(mod) if mod else mod
-    if label is None or label == NO_INTERFACE or not mod or mod == NO_INTERFACE or same_interface(label, mod):
+    # «Bluetooth + mod (GSM)» против модификации «Bluetooth»: сменный модуль записан только в обозначении — встроенные
+    # каналы совпали, расхождения нет (15.12.2026, раздел 192, «CE210 C10.746.B SPDS+см.м2GS04»)
+    built_in = _without_swappable(label)
+    if label is None or label == NO_INTERFACE or not mod or mod == NO_INTERFACE or same_interface(label, mod) \
+            or (built_in and same_interface(built_in, _without_swappable(mod) or mod)):
         return label, review
     if d.from_description:
         return None, f"расшифровка по описанию типа («{d.suggested}») расходится с модификацией («{mod}»)"

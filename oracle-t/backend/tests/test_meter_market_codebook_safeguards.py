@@ -101,3 +101,67 @@ def test_whole_model_word_is_a_name():
         hits = decoder.interface_hits(raw, book)
         assert [h.token for h in hits] == ["A", "R2"], raw  # было «E» (RS-232) из названия
     assert decoder.model_names("AD13S, AD13A") == frozenset()
+
+
+# ── 15.12.2026, раздел 192: CE210 «+см.м2GS04», коды с «x», «SPDS», «0PR1» ──────────────────────────────────────
+
+CE210 = [
+    ("10", "Номер модели (СЕ210, СЕ310)"),
+    ("2", "Количество фаз (после «СЕ») — однофазный счётчик"),
+    ("4", "Класс точности — 0,2S/0,5"),
+    ("6", "Класс точности — 0,5S/1,0; код тока — 5(100) А"),
+    ("7", "Класс точности 1,0/1,0"),
+    ("A", "Интерфейс — RS485"),
+    ("Bx", "Интерфейс — Bluetooth (BLE); x — антенна: нет символа — встроенная, 1 — внешняя, 2 — встроенная и внешняя"),
+    ("C", "Интерфейс — картоприёмник"),
+    ("C10", "Корпус однофазного счётчика для сплит-счётчиков"),
+    ("D", "Дополнительная функция — отсутствие в комплекте выносного дисплея для СПЛИТ-исполнений"),
+    ("E", "Интерфейс — Ethernet"),
+    ("Lx", "Интерфейс — LoRa; x — антенна: нет символа — встроенная, 1 — внешняя, 2 — встроенная и внешняя"),
+    ("M", "Интерфейс — MBUS"),
+    ("P", "Интерфейс — PLC"),
+    ("S", "Дополнительная функция — дискретные выходы (реле сигнализации)"),
+    ("XXX (последняя группа)", "Дополнительные особенности, не относящиеся к метрологии (по руководству по эксплуатации), например SPDS"),
+]
+
+
+def test_swappable_module_after_cm_marker():
+    raw = "CE210 C10.746.B SPDS+см.м2GS04"
+    # код модуля не заведён — не молча: на согласование с подсказкой, что внести
+    verdict = _decide(raw, CE210, "СЕ", "Bluetooth")
+    assert verdict.label is None and "GS04" in verdict.review and verdict.decision.suggested == "Bluetooth + mod"
+    # аналитик заводит «GS04 — GSM» — сразу «Bluetooth + mod (GSM)»; встроенные каналы совпали с модификацией
+    done = _decide(raw, [*CE210, ("GS04", "GSM")], "СЕ", "Bluetooth")
+    assert (done.label, done.review) == ("Bluetooth + mod (GSM)", None)
+    # или записью вида «mod (GSM)»
+    mod_only = _decide(raw, [*CE210, ("GS04", "mod (GSM)")], "СЕ", "Bluetooth")
+    assert (mod_only.label, mod_only.review) == ("Bluetooth + mod (GSM)", None)
+    # «+» без «см» — сменный модуль, только если код модуля есть в справочнике
+    book = decoder.codebook(CE210, "СЕ")
+    assert not any(g.swappable for g in decoder.groups("CE210 C10.746.B + XY12", book))
+
+
+def test_model_word_protocol_and_x_placeholders():
+    book = decoder.codebook(CE210, "СЕ")
+    found = {g.text: [c.code for c in g.codes] for g in decoder.groups("CE210 C10.746.BL SPDS", book)}
+    assert found["CE210"] == [] and found["SPDS"] == []  # было C + E (Ethernet) и S + P (PLC) + D + S
+    assert found["BL"] == ["Bx", "Lx"]  # «Bx»: x — необязательная цифра антенны
+    assert [c.code for c in decoder.groups("CE210 C10.746.B1L2", book)[-1].codes] == ["Bx", "Lx"]
+    milur = decoder.codebook([("Gxxy", "Дополнительный интерфейс GSM; xx — вариант модуля связи, y — конструктивная особенность"),
+                              ("Rxxy", "Наличие интерфейса связи RS-485; xx — вариант модуля, y — конструктивная особенность"),
+                              ("Zxxy", "Наличие радиоинтерфейса связи; xx — вариант модуля, y — конструктивная особенность"),
+                              ("Hxxy", "Дополнительный интерфейс GSM LTE; xx — вариант модуля связи, y — конструктивная особенность")])
+    def codes_of(raw, text):
+        return [c.code for c in next(g for g in decoder.groups(raw, milur) if g.text == text).codes]
+
+    # до 15.12 «Gxxy» искался буквально и не находился ни в одном обозначении
+    assert codes_of("Милур 107S.22-GRZ-1L-DT", "GRZ") == ["Gxxy", "Rxxy", "Zxxy"]
+    assert codes_of("Милур 107S.32-H11Z-3-DT", "H11Z") == ["Hxxy", "Zxxy"]  # «y» не съедает «Z»
+
+
+def test_zero_instead_of_letter_o():
+    entries = [("O", "Интерфейс — оптический порт"), ("P", "Интерфейс — PLC"), ("R1", "Интерфейс — радиоинтерфейс")]
+    book = decoder.codebook(entries, "СЕ208")
+    group = next(g for g in decoder.groups("мод. СЕ208 C4.846.2.0PR1.QUDVFZ", book) if g.text == "0PR1")
+    assert [c.code for c in group.codes] == ["O", "P", "R1"] and "ноль" in group.fixed
+    assert decoder.groups("CE208", book)[0].codes == ()  # название не трогается

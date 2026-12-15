@@ -114,13 +114,13 @@ class Code:
 
     @property
     def interface(self) -> bool:
-        return bool(self.channels) or self.ambiguous
+        return bool(self.channels) or self.ambiguous or bool(self.extra)
 
     @property
     def family(self) -> bool:
         """«G/n», «RF2400/n», «M(n)» — общее правило для любого номера; точный код аналитика главнее."""
 
-        return r"\d+" in self.pattern.pattern
+        return r"\d" in self.pattern.pattern
 
 
 # Перечень в скобках с «и др.», «и т. д.», «или иные», «например» — примеры каналов, а не каналы прибора
@@ -233,6 +233,16 @@ def _pattern(code: str) -> re.Pattern[str] | None:
     optional = re.fullmatch(r"(.*[A-Za-zА-Яа-я])\(n\)", raw)
     if optional:
         return re.compile(re.escape(normalize(optional.group(1))) + r"(?:\(\d+\))?")
+    # «Bx — …; x — антенна: нет символа — встроенная, 1 — внешняя» (Энергомера CE210), «Gxxy — …; xx — вариант модуля
+    # связи, y — конструктивная особенность» (Милур), «AxRx» (Ленэлектро): строчные x — необязательные цифры, y — буква
+    # исполнения, её не читаем (иначе «H11Z» съел бы и «Z» — радиоинтерфейс). До 15.12.2026 такие коды искались буквально
+    # («BX», «GXXY») и не находились ни в одном обозначении — запись аналитика молча не работала (раздел 192).
+    if re.search(r"(?<=[A-ZА-Я0-9])x+y?(?=[A-ZА-Я]|$)", raw):
+        pieces = re.split(r"(?<=[A-ZА-Я0-9])(x+)y?(?=[A-ZА-Я]|$)", raw)
+        pattern = ""
+        for index, piece in enumerate(pieces):
+            pattern += rf"\d{{0,{len(piece)}}}" if index % 2 else re.escape(normalize(piece))
+        return re.compile(pattern)
     # n — номер: «G/n», «(n)», «Vn», «RF433/n»
     marked = re.sub(r"(?<=[/(])n(?=\)|$)|(?<=[A-ZА-Я])n$", "\x00", raw)
     parts = [re.escape(normalize(p)) for p in marked.split("\x00")]
@@ -323,11 +333,37 @@ def model_names(notation: str | None) -> frozenset[str]:
     # Слово целиком тоже название (14.12.2026, раздел 191): «CE307 R34.543.OAR2…» раскладывался на C + E + 3 + 0 + 7,
     # и интерфейс выходил «RS-232» по букве «E» названия у всех CE307 — у любого производителя так же.
     names |= {normalize(letters + digits) for letters, digits in words}
+    # Обозначение типа из двух букв («СЕ» у 93548-24 — СЕ210/СЕ310) — тоже название: «CE210» раскладывался на
+    # C (картоприёмник) + E (Ethernet) — у CE210 выходил «Ethernet» (15.12.2026, раздел 192). Только отдельное слово.
+    names |= {normalize(w) for w in re.findall(r"(?<![A-Za-zА-Яа-яЁё0-9])([A-Za-zА-Яа-яЁё]{2})(?![A-Za-zА-Яа-яЁё0-9])",
+                                                notation or "")}
     return frozenset(names)
 
 
+# Отметка протокола обмена в конце обозначения: «SPDS», «SPDs», «SPds*» — СПОДЭС (около 4,8 млн поверок, в основном
+# Энергомера). Это слово, а не коды: «CE210 C10.746.B SPDS» давал лишний «PLC» по букве P (раздел 192). Если аналитик
+# завела такое слово целиком кодом, читается её запись.
+_PROTOCOL_WORDS = frozenset({"SPDS", "SPODES", "DLMS"})
+
+
+def _protocol_word(token: str, book: Codebook) -> bool:
+    word = _TRAILING_MARK.sub("", token)
+    if word not in _PROTOCOL_WORDS:
+        return False
+    exact = _whole(word, book.plain)
+    return exact is None or exact.family
+
+
+def _model_word(token: str, book: Codebook) -> bool:
+    """«CE210», «НЕВА103» — слово-название типа с номером модели (раздел 192)."""
+
+    match = re.fullmatch(r"([A-ZА-ЯЁ]{2,})\d+", token)
+    return bool(match) and match.group(1) in book.names
+
+
 # «GSM + mod (PLC+RF)»: встроенные каналы и сменный модуль с его каналами в скобках
-_MOD_LABEL = re.compile(r"^(?P<base>[^()]*?)\s*\+\s*(?P<mod>mod\s*\([^()]*\))\s*$", re.I)
+# «mod (GSM)» без встроенных каналов — запись сменного модуля («GS04 — mod (GSM)», раздел 192)
+_MOD_LABEL = re.compile(r"^(?:(?P<base>[^()]*?)\s*\+\s*)?(?P<mod>mod\s*\([^()]*\))\s*$", re.I)
 
 
 def _mod_label(value: str) -> str:
@@ -349,6 +385,13 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
         if re.fullmatch(r"\d\s*[–—-]\s*\d", code.strip()) and re.search(r"номер", meaning, re.I) and re.search(r"интерфейс", meaning, re.I):
             book.interface_numbers = f"{code.strip()} — {meaning.strip()}"
             continue
+        # «XXX (последняя группа) — дополнительные особенности …, например SPDS» (CE210/CE310): слова из примера — не
+        # коды, «SPDS» не раскладывается на S + P (PLC) + D + S (15.12.2026, раздел 192). У записи модуля связи примеры —
+        # коды модулей («PL03, GS01»), её это не касается (она разобрана выше).
+        if re.search(r"последн", code, re.I) and re.search(r"например", meaning, re.I):
+            tail = re.split(r"например", meaning, maxsplit=1, flags=re.I)[1]
+            book.names = book.names | {normalize(w) for w in re.findall(r"(?<![A-Za-z0-9])[A-Za-z]{3,}(?![A-Za-z0-9])", tail)}
+            continue
         absent = re.match(r"^\(\s*нет\s+символ\w*\s+([A-Za-zА-Яа-я/,\s]+?)\s*\)$", code.strip(), re.I)
         if absent:
             design, _ = _design_of(meaning)
@@ -369,7 +412,7 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
         extra = ""
         with_module = _MOD_LABEL.match(meaning.strip())
         if with_module:
-            channels, ambiguous = _channels(with_module.group("base"))
+            channels, ambiguous = _channels(with_module.group("base") or "")
             extra, pure = _mod_label(with_module.group("mod")), True
         design, design_text = _design_of(meaning)
         phase, phase_text = _phase_of(meaning)
@@ -465,6 +508,7 @@ class Group:
     codes: tuple[Code, ...]  # пусто — не расшифрована
     start: int
     fixed: str = ""  # прочитано с поправкой на опечатку поверителя — что поправлено (для пояснения)
+    swappable: bool = False  # сменный модуль после «см»/«+» («+см.м2GS04»), раздел 192
 
     @property
     def options(self) -> bool:
@@ -555,6 +599,12 @@ def _read_typo(token: str, book: Codebook) -> tuple[tuple[Code, ...], str]:
         codes = _read(candidate, book.unbracketed) if candidate else ()
         if codes:
             return codes, f"«{token}» — номер без скобок или косой черты, прочитано как {' '.join(c.code for c in codes)}"
+    # «0PR1» вместо «OPR1» — ноль вместо буквы O в начале группы букв (15.12.2026, раздел 192: «мод. СЕ208 C4.846.2.0PR1.
+    # QUDVFZ BPL03»). Только первый знак и только перед буквой: «CE208», «05» так не читаются.
+    if re.match(r"^0[A-Z]", token):
+        codes = _read("O" + token[1:], book.plain)
+        if codes:
+            return codes, f"«{token}» прочитано как «O{token[1:]}» — ноль вместо буквы O"
     return (), ""
 
 
@@ -582,6 +632,35 @@ def _name_prefix(token: str, book: Codebook) -> str:
     return ""
 
 
+# Сменный модуль в обозначении (15.12.2026, раздел 192): «CE210 C10.746.B SPDS+см.м2GS04» — «Bluetooth + mod (GSM)»,
+# «GB04смPLCRF» — «GSM + mod (PLC+RF)». «см» — сменный модуль, «м2» — его место, дальше код модуля или каналы PLC+RF.
+_SWAP = re.compile(r"(?:\+\s*CM\.?|(?<=\d)CM\.?|\+)\s*(?:M\d\s*\.?)?(?P<module>PLC\s*\+?\s*RF|[A-Z]{2}\d{2})")
+
+
+def _swappable(value: str, masked: str, book: Codebook) -> list[tuple[int, int, Group]]:
+    """Сменные модули в написании: (начало, конец, группа с кодом модуля из справочника или без него)."""
+
+    found = []
+    for match in _SWAP.finditer(masked):
+        start, end = match.span()
+        # группа, которую аналитик завела целиком («GB04смPLCRF — GSM + mod (PLC+RF)»), читается её записью
+        left = max((m.end() for m in re.finditer(r"[-\s,;.]", masked[:start])), default=0)
+        right = next((m.start() + start for m in re.finditer(r"[-\s,;.]|$", masked[start:])), len(masked))
+        whole = _whole(masked[left:right].replace(" ", ""), book.plain)
+        if whole is not None and not whole.family:
+            continue
+        module = re.sub(r"\s|\+", "", match.group("module"))
+        explicit = "CM" in match.group(0)[: match.start("module") - start]
+        if module == "PLCRF":
+            found.append((start, end, Group(value[start:end].strip(), (), start, swappable=True)))
+            continue
+        code = _whole(module, book.plain)
+        if code is None and not explicit:
+            continue  # «+» без «см» — сменный модуль, только если код модуля есть в справочнике
+        found.append((start, end, Group(value[start:end].strip(), (code,) if code else (), start, swappable=True)))
+    return found
+
+
 def groups(raw: str | None, book: Codebook) -> list[Group]:
     """Группы написания по порядку, каждая — с найденными кодами справочника."""
 
@@ -601,6 +680,9 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
                 taken[i] = True
             found.append(Group(match.group(0), (code,), match.start()))
     masked = "".join(" " if t else ch for ch, t in zip(value, taken))
+    for start, end, group in _swappable(value, masked, book):
+        found.append(group)
+        masked = masked[:start] + " " * (end - start) + masked[end:]
     plain = book.plain
     previous: str | None = None
     for match in re.finditer(r"[^-\s,;.]+", masked):
@@ -611,7 +693,8 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
             glued = (previous or "") + token  # «СЕ 307» — название, разорванное пробелом
             after_name = bool(found) and found[-1].text == previous and not found[-1].codes and previous in book.names
             previous = token
-            if token in book.names or (after_name and glued in book.names):  # «АТОМ», «НЕВА», «CE307» — название
+            if token in book.names or (after_name and glued in book.names) or _model_word(token, book) \
+                    or _protocol_word(token, book):  # «АТОМ», «CE307» — название, «SPDS» — протокол
                 found.append(Group(token, (), match.start()))
                 continue
             prefix = _name_prefix(token, book)
@@ -629,7 +712,7 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
     # Одиночная буква — код, только если перед ней уже есть расшифрованная группа или сразу за ней идёт
     # расшифрованная: «С» в «МИР С-04» — часть названия, а не CAN; «R» в «…-5(10)-R-Q-D» — RS-485;
     # «С» в «НАРТИС-Р1-С-1010-…» — сплит (следом класс точности 1010).
-    decoded = [bool(g.codes) for g in found]
+    decoded = [bool(g.codes) and not g.swappable for g in found]
     for index, group in enumerate(found):
         following = index + 1 < len(found) and decoded[index + 1]
         if len(group.text) == 1 and group.codes and not any(decoded[:index]) and not following:
@@ -662,6 +745,7 @@ class InterfaceHit:
     note: str = ""
     extra: str = ""  # «mod (PLC+RF)» — дописывается к подписи после « + »
     module: bool = False  # код модуля связи (последняя группа), раздел 190
+    review: str = ""  # почему по этому коду решение за аналитиком (сменный модуль без записи, раздел 192)
     # код интерфейса вне первой серии (раздел 191): сам в подпись не идёт — на согласование, кроме записей аналитика
     stray: bool = False
     group: str = ""  # группа написания, где найден код («G/5P2» для кода «G/5»)
@@ -716,10 +800,12 @@ def module_hits(all_groups: list[Group], book: Codebook) -> list[InterfaceHit]:
 def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
     """Коды интерфейса написания: первая серия групп с кодами интерфейса + каналы «нет символа …»."""
 
-    all_groups = groups(raw, book)
+    every = groups(raw, book)
+    all_groups = [g for g in every if not g.swappable]
+    swaps = [_swap_hit(g) for g in every if g.swappable]
     modules = module_hits(all_groups, book)
     if modules:
-        return modules
+        return modules + swaps
     hits: list[InterfaceHit] = []
     started = finished = False
     for group in all_groups:
@@ -763,7 +849,26 @@ def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
                 hits.append(InterfaceHit(
                     f"нет {code.code}", None, code.absence, False, f"нет символа {code.code} — {code.meaning}"
                 ))
-    return hits
+    return hits + swaps
+
+
+def _swap_hit(group: Group) -> InterfaceHit:
+    """Сменный модуль → «mod (каналы)» к подписи (раздел 192); канал модуля — из записи справочника."""
+
+    module = re.sub(r"^.*?(?=PLC|[A-Z]{2}\d{2}$)", "", re.sub(r"[^A-Z0-9]", "", group.text))
+    if not group.codes:
+        if module.startswith("PLC"):
+            return InterfaceHit(group.text, None, (), False, f"{group.text} — сменный модуль PLC+RF", "mod (PLC+RF)", group=group.text)
+        return InterfaceHit(
+            group.text, None, (), False, f"{group.text} — сменный модуль {module}", "mod", group=group.text,
+            review=f"сменный модуль «{module}» («{group.text}») не расшифрован — внесите код {module} с каналом в "
+                   "«Расшифровку кодов» (например «" + module + " — GSM»)",
+        )
+    code = group.codes[0]
+    extra = code.extra or ("mod (" + "+".join(code.channels) + ")" if code.channels else "mod")
+    note = f"{group.text} — сменный модуль: {code.code} — {code.meaning}"
+    review = "" if code.channels or code.extra else f"сменный модуль {code.code}: в справочнике канал не назван («{code.meaning}»)"
+    return InterfaceHit(group.text, code, (), False, note, extra, group=group.text, review=review)
 
 
 # ── Исполнение и тип ПУ написания (раздел 145) ───────────────────────────────────────────────
