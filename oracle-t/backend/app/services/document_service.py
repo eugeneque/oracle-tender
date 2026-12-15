@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.base import DocumentRef
-from app.adapters.eis_documents import EisUnavailableError, fetch_eis_documents, normalize_eis_number
+from app.adapters.eis_documents import EisUnavailableError, eis_number_of, fetch_eis_documents
 from app.adapters.http_utils import DEFAULT_USER_AGENT, resolve_verify
 from app.adapters.registry import get_adapter
 from app.core.config import get_settings
@@ -117,6 +117,7 @@ def _download_bytes(url: str, attempts: int | None = None) -> bytes:
 
 
 _HTML_START = (b"<!doctype html", b"<html", b"<head")
+_HTML_TAGS = (b"<html", b"<script", b"<body", b"<!doctype html", b"<meta ")
 
 LOGIN_PAGE_ERROR = (
     "Вместо файла площадка вернула веб-страницу — обычно это требование войти в личный "
@@ -132,7 +133,15 @@ def is_html_stub(content: bytes, file_type: str | None) -> bool:
     if (file_type or "").lower() in {".html", ".htm"}:
         return False
     head = content[:512].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
-    return head.startswith(_HTML_START)
+    if head.startswith(_HTML_START):
+        return True
+    # Страница без пролога: «Подождите, идёт формирование архива…» Росэлторга начинается с
+    # `<script>` после пробелов (слепок 15.12.2026) и лежала как «битый ZIP». Признак — разметка
+    # в начале файла, формат которого по содержимому не узнан (у настоящего документа есть
+    # сигнатура).
+    if sniff_extension(content) is None:
+        return any(tag in content[:2048].lower() for tag in _HTML_TAGS)
+    return False
 
 
 def _process_document(doc: TenderDocument, tender_dir: Path, attempts: int | None = None) -> None:
@@ -199,8 +208,18 @@ def reextract_stale_documents(db: Session, tender: Tender) -> int:
         file_path = get_storage_root() / (doc.storage_path or "")
         if not file_path.is_file():
             continue  # файл удалён из хранилища — оставляем текст, который уже есть
+        content = file_path.read_bytes()
+        if is_html_stub(content, doc.file_type):
+            # Сохранённая до 15.12.2026 веб-страница под именем файла (раздел 195): теперь она
+            # узнаётся и без пролога `<html>` — и тогда за файлом идут в ЕИС.
+            doc.parse_status = ParseStatus.ERROR.value
+            doc.parse_error = LOGIN_PAGE_ERROR
+            doc.extracted_text = None
+            doc.extraction_version = EXTRACTION_VERSION
+            updated += 1
+            continue
         try:
-            text = extract_text(doc.file_type, file_path.read_bytes())
+            text = extract_text(doc.file_type, content)
         except Exception as exc:  # noqa: BLE001 - один документ не должен ронять анализ тендера
             logger.warning(f"Переразбор документа «{doc.file_name}» не удался: {exc}")
             if not doc.extracted_text:
@@ -343,6 +362,7 @@ def sync_tender_documents_with_status(
         return [], reason
 
     results, errors = _store_new_documents(db, tender, doc_refs, set())
+    results += _eis_instead_of_gated(db, tender, results)
     _mark_checked(db, tender, None)
     log_action(
         db,
@@ -385,7 +405,7 @@ def list_document_refs(tender: Tender) -> list[DocumentRef]:
     if refs:
         return refs
 
-    number = normalize_eis_number(tender.external_id) or normalize_eis_number(tender.registry_number)
+    number = eis_number_of(tender.external_id, tender.registry_number, tender.source_url)
     eis_backed = adapter is not None and adapter.source_key in _EIS_BACKED_ADAPTERS
     if number and not eis_backed and not isinstance(error, EisUnavailableError):
         try:
@@ -397,6 +417,45 @@ def list_document_refs(tender: Tender) -> list[DocumentRef]:
     if error is not None:
         raise error
     return refs
+
+
+def _gated(doc: TenderDocument) -> bool:
+    """Файл площадки закрыт входом: вместо файла — страница «войдите» или ответ 401/403."""
+
+    if doc.parse_status != ParseStatus.ERROR.value or doc.extracted_text:
+        return False
+    error = doc.parse_error or ""
+    return error == LOGIN_PAGE_ERROR or (
+        error.startswith(DOWNLOAD_ERROR_PREFIX) and bool(re.search(r"\b40[13]\b", error))
+    )
+
+
+def _eis_instead_of_gated(
+    db: Session, tender: Tender, documents: list[TenderDocument]
+) -> list[TenderDocument]:
+    """Все файлы площадки закрыты входом, а у закупки есть номер ЕИС — тот же комплект из ЕИС
+    (15.12.2026, раздел 195). Корпоративные секции Росэлторга отдают вместо файлов «У вашей
+    организации нет доступа к данной процедуре» и «Просмотр доступен только авторизованным»
+    (32616503162, 32616674240), ТЭК-Торг — 403: раньше закупка так и оставалась с одними
+    ошибками, хотя по закону та же документация лежит в ЕИС.
+
+    Файлы площадки не удаляются: человек видит, что на площадке они закрыты, и может скачать
+    их там под своей учёткой."""
+
+    if not documents or not all(_gated(doc) for doc in documents):
+        return []
+    if any("zakupki.gov.ru" in (doc.source_url or "") for doc in documents):
+        return []
+    number = eis_number_of(tender.external_id, tender.registry_number, tender.source_url)
+    if number is None:
+        return []
+    try:
+        refs = fetch_eis_documents(number)
+    except Exception as exc:  # noqa: BLE001 - остаются файлы площадки с их причиной
+        logger.warning(f"Файлы закупки {number} закрыты на площадке, а из ЕИС не получены: {exc}")
+        return []
+    added, _ = _store_new_documents(db, tender, refs, {doc.source_url for doc in documents})
+    return added
 
 
 def _failure_text(exc: Exception) -> str:
@@ -533,6 +592,7 @@ def refresh_tender_documents(db: Session, tender: Tender, *, force: bool = False
         refs = []
     if refs:
         added, _ = _store_new_documents(db, tender, refs, {doc.source_url for doc in existing})
+    added += _eis_instead_of_gated(db, tender, existing + added)
 
     _mark_checked(db, tender, error)
     if added or retried:

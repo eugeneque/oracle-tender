@@ -51,6 +51,18 @@ def _migrated_test_database() -> None:
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], cwd=BACKEND_DIR, check=True)
 
 
+@pytest.fixture(autouse=True)
+def _no_eis_file_list_mirrors(monkeypatch):
+    """Перечень файлов ЕИС с 15.12.2026 сначала спрашивается у Госплана и Тендерплана
+    (`eis_file_list`, раздел 195) — живые сервисы, тестам они не нужны: без подмены тест
+    адаптера ЕИС ходил бы в сеть и упирался в лимит бесплатного контура. Тесты зеркал
+    вызывают их разбор напрямую."""
+
+    from app.adapters import eis_file_list
+
+    monkeypatch.setattr(eis_file_list, "mirror_sources", lambda: [])
+
+
 @pytest.fixture()
 def client():
     from fastapi.testclient import TestClient

@@ -22,7 +22,7 @@ import httpx
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
-from app.adapters.eis_documents import fetch_eis_documents
+from app.adapters.eis_documents import eis_number_of, fetch_eis_documents
 from app.adapters.base import (
     DocumentRef,
     PollError,
@@ -102,11 +102,14 @@ def _price(card) -> str | None:
     return element_text(aside.select_one("div.mb-6"))
 
 
-def _document_client() -> httpx.Client:
+def _document_client(url: str = BASE_URL) -> httpx.Client:
+    # Сертификат — по адресу запроса, а не по Фабриканту: карточка закупки 44-ФЗ у него — ссылка
+    # на поиск ЕИС, а ЕИС подписан государственным CA (слепок 15.12.2026: «self-signed
+    # certificate in certificate chain» у 339027-1).
     return httpx.Client(
         headers={"User-Agent": DEFAULT_USER_AGENT},
         timeout=40.0,
-        verify=resolve_verify(BASE_URL),
+        verify=resolve_verify(url),
         follow_redirects=True,
     )
 
@@ -318,20 +321,26 @@ class FabrikantAdapter(SourceAdapter):
         """
 
         card_url = source_url or self.get_tender_details(external_id).source_url
+        eis_number = eis_number_of(external_id, None, card_url)
+        if "zakupki.gov.ru" in card_url:
+            # Закупка 44-ФЗ, у которой Фабрикант — только витрина: документы — в ЕИС.
+            if not eis_number:
+                raise RuntimeError(f"в ссылке на ЕИС нет реестрового номера закупки: {card_url}")
+            return fetch_eis_documents(eis_number)
 
         card = fetch_with_retry(
-            _document_client(), "GET", card_url, headers={"Accept": "text/html"}
+            _document_client(card_url), "GET", card_url, headers={"Accept": "text/html"}
         )
         card.raise_for_status()
 
         documentation_url = _find_documentation_url(card.text)
         if documentation_url is None:
             # Раздела документации на карточке нет — пробуем ЕИС по реестровому номеру.
-            return fetch_eis_documents(external_id)
+            return fetch_eis_documents(eis_number or external_id)
 
         listing = fetch_with_retry(
-            _document_client(), "GET", documentation_url, headers={"Accept": "text/html"}
+            _document_client(documentation_url), "GET", documentation_url, headers={"Accept": "text/html"}
         )
         listing.raise_for_status()
         documents = _parse_documentation_page(listing.text)
-        return documents or fetch_eis_documents(external_id)
+        return documents or fetch_eis_documents(eis_number or external_id)

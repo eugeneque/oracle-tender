@@ -33,7 +33,9 @@ from app.core.config import get_settings
 #       текста (см. `extract_docx_text`).
 #   4 — ODT/ODS (OpenDocument), сканы-картинки (OCR), RAR без bsdtar — через 7z/unrar/unar,
 #       таблица docx, на которой спотыкается python-docx, — по XML (15.12.2026, раздел 194).
-EXTRACTION_VERSION = 4
+#   5 — формат по содержимому, а не по имени (RTF под «.doc», ZIP под «.rar»), частично
+#       распакованный RAR не теряется целиком (15.12.2026, раздел 195).
+EXTRACTION_VERSION = 5
 
 # Предел на распаковку архива: защита от zip-бомбы и просто от гигантских комплектов
 # документации, которые незачем разбирать целиком. Считается на всё дерево архива сразу, а не
@@ -87,7 +89,7 @@ def _member_text(name: str, content: bytes, budget: _ArchiveBudget) -> str | Non
     """Текст одного элемента архива. Вложенный архив разворачивается тем же бюджетом, на
     уровень глубже."""
 
-    extension = _extension_of(name)
+    extension = real_extension(_extension_of(name), content)
     if extension in _ARCHIVE_EXTENSIONS:
         if budget.depth_left <= 0:
             return None
@@ -470,32 +472,57 @@ RAR_TOOL_MISSING = (
 )
 
 
-def _unpack_rar(archive_path, target) -> None:  # type: ignore[no-untyped-def]
-    """Распаковывает RAR первым подходящим инструментом из `_RAR_TOOLS`. Ни одного нет —
-    исключение с подсказкой, что поставить: молчаливый пустой текст недостоверен."""
+def _unpack_rar(archive_path, target) -> list[str]:  # type: ignore[no-untyped-def]
+    """Распаковывает RAR в `target` первым инструментом из `_RAR_TOOLS`, который справился
+    целиком. Возвращает жалобы инструментов, если распаковать удалось только часть.
+
+    Частичная распаковка (15.12.2026, раздел 195): старый libarchive (bsdtar на сервере)
+    спотыкается на части RAR5 — «Too small block encountered … Invalid or incomplete
+    multivolume» на одном файле — и выходит с ошибкой, хотя остальные файлы уже распаковал.
+    Раньше архив считался нераспакованным целиком, и закупка теряла всю документацию из-за
+    одного файла. Теперь берётся лучший результат, а жалоба дописывается к тексту.
+
+    Ни одного инструмента нет — исключение с подсказкой, что поставить: молчаливый пустой
+    текст недостоверен."""
 
     import shutil
     import subprocess
 
     failures: list[str] = []
-    for tool, arguments in _RAR_TOOLS:
+    best = None
+    best_count = 0
+    for index, (tool, arguments) in enumerate(_RAR_TOOLS):
         binary = shutil.which(tool)
         if binary is None:
             continue
-        for leftover in list(target.iterdir()):
-            shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
-        command = [binary, *(arg.format(archive=archive_path, target=target) for arg in arguments)]
+        attempt = target.parent / f"{target.name}.{index}"
+        attempt.mkdir()
+        command = [binary, *(arg.format(archive=archive_path, target=attempt) for arg in arguments)]
         try:
             result = subprocess.run(command, capture_output=True, timeout=120)
         except subprocess.TimeoutExpired:
             failures.append(f"{tool}: не уложился в 120 с")
             continue
-        if result.returncode == 0 and any(path.is_file() for path in target.rglob("*")):
-            return
-        failures.append(f"{tool}: {result.stderr.decode('utf-8', 'replace').strip()[:200]}")
+        files = sum(1 for path in attempt.rglob("*") if path.is_file())
+        if result.returncode == 0 and files:
+            _move_unpacked(attempt, target)
+            return []
+        failures.append(f"{tool}: {result.stderr.decode('utf-8', 'replace').strip()[:200] or 'архив пуст'}")
+        if files > best_count:
+            best, best_count = attempt, files
+    if best is not None:
+        _move_unpacked(best, target)
+        return failures
     if not failures:
         raise ValueError(RAR_TOOL_MISSING)
     raise ValueError("Не удалось распаковать RAR: " + "; ".join(failures))
+
+
+def _move_unpacked(source, target) -> None:  # type: ignore[no-untyped-def]
+    import shutil
+
+    shutil.rmtree(target, ignore_errors=True)
+    source.rename(target)
 
 
 def extract_rar_text(content: bytes, budget: _ArchiveBudget | None = None) -> str | None:
@@ -514,7 +541,7 @@ def extract_rar_text(content: bytes, budget: _ArchiveBudget | None = None) -> st
         archive_path.write_bytes(content)
         target = Path(directory) / "unpacked"
         target.mkdir()
-        _unpack_rar(archive_path, target)
+        failures = _unpack_rar(archive_path, target)
 
         paths = {
             str(path.relative_to(target)): path
@@ -539,6 +566,8 @@ def extract_rar_text(content: bytes, budget: _ArchiveBudget | None = None) -> st
                 parts.append(f"=== {path.name} ===\n{member_text}")
 
     text = "\n\n".join(parts).strip()
+    if text and failures:
+        text += f"\n\n[Архив распакован не полностью: {failures[0]}]"
     return text or None
 
 
@@ -656,6 +685,19 @@ def archive_mimetype(content: bytes) -> str:
         return archive.read("mimetype").decode("ascii", "replace").strip()
 
 
+def _ole_certain(content: bytes) -> bool:
+    """В OLE-контейнере есть поток Word или Excel — тип известен наверняка (`_refine_ole`
+    по умолчанию отвечает «.doc»: так и зашифрованный документ, и не офисный контейнер)."""
+
+    try:
+        import olefile
+
+        with olefile.OleFileIO(io.BytesIO(content)) as ole:
+            return any(ole.exists(name) for name in ("Workbook", "Book", "WordDocument"))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _refine_ole(content: bytes) -> str:
     """OLE-контейнер — это и .doc, и .xls; различаем по имени потока внутри."""
 
@@ -681,15 +723,30 @@ def extract_text(file_extension: str | None, content: bytes) -> str | None:
     нередко отдают файл по ссылке без расширения.
     """
 
-    extension = (file_extension or "").lower()
+    extension = real_extension((file_extension or "").lower(), content)
     extractor = _EXTRACTORS.get(extension)
+    return extractor(content) if extractor is not None else None
 
-    if extractor is None:
-        sniffed = sniff_extension(content)
-        if sniffed is None:
-            return None
-        extractor = _EXTRACTORS.get(sniffed)
-        if extractor is None:
-            return None
 
-    return extractor(content)
+# Форматы-ZIP: у них сигнатура общая, и «.zip» по содержимому — не повод не верить имени.
+_ZIP_FAMILY = frozenset({".zip", ".docx", ".xlsx", ".xlsm", ".odt", ".ods"})
+
+
+def real_extension(extension: str, content: bytes) -> str:
+    """Формат файла: по содержимому, если оно уверенно говорит другое, иначе — по имени.
+
+    15.12.2026 (раздел 195): площадки и заказчики сохраняют файлы под чужим расширением —
+    RTF и docx с именем «.doc» («не является документом Word 97-2003 (не OLE-контейнер)»),
+    ZIP с именем «.rar» или «.7z» («invalid header data») — и такой файл оставался без текста,
+    хотя прочитать его было чем."""
+
+    sniffed = sniff_extension(content)
+    if sniffed is None or sniffed == extension:
+        return extension or ""
+    if sniffed == ".zip" and extension in _ZIP_FAMILY:
+        return extension
+    if sniffed in (".doc", ".xls") and extension in (".doc", ".xls") and not _ole_certain(content):
+        return extension
+    if sniffed in _EXTRACTORS:
+        return sniffed
+    return extension or sniffed

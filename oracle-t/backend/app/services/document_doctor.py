@@ -39,9 +39,28 @@ def _eis_steps(number: str, source_url: str | None) -> None:
     from app.adapters.eis import EisAdapter, documents_tab_url, normalize_number, parse_document_links
     from app.adapters.http_utils import fetch_with_retry
 
+    from app.adapters.eis_file_list import FileListSkipped, mirror_sources
+
     adapter = EisAdapter()
     number = normalize_number(number)
-    _print(f"ЕИС, номер {number}:")
+    # Источники перечня по очереди, как в `EisAdapter.download_documents` (раздел 195).
+    for name, fetch in mirror_sources():
+        _print(f"{name}, номер {number}:")
+        try:
+            refs = fetch(number)
+        except FileListSkipped as exc:
+            _print(f"  пропущен: {exc}")
+            continue
+        except Exception as exc:  # noqa: BLE001 - печатаем и идём дальше
+            _print(f"  ! {type(exc).__name__}: {exc}")
+            continue
+        if refs is None:
+            _print("  закупки не знает")
+            continue
+        _print(f"  файлов: {len(refs)}")
+        for ref in refs:
+            _print(f"    {ref.file_name} — {ref.url}")
+    _print(f"Сайт ЕИС, номер {number}:")
     try:
         with adapter._client() as client:  # noqa: SLF001 - диагностика той же цепочки
             card = adapter._open_notice(client, number, source_url)  # noqa: SLF001

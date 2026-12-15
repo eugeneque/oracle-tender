@@ -40,6 +40,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -116,6 +117,47 @@ _EIS_223_URL = "https://zakupki.gov.ru/epz/order/notice/notice223/common-info.ht
 _CARD_URL = BASE_URL + "/app?tender={id}"
 
 _ID_PREFIX = "tp-"
+
+_BUNDLE_ARCHIVE = re.compile(r"openPartArchive\.php", re.IGNORECASE)
+
+
+def expired_tektorg_link(url: str, now: float | None = None) -> bool:
+    """Ссылка ТЭК-Торга на файл с истёкшим сроком (15.12.2026, раздел 195).
+
+    Тендерплан хранит ссылку `www.tektorg.ru/files-storage/…?token=…` со дня своего обхода, а
+    токен — base64 от «<срок в секундах UNIX>:<подпись>»: у РН61202373 срок 08.12.2026, и
+    15.12 все четыре файла ответили 403."""
+
+    from base64 import urlsafe_b64decode
+    from urllib.parse import parse_qs, urlparse
+
+    parsed = urlparse(url)
+    if not (parsed.hostname or "").endswith("tektorg.ru") or "files-storage" not in parsed.path:
+        return False
+    token = (parse_qs(parsed.query).get("token") or [""])[0]
+    try:
+        decoded = urlsafe_b64decode(token + "=" * (-len(token) % 4)).decode("ascii")
+        expires = int(decoded.split(":", 1)[0])
+    except (ValueError, UnicodeDecodeError):
+        return False
+    return expires <= (now if now is not None else time.time()) + 60
+
+
+def _tektorg_documents(number: str) -> list[DocumentRef]:
+    """Свежие ссылки на файлы с карточки ТЭК-Торга — вместо просроченных ссылок Тендерплана.
+    Не нашлось — пустой список: остаются ссылки Тендерплана, и причина отказа видна у файлов."""
+
+    if not number:
+        return []
+    from app.adapters.tektorg import TektorgAdapter
+
+    try:
+        adapter = TektorgAdapter()
+        card_url = adapter.find_card_url(number)
+        return adapter.download_documents(number, card_url) if card_url else []
+    except Exception as exc:  # noqa: BLE001 - запасной путь
+        logger.warning(f"Карточка ТЭК-Торга {number} для свежих ссылок на файлы не получена: {exc}")
+        return []
 
 
 class TenderplanNoTokenError(RuntimeError):
@@ -575,6 +617,31 @@ class TenderplanAdapter(SourceAdapter):
             raise ValueError(f"Тендерплан не отдал тендер {tp_id}")
         return TenderDetails(**summary.__dict__)
 
+    def eis_document_refs(self, number: str) -> list[DocumentRef] | None:
+        """Перечень файлов закупки ЕИС по реестровому номеру (раздел 195): поиск записи
+        Тендерплана с этим номером (`/api/search/tender`), затем её полная модель. `None` —
+        Тендерплан такой закупки не знает. Без токена — `TenderplanNoTokenError`."""
+
+        from app.adapters.eis_file_list import tenderplan_attachments, tenderplan_ids_for_number
+
+        self._ensure_token()
+        with self._client() as client:
+            found = self._request(client, "GET", "/api/search/tender", params={"number": number})
+            ids = tenderplan_ids_for_number(found, number)
+            if not ids:
+                return None
+            refs: list[DocumentRef] = []
+            seen: set[str] = set()
+            # У закупки бывает несколько записей (лоты одной процедуры, раздел 186) — файлы у них
+            # общие, но не обязательно все у каждой.
+            for tp_id in ids[:5]:
+                model = self._request(client, "GET", "/api/tenders/get", params={"id": tp_id})
+                for ref in tenderplan_attachments(model if isinstance(model, dict) else {}):
+                    if ref.url not in seen:
+                        seen.add(ref.url)
+                        refs.append(ref)
+        return refs
+
     def download_documents(
         self, external_id: str, source_url: str | None = None
     ) -> list[DocumentRef]:
@@ -584,11 +651,16 @@ class TenderplanAdapter(SourceAdapter):
 
             return EisAdapter().download_documents(external_id, source_url)
 
-        refs: list[DocumentRef] = []
-        for attachment in self._full_model(tp_id).get("attachments") or []:
-            url = attachment.get("href")
-            name = attachment.get("realName") or attachment.get("displayName")
-            if not url or not name:
-                continue
-            refs.append(DocumentRef(file_name=name, url=url))
-        return refs
+        from app.adapters.eis_file_list import tenderplan_attachments
+
+        model = self._full_model(tp_id)
+        refs = tenderplan_attachments(model)
+        if any(expired_tektorg_link(ref.url) for ref in refs):
+            fresh = _tektorg_documents(str(model.get("number") or "").strip())
+            if fresh:
+                return fresh
+        # «Все документы одним архивом» Росэлторга (`openPartArchive.php`) — не файл, а страница
+        # «Подождите, идёт формирование архива…» с JavaScript (слепок 15.12.2026, RH14122600025):
+        # тот же комплект, что и отдельные файлы рядом, только недоступный без браузера.
+        singles = [ref for ref in refs if not _BUNDLE_ARCHIVE.search(ref.url)]
+        return singles or refs

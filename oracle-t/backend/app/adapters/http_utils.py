@@ -70,6 +70,109 @@ def _context_with_extra_ca(extra_cert_path: Path) -> ssl.SSLContext:
     return context
 
 
+# Хосты, сервер которых не присылает промежуточный сертификат, а какой именно — заранее не
+# известно (15.12.2026, раздел 195): у etp.zakazrf.ru получение документов 1644 раза упало с
+# «unable to get local issuer certificate», у файлов etpgaz.gazprombank.ru — то же. Недостающее
+# звено берётся так же, как его берёт браузер: по ссылке «CA Issuers» (Authority Information
+# Access) из сертификата самого сервера. Проверка цепочки при этом полная: доверенными остаются
+# только системный список CA и государственный корень Минцифры (если сайт подписан им).
+_FETCH_ISSUER_HOSTS = ("zakazrf.ru", "gazprombank.ru")
+
+
+def _host_in(host: str, hosts) -> bool:
+    return any(host == h or host.endswith(f".{h}") for h in hosts)
+
+
+def _aia_issuer_urls(der: bytes) -> list[str]:
+    from cryptography import x509
+    from cryptography.x509.oid import AuthorityInformationAccessOID, ExtensionOID
+
+    try:
+        cert = x509.load_der_x509_certificate(der)
+        access = cert.extensions.get_extension_for_oid(ExtensionOID.AUTHORITY_INFORMATION_ACCESS).value
+    except Exception:  # noqa: BLE001 - нет расширения или сертификат не читается
+        return []
+    return [
+        str(item.access_location.value)
+        for item in access
+        if item.access_method == AuthorityInformationAccessOID.CA_ISSUERS
+        and str(item.access_location.value).lower().startswith("http")
+    ]
+
+
+def _issuer_pems(leaf_der: bytes, depth: int = 3) -> list[str]:
+    """Промежуточные сертификаты по цепочке ссылок «CA Issuers», начиная с сертификата сервера."""
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives.serialization import Encoding
+
+    pems: list[str] = []
+    der = leaf_der
+    for _ in range(depth):
+        urls = _aia_issuer_urls(der)
+        if not urls:
+            break
+        try:
+            response = httpx.get(
+                urls[0], timeout=15.0, follow_redirects=True, headers={"User-Agent": DEFAULT_USER_AGENT}
+            )
+            response.raise_for_status()
+            body = response.content
+            cert = (
+                x509.load_pem_x509_certificate(body) if body.lstrip().startswith(b"-----BEGIN")
+                else x509.load_der_x509_certificate(body)
+            )
+        except Exception as exc:  # noqa: BLE001 - без звена проверка просто не пройдёт, как раньше
+            logger.warning(f"Промежуточный сертификат по ссылке {urls[0]} не получен: {exc}")
+            break
+        pems.append(cert.public_bytes(Encoding.PEM).decode())
+        if cert.issuer == cert.subject:
+            break
+        der = cert.public_bytes(Encoding.DER)
+    return pems
+
+
+def _server_certificate(host: str, port: int = 443) -> bytes:
+    """Сертификат сервера — только чтобы прочитать из него ссылку на издателя; доверие к нему
+    решает обычная проверка цепочки при самом запросе."""
+
+    import socket
+
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=15.0) as sock:
+        with context.wrap_socket(sock, server_hostname=host) as tls:
+            return tls.getpeercert(binary_form=True) or b""
+
+
+_ISSUER_CONTEXTS: dict[tuple[str, int], ssl.SSLContext] = {}
+
+
+def _context_with_issuers(host: str, port: int = 443) -> ssl.SSLContext:
+    """Системный список CA + государственный корень + промежуточные звенья сервера по AIA.
+    Запоминается на процесс (звено меняется вместе с сертификатом сервера — раз в год), но
+    только если сервер ответил: недоступный в эту минуту сайт не должен остаться без звена до
+    перезапуска."""
+
+    cached = _ISSUER_CONTEXTS.get((host, port))
+    if cached is not None:
+        return cached
+    context = ssl.create_default_context()
+    if RUSSIAN_CA_BUNDLE.exists():
+        context.load_verify_locations(cafile=str(RUSSIAN_CA_BUNDLE))
+    try:
+        leaf = _server_certificate(host, port)
+    except Exception as exc:  # noqa: BLE001 - сервер недоступен — ошибку покажет сам запрос
+        logger.warning(f"Сертификат {host} не прочитан для поиска промежуточного: {exc}")
+        return context
+    pems = _issuer_pems(leaf)
+    if pems:
+        context.load_verify_locations(cadata="\n".join(pems))
+    _ISSUER_CONTEXTS[(host, port)] = context
+    return context
+
+
 def resolve_verify(url: str) -> str | bool | ssl.SSLContext:
     """Какой набор доверенных CA использовать для запроса к данному URL — по умолчанию
     стандартный системный список (`True`), для отдельных проблемных доменов — точечное
@@ -86,6 +189,9 @@ def resolve_verify(url: str) -> str | bool | ssl.SSLContext:
         )
         return True
 
+    if _host_in(host, _FETCH_ISSUER_HOSTS):
+        return _context_with_issuers(host)
+
     for suffix, cert_path in _MISSING_INTERMEDIATE_HOSTS.items():
         if host == suffix or host.endswith(f".{suffix}"):
             if cert_path.exists():
@@ -97,6 +203,34 @@ def resolve_verify(url: str) -> str | bool | ssl.SSLContext:
             return True
 
     return True
+
+
+class BrowserCheckError(RuntimeError):
+    """Сайт вместо страницы отдал «Проверку браузера» — Anubis: JavaScript решает задачу на
+    вычисление, и только потом сайт пускает к странице (ЕИС — с 11.12.2026, раздел 195).
+
+    Ответ при этом 200, и раньше такая страница разбиралась как обычная: «закупка не найдена
+    в выдаче ЕИС», «карточка не та», «документов нет». Проверку мы не обходим — это защита
+    сайта от автоматических посетителей; вызывающий код идёт к другому источнику тех же
+    данных, а человеку показывается настоящая причина."""
+
+
+_BROWSER_CHECK_MARKERS = (b'id="anubis_challenge"', b"/.within.website/x/cmd/anubis/")
+
+
+def is_browser_check(response: httpx.Response) -> bool:
+    if "html" not in (response.headers.get("content-type") or "").lower():
+        return False
+    head = response.content[:65536]
+    return any(marker in head for marker in _BROWSER_CHECK_MARKERS)
+
+
+def browser_check_text(url: str) -> str:
+    host = urlparse(str(url)).hostname or str(url)
+    return (
+        f"{host} закрыл страницу проверкой браузера (Anubis): программе страница недоступна, "
+        f"данные берутся из других источников"
+    )
 
 
 # Пауза перед повтором после HTTP 429, если сайт не назвал свою (Retry-After), и её потолок.
@@ -136,6 +270,9 @@ def fetch_with_retry(
                 raise httpx.HTTPStatusError(
                     f"HTTP {response.status_code}", request=response.request, response=response
                 )
+            if is_browser_check(response):
+                # Повтор не поможет: проверка встречает каждый запрос без решённой задачи.
+                raise BrowserCheckError(browser_check_text(response.request.url))
             return response
         except (httpx.HTTPError, httpx.HTTPStatusError) as exc:
             last_exc = exc

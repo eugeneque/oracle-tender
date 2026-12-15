@@ -265,6 +265,19 @@ class TektorgAdapter(SourceAdapter):
         outcome.tenders = list(seen.values())
         return outcome
 
+    def find_card_url(self, number: str) -> str | None:
+        """Адрес карточки процедуры по её номеру — первой страницей поиска площадки (15.12.2026,
+        раздел 195): нужен, когда ссылки на файлы пришли от Тендерплана и срок их токена истёк."""
+
+        errors: list[PollError] = []
+        for items, hrefs in self._search_pages(number):
+            for item in items:
+                summary = self._parse_item(item, hrefs, errors)
+                if summary is not None and summary.external_id == number:
+                    return summary.source_url
+            break
+        return None
+
     def get_tender_details(self, external_id: str) -> TenderDetails:
         outcome = self.list_new_tenders(since=None)
         for summary in outcome.tenders:

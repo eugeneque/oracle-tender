@@ -411,9 +411,9 @@ def test_unreachable_eis_is_not_retried_at_every_address(monkeypatch):
 
     monkeypatch.setattr(EisAdapter, "_client", _mock_client(handler))
     monkeypatch.setattr(http_utils.time, "sleep", lambda seconds: None)
-    with pytest.raises(httpx.TransportError):
+    with pytest.raises(eis_module.EisCardError, match="сайт ЕИС: timed out"):
         EisAdapter().download_documents(NUMBER)
-    assert all(f"regNumber={NUMBER}" in url for url in calls)
+    assert calls and all(f"regNumber={NUMBER}" in url for url in calls)
 
 
 def test_capture_records_bodies_redirects_and_hides_secrets(tmp_path):
@@ -439,4 +439,4 @@ def test_capture_records_bodies_redirects_and_hides_secrets(tmp_path):
     assert "set-cookie" not in {k.lower() for k in entry["headers"]}
     assert "32616702045" in (tmp_path / entry["body_file"]).read_text()
     # После выхода из записи httpx работает как обычно.
-    assert httpx.Client.send.__name__ == "send" and recorder.count == 1
+    assert httpx.Client.send.__name__ == "send" and recorder.counter == [1]

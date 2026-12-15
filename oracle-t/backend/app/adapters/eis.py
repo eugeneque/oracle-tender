@@ -343,21 +343,61 @@ class EisAdapter(SourceAdapter):
     def download_documents(
         self, external_id: str, source_url: str | None = None
     ) -> list[DocumentRef]:
-        """Реальный список документов извещения (раздел 5.2 ТЗ).
+        """Перечень файлов закупки ЕИС со ссылками на файловое хранилище ЕИС (раздел 5.2 ТЗ).
 
-        Карточка — первая открывшаяся из `_notice_urls`; вкладка «Документы» — по ссылке из
-        самой карточки (у 223-ФЗ в адресе вкладки `noticeInfoId`, которого в номере нет), а
-        если вкладки в вёрстке не нашлось — тот же адрес с `documents.html` вместо
-        `common-info.html`: у обеих редакций закона вкладки отличаются только именем страницы.
+        С 15.12.2026 (раздел 195) перечень берётся по очереди: Госплан → сайт ЕИС → Тендерплан.
+        Страницы ЕИС с 11.12.2026 закрыты проверкой браузера, а Госплан раздаёт те же извещения
+        ЕИС открытым API; сайт остаётся вторым — на случай, если проверку снимут или Госплан
+        ещё не выкачал свежую закупку. Файлы во всех случаях скачиваются из хранилища ЕИС.
 
-        Пустой список — только когда страница документов открылась и файлов на ней нет.
-        Всё остальное (карточка не та, не открылась, вкладки нет) — исключение с понятным
-        текстом: «документов нет» там, где их не удалось получить, — недостоверно, и человек
-        видел «приложите файл» у закупки, документация которой лежит в ЕИС (32616702045,
-        15.12.2026).
+        Пустой список — только если источник, знающий закупку, сказал «файлов нет». Не удалось
+        получить ни из одного — исключение с причинами по каждому источнику: «документов нет»
+        там, где их не удалось получить, — недостоверно (32616702045).
         """
 
+        from app.adapters.eis_file_list import FileListSkipped, mirror_sources
+
         number = normalize_number(external_id)
+        mirrors = mirror_sources()
+        site = ("сайт ЕИС", lambda n: self._site_documents(n, source_url))
+        sources = [*mirrors[:1], site, *mirrors[1:]]
+
+        problems: list[str] = []
+        not_found: list[str] = []
+        said_empty: list[str] = []
+        for name, fetch in sources:
+            try:
+                refs = fetch(number)
+            except FileListSkipped:
+                continue
+            except EisNotFoundError:
+                not_found.append(name)
+                continue
+            except Exception as exc:  # noqa: BLE001 - следующий источник
+                problems.append(f"{name}: {str(exc).strip() or type(exc).__name__}")
+                continue
+            if refs is None:
+                not_found.append(name)
+            elif refs:
+                return refs
+            else:
+                said_empty.append(name)
+
+        if said_empty:
+            return []
+        if not problems:
+            raise EisNotFoundError(f"Закупки {number} нет в ЕИС ({', '.join(not_found)})")
+        raise EisCardError(f"Перечень файлов закупки {number} не получен — " + "; ".join(problems))
+
+    def _site_documents(self, number: str, source_url: str | None) -> list[DocumentRef]:
+        """Перечень со страниц zakupki.gov.ru: карточка — первая открывшаяся из `_notice_urls`;
+        вкладка «Документы» — по ссылке из самой карточки (у 223-ФЗ в адресе вкладки
+        `noticeInfoId`, которого в номере нет), а если вкладки в вёрстке не нашлось — тот же
+        адрес с `documents.html` вместо `common-info.html`.
+
+        Пустой список — только когда страница документов открылась и файлов на ней нет; карточка
+        не та, не открылась, вкладки нет, проверка браузера — исключение с понятным текстом."""
+
         with self._client() as client:
             card = self._open_notice(client, number, source_url)
             documents_url = documents_tab_url(card.text, str(card.url))

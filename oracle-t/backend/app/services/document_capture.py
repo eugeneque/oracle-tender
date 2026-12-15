@@ -50,10 +50,13 @@ TENDER_ADAPTERS = (
 class _Recorder:
     """Записывает каждый ответ `httpx.Client.send` — со всеми перенаправлениями."""
 
-    def __init__(self, directory: Path, budget: list[int]) -> None:
+    def __init__(self, directory: Path, budget: list[int], counter: list[int] | None = None) -> None:
         self.directory = directory
         self.budget = budget
-        self.count = 0
+        # Счётчик общий у всех шагов одной закупки: свой у каждого шага начинал с 001 и
+        # затирал тела ответов прошлых шагов (слепок 15.12.2026 — у «roseltorg» в 001.body
+        # оказалась страница ЕИС из следующего шага).
+        self.counter = counter if counter is not None else [0]
         self.index: list[dict] = []
 
     def _headers(self, headers: httpx.Headers) -> dict[str, str]:
@@ -61,8 +64,8 @@ class _Recorder:
 
     def record(self, request: httpx.Request, response: httpx.Response | None, error: Exception | None,
                elapsed: float, streamed: bool) -> None:
-        self.count += 1
-        name = f"{self.count:03d}"
+        self.counter[0] += 1
+        name = f"{self.counter[0]:03d}"
         entry: dict = {
             "n": name,
             "method": request.method,
@@ -222,8 +225,10 @@ def _capture_tender(db, tender: Tender | None, number: str, directory: Path, bud
     else:
         subject = None
 
+    counter = [0]
+
     def step(name: str, action):  # type: ignore[no-untyped-def]
-        recorder = _Recorder(directory, budget)
+        recorder = _Recorder(directory, budget, counter)
         started = time.monotonic()
         result: dict = {"step": name}
         with _recording(recorder):
@@ -249,6 +254,11 @@ def _capture_tender(db, tender: Tender | None, number: str, directory: Path, bud
         normalize_eis_number(subject.external_id) or normalize_eis_number(subject.registry_number) if subject else None
     )
     if eis_number:
+        from app.adapters.eis_file_list import gosplan_refs
+
+        step("gosplan_refs", lambda: [
+            {"file_name": r.file_name, "url": r.url} for r in (gosplan_refs(normalize_number(eis_number)) or [])
+        ])
         step("eis_search", lambda: EisAdapter().get_tender_details(normalize_number(eis_number)).source_url)
         eis_refs = step("eis_download_documents", lambda: [
             {"file_name": r.file_name, "url": r.url}

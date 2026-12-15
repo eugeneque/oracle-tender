@@ -472,6 +472,11 @@ step_preflight() {
       dnf) soft "распаковка RAR: bsdtar" dnf_install bsdtar ;;
     esac
   fi
+  # unar — второй распаковщик RAR: старый libarchive спотыкается на части RAR5 («Too small block
+  # encountered», 15.12.2026, раздел 195), а unar их читает. Пакет из universe, необязательный.
+  if [ "$UPDATE" = 1 ] && [ "$MODE" = "server" ] && [ "$PKG" = apt ] && ! have unar && ! have 7z && ! have unrar; then
+    soft "распаковка RAR5: unar" apt_install unar
+  fi
   step_end
 }
 
@@ -550,6 +555,7 @@ step_packages() {
       # система работает (см. oracle-t/README.md, Этап 3).
       soft "OCR: tesseract с русским и английским" apt_install tesseract-ocr tesseract-ocr-rus tesseract-ocr-eng
       soft "распаковка RAR: bsdtar" apt_install libarchive-tools
+      soft "распаковка RAR5: unar" apt_install unar
       [ "$MODE" = "server" ] && task "nginx" apt_install nginx
       ensure_node
       ;;

@@ -64,6 +64,21 @@ def normalize_eis_number(external_id: str | None) -> str | None:
     return candidate if _EIS_NUMBER.match(candidate) else None
 
 
+_NUMBER_IN_URL = re.compile(r"zakupki\.gov\.ru/.*[?&](?:regNumber|searchString)=(\d{19}|\d{11})(?!\d)", re.IGNORECASE)
+
+
+def eis_number_of(external_id: str | None, registry_number: str | None = None, source_url: str | None = None) -> str | None:
+    """Реестровый номер ЕИС записи: из идентификатора площадки, реестрового номера или ссылки
+    на ЕИС (15.12.2026, раздел 195: Фабрикант по закупкам 44-ФЗ ведёт ссылкой на поиск ЕИС
+    `…?searchString=0361200015026005841`, а идентификатор записи свой — `339027-1`)."""
+
+    number = normalize_eis_number(external_id) or normalize_eis_number(registry_number)
+    if number:
+        return number
+    match = _NUMBER_IN_URL.search(source_url or "")
+    return match.group(1) if match else None
+
+
 def fetch_eis_documents(external_id: str | None) -> list[DocumentRef]:
     """Документы закупки из ЕИС. Пустой список — если номер не реестровый или в ЕИС нет
     карточки с таким номером: это запасной путь, и «не нашлось» не должно выглядеть как

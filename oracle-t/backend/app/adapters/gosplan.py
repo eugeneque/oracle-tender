@@ -20,12 +20,15 @@
 **История** (09.12.2026, раздел 176): `list_history` — по месяцам `published_after`/`published_before`,
 опрос сам вызывает её, пока период `history_target()` не покрыт (`sources.history_from`).
 
-**Документы.** Госплан отдаёт только реквизиты извещения, файлов у него нет. Реестровый
-номер тот же, что в ЕИС, поэтому карточка и документы берутся адаптером ЕИС.
+**Документы.** Файлов Госплан не хранит, но в извещении есть их перечень со ссылками на
+файловое хранилище ЕИС (`document_refs`). С 15.12.2026 это первый источник перечня для всех
+закупок ЕИС (`eis_file_list`, раздел 195): HTML-страницы zakupki.gov.ru закрыты проверкой
+браузера, а хранилище файлов — нет.
 """
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
@@ -93,6 +96,11 @@ _PURCHASE_TYPES = {
 
 _MSK = ZoneInfo("Europe/Moscow")
 
+# Темп общий у всех экземпляров адаптера в процессе: перечни документов (раздел 195) просит
+# свой экземпляр на каждую закупку, а лимит бесплатного контура — на адрес сервера целиком.
+_PACE_LOCK = threading.Lock()
+_LAST_REQUEST_AT = [0.0]
+
 _EIS_SEARCH_URL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString={number}"
 _EIS_223_URL = "https://zakupki.gov.ru/epz/order/notice/notice223/common-info.html?regNumber={number}"
 
@@ -139,7 +147,22 @@ class GosplanAdapter(SourceAdapter):
         self.classifiers = classifiers
         self.words = words
         self._sleep = sleep
-        self._last_request_at = 0.0
+
+    @classmethod
+    def with_stored_key(cls) -> "GosplanAdapter":
+        """Адаптер с ключом из «Доступов к площадкам» — для запросов вне опроса (перечень
+        документов): `get_adapter` создаёт адаптер без учёток. Нет ключа — бесплатный контур."""
+
+        adapter = cls()
+        try:
+            from app.db.session import SessionLocal
+            from app.services.credentials_service import get_credentials_for_source
+
+            with SessionLocal() as db:
+                adapter.use_credentials(get_credentials_for_source(db, "gosplan"))
+        except Exception:  # noqa: BLE001 - без ключа работает бесплатный контур
+            pass
+        return adapter
 
     def use_credentials(self, credentials) -> None:
         """Ключ платного тарифа — пароль первой активной учётки источника «Госплан»."""
@@ -165,10 +188,11 @@ class GosplanAdapter(SourceAdapter):
 
     def _throttle(self) -> None:
         interval = PAID_REQUEST_INTERVAL if self.api_key else FREE_REQUEST_INTERVAL
-        wait = self._last_request_at + interval - time.monotonic()
-        if wait > 0:
-            self._sleep(wait)
-        self._last_request_at = time.monotonic()
+        with _PACE_LOCK:
+            wait = _LAST_REQUEST_AT[0] + interval - time.monotonic()
+            if wait > 0:
+                self._sleep(wait)
+            _LAST_REQUEST_AT[0] = time.monotonic()
 
     def _get(self, client: httpx.Client, path: str, params: dict) -> list[dict]:
         self._throttle()
@@ -337,6 +361,36 @@ class GosplanAdapter(SourceAdapter):
         from app.adapters.eis import EisAdapter
 
         return EisAdapter().get_tender_details(external_id)
+
+    def _get_object(self, client: httpx.Client, path: str) -> dict | None:
+        """Один объект API; `None` — Госплан такого не знает (404)."""
+
+        self._throttle()
+        response = fetch_with_retry(client, "GET", path, backoff_base=15.0)
+        if response.status_code == 404:
+            return None
+        if response.status_code == 401:
+            raise ValueError("Госплан отклонил ключ API (401) — проверьте ключ в «Настройки → Доступы к площадкам»")
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError(f"Госплан вернул неожиданный ответ: {str(data)[:200]}")
+        return data
+
+    def document_refs(self, number: str) -> list[DocumentRef] | None:
+        """Перечень файлов закупки ЕИС со ссылками на хранилище ЕИС (раздел 195). `None` —
+        закупки в Госплане нет (новая, ещё не выкачана)."""
+
+        from app.adapters.eis_file_list import gosplan_223_attachments, gosplan_44_attachments
+
+        with self._client() as client:
+            if len(number) == 11:
+                data = self._get_object(client, f"/fz223/purchases/{number}")
+                # Без документов извещения (`docs`) Госплан знает закупку только по реестру —
+                # это «не знаю», а не «файлов нет».
+                return gosplan_223_attachments(data) if data and data.get("docs") else None
+            data = self._get_object(client, f"/fz44/purchases/{number}/notification")
+            return gosplan_44_attachments(data) if data and data.get("source") else None
 
     def download_documents(
         self, external_id: str, source_url: str | None = None
