@@ -414,3 +414,29 @@ def test_unreachable_eis_is_not_retried_at_every_address(monkeypatch):
     with pytest.raises(httpx.TransportError):
         EisAdapter().download_documents(NUMBER)
     assert all(f"regNumber={NUMBER}" in url for url in calls)
+
+
+def test_capture_records_bodies_redirects_and_hides_secrets(tmp_path):
+    """Слепок для разбора на стенде (`document_capture`): тело ответа и перенаправления
+    записываются, токен и cookie — нет."""
+
+    from app.services.document_capture import _Recorder, _recording
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/old":
+            return httpx.Response(302, headers={"location": "/new"})
+        return httpx.Response(200, text="<html>№ 32616702045</html>", headers={"set-cookie": "s=1"})
+
+    recorder = _Recorder(tmp_path, [10_000])
+    with _recording(recorder):
+        with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+            client.get("https://zakupki.gov.ru/old", headers={"Authorization": "Bearer secret-token"})
+
+    entry = recorder.index[0]
+    assert entry["status"] == 200 and entry["final_url"].endswith("/new")
+    assert entry["redirects"][0]["status"] == 302
+    assert "authorization" not in {k.lower() for k in entry["request_headers"]}
+    assert "set-cookie" not in {k.lower() for k in entry["headers"]}
+    assert "32616702045" in (tmp_path / entry["body_file"]).read_text()
+    # После выхода из записи httpx работает как обычно.
+    assert httpx.Client.send.__name__ == "send" and recorder.count == 1
