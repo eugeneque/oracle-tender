@@ -311,6 +311,9 @@ def decode_with_codebook(
         elif hit.review:
             explained.append(hit.note)
             reviews.append(hit.review)
+        elif hit.label:
+            parts.append(hit.label)  # «BPL03 — замена брака»: подпись аналитика как есть (раздел 193)
+            explained.append(hit.note)
         elif hit.channels or hit.extra:
             parts.extend(hit.channels)
             explained.append(hit.note)
@@ -358,7 +361,8 @@ def decode_with_codebook(
     suggested = with_extras(join_label(parts) if parts else None, extras)
     note = "по справочнику расшифровки кодов: " + "; ".join(explained)
     module = any(h.module for h in hits)
-    book_codes = tuple(dict.fromkeys(codes.normalize(h.code.code) for h in hits if h.code is not None and h.channels))
+    book_codes = tuple(dict.fromkeys(codes.normalize(h.code.code) for h in hits
+                                     if h.code is not None and (h.channels or h.label)))
     if reviews:
         return Decision(None, suggested, "; ".join(reviews), note, tuple(h.token for h in hits), module=module, book_codes=book_codes)
     return Decision(suggested or NO_INTERFACE, suggested, None, note, tuple(h.token for h in hits), module=module, book_codes=book_codes)

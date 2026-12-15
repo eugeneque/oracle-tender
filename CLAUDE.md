@@ -73,6 +73,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Сменный модуль в обозначении («+см.м2GS04», «GB04смPLCRF») — `code_decoder._swappable` → «Bluetooth + mod (GSM)»;
   строчные x/y в коде — заполнители цифр («Bx», «Gxxy»); «СЕ» + цифры — название, «SPDS» — протокол, «0PR1» — опечатка;
   раздел 192.
+- Код модуля связи с подписью без канала («BPL03 — замена брака») — интерфейс как записано (`Code.verbatim`, только в
+  `module_hits`); правка справочника, значение которой ничего не задаёт, — предупреждение в `effect`; раздел 193.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

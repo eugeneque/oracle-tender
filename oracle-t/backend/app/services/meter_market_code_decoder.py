@@ -111,6 +111,10 @@ class Code:
     # общего радиокода («Gn», «Fn» Меркурия) — канал зависит от номера. Такой код идёт на согласование с подсказкой
     # внести точный код («G4 — GSM»), а не даёт «RF».
     vague: str = ""
+    # Короткое значение без канала у кода вида «BPL03» — подпись интерфейса как есть («BPL03 — замена брака», аналитик
+    # 15.12.2026, раздел 193). Берётся только для кода модуля связи (`module_hits`): в других позициях такое значение
+    # чаще описывает исполнение.
+    verbatim: str = ""
 
     @property
     def interface(self) -> bool:
@@ -416,8 +420,14 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
             extra, pure = _mod_label(with_module.group("mod")), True
         design, design_text = _design_of(meaning)
         phase, phase_text = _phase_of(meaning)
+        verbatim = ""
+        label = meaning.strip()
+        if not (channels or ambiguous or extra or absence or design or phase) and len(label) <= 40 \
+                and not re.search(r"[;—–:]", label) and _MODULE_CODE.fullmatch(normalize(code.strip())) \
+                and len(re.findall(r"[A-Z]", normalize(code.strip()))) >= 2:  # «100A» — ток, не код модуля
+            verbatim = label
         book.codes.append(Code(code.strip(), meaning.strip(), pattern, channels, ambiguous, pure, absence,
-                               design, design_text, phase, phase_text, extra, vague))
+                               design, design_text, phase, phase_text, extra, vague, verbatim))
     # длинные коды раньше: «131RAL» раньше «131», «Z1B» раньше «Z»
     book.codes.sort(key=lambda c: -len(c.pattern.pattern))
     return book
@@ -746,6 +756,7 @@ class InterfaceHit:
     extra: str = ""  # «mod (PLC+RF)» — дописывается к подписи после « + »
     module: bool = False  # код модуля связи (последняя группа), раздел 190
     review: str = ""  # почему по этому коду решение за аналитиком (сменный модуль без записи, раздел 192)
+    label: str = ""  # подпись интерфейса дословно из записи кода модуля («замена брака», раздел 193)
     # код интерфейса вне первой серии (раздел 191): сам в подпись не идёт — на согласование, кроме записей аналитика
     stray: bool = False
     group: str = ""  # группа написания, где найден код («G/5P2» для кода «G/5»)
@@ -773,18 +784,21 @@ def module_hits(all_groups: list[Group], book: Codebook) -> list[InterfaceHit]:
     for group in all_groups:
         if group.codes:
             code = group.codes[-1]
-            if code.interface and (code.pure or len(group.codes) == 1) and _MODULE_CODE.fullmatch(normalize(code.code)):
+            if (code.interface or code.verbatim) and (code.pure or code.verbatim or len(group.codes) == 1) \
+                    and _MODULE_CODE.fullmatch(normalize(code.code)):
                 note = f"{code.code} — {code.meaning} (код модуля связи)"
-                hits.append(InterfaceHit(code.code, code, code.channels, code.ambiguous, note, code.extra, True))
+                hits.append(InterfaceHit(code.code, code, code.channels, code.ambiguous, note, code.extra, True,
+                                         label=code.verbatim))
             continue
         # «BPL03'изм.бл», «BRP05'изм.бл» — пометка поверителя сразу после кода модуля (95 тыс. поверок у CE208)
         marked = _MARKED_MODULE.match(group.text)
         if marked:
             codes = _read(marked.group(1), book.plain)
-            if len(codes) == 1 and codes[0].interface and _MODULE_CODE.fullmatch(normalize(codes[0].code)):
+            if len(codes) == 1 and (codes[0].interface or codes[0].verbatim) and _MODULE_CODE.fullmatch(normalize(codes[0].code)):
                 code = codes[0]
                 note = f"{group.text} — {code.code} ({code.meaning}), дальше пометка поверителя (код модуля связи)"
-                hits.append(InterfaceHit(group.text, code, code.channels, code.ambiguous, note, code.extra, True))
+                hits.append(InterfaceHit(group.text, code, code.channels, code.ambiguous, note, code.extra, True,
+                                         label=code.verbatim))
                 continue
         swappable = _SWAPPABLE_PLC_RF.fullmatch(re.sub(r"[^A-Z0-9]", "", group.text))
         if swappable:

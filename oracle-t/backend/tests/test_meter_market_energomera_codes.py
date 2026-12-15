@@ -152,6 +152,12 @@ def test_codes_entered_by_analyst_reach_devices_over_http(client, admin_token):
         with engine.begin() as conn:
             assert "P" in ownership.own_code_entries(conn, [t])[t]
 
+        # значение, которое ничего не задаёт, — предупреждение сразу (раздел 193)
+        silent = client.post(f"/meter-market/types/{t}/code-entries", json={"code": "QYUDVFZ", "meaning": "набор функций"},
+                             headers=headers)
+        assert silent.status_code == 200, silent.text
+        assert "не называет ни канал" in silent.json()["effect"]["warning"]
+
         # код, которого нет ни в одном обозначении, — не молча: предупреждение с подсказкой
         missing = client.post(f"/meter-market/types/{t}/code-entries", json={"code": "LR09", "meaning": "LoRaWAN"}, headers=headers)
         assert missing.status_code == 200, missing.text
@@ -195,3 +201,17 @@ def test_module_code_before_verifier_mark():
     for raw in ("CE208 C4.846.2.OPR1.QYUDVFZ BPL03'изм.бл", "CE208 C4.846.2.OPR1.QYUDVFZ BPL03 изм.бл"):
         verdict = _verdict(raw, "замена брака", extra=extra, own=frozenset({"BPL03"}))
         assert (verdict.label, verdict.review) == ("RF, PLC", None), raw
+
+
+def test_module_code_with_plain_label_is_taken_as_written():
+    """«BPL03 — замена брака» (аналитик на сервере, 15.12.2026, раздел 193): подпись — как записано, у всех написаний,
+    и с опечаткой поверителя «0PR1», и при привязке к чужой модификации («…BRP05» — «RF, PLC»)."""
+
+    for raw, mod in (("мод. СЕ208 C4.846.2.0PR1.QUDVFZ BPL03", "замена брака"),
+                     ("мод. CE208 C4.846.2.OPR1.QYUDVFZ BPL03", "RF, PLC"),
+                     ("CE208 C4.846.2.OPR1.QYUDVFZ BPL03'изм.бл", "замена брака")):
+        verdict = _verdict(raw, mod, extra=[("BPL03", "замена брака")], own=frozenset({"BPL03"}))
+        assert (verdict.label, verdict.review) == ("замена брака", None), raw
+    # у типа без записи «последняя группа — модуль связи» такое значение интерфейсом не становится
+    book = decoder.codebook([("BPL03", "замена брака"), ("O", "Интерфейс — оптопорт")])
+    assert iface.decode_with_codebook("X O BPL03", book, iface.CodeTable()) is None

@@ -701,6 +701,14 @@ def code_effect(db: Session, type_id: int, code: str | None, before: dict[int, t
             "интерфейс и исполнение по нему не определяются"
         )
         return result
+    if not (target.interface or target.design or target.phase or target.absence or (target.verbatim and book.module_group)):
+        # «BPL03 — замена брака» у типа без записи «последняя группа — модуль связи», «S — реле»: код найден, но его
+        # значение ничего не задаёт — об этом сразу, а не «изменилось 0» (раздел 193)
+        result["warning"] = (
+            f"Значение «{target.meaning}» не называет ни канал связи, ни исполнение, ни тип ПУ — интерфейс по коду "
+            "не определяется. Для интерфейса назовите канал: RS-485, GSM, NB-IoT, LoRaWAN, ZigBee, Bluetooth, PLC, RF, "
+            "Wi-Fi, Ethernet или «mod (…)»"
+        )
     rows = db.execute(
         text("SELECT v.id, v.raw, v.interface_source, v.interface_review FROM meter_market_variants v "
              "WHERE v.type_id = :t AND v.excluded_reason IS NULL"),
@@ -730,7 +738,7 @@ def code_effect(db: Session, type_id: int, code: str | None, before: dict[int, t
         slot[0] += 1
     result["kept"] = [{"reason": reason, "count": count, "example": example}
                       for count, example, reason in sorted(kept.values(), key=lambda v: -v[0])]
-    if result["found"] == 0:
+    if result["found"] == 0 and not result["warning"]:
         result["warning"] = (
             f"Код «{code.strip()}» не встретился ни в одном обозначении типа — проверьте написание "
             "(кириллица/латиница, «G(4)» или «G/4», лишний пробел) в «Проверке: как читаются обозначения»"
@@ -1086,6 +1094,8 @@ def code_preview(db: Session, type_id: int, raw: str | None = None, *, limit: in
         if code is not None:
             if code.channels:
                 roles.append("интерфейс: " + interface_rules.join_label(list(code.channels)))
+            elif code.verbatim and book.module_group:
+                roles.append(f"интерфейс: «{code.verbatim}» — как записано (код модуля связи)")
             elif code.vague:
                 roles.append(f"интерфейс: {code.vague} — внесите точные коды с каналом, иначе на согласование")
             elif code.ambiguous:
