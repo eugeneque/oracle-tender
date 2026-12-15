@@ -462,6 +462,16 @@ step_preflight() {
   elif [ "$MODE" != "docker" ]; then
     info "подходящий Python (3.$PY_MIN_MINOR+) не найден — поставлю на следующем шаге"
   fi
+
+  # Обновление системные пакеты не ставит, но без распаковщика RAR документация закупок,
+  # выложенная одним RAR, остаётся без текста (15.12.2026, раздел 194 ARCHITECTURE.md), —
+  # его доставляем и при обновлении, если на сервере его нет.
+  if [ "$UPDATE" = 1 ] && [ "$MODE" = "server" ] && ! have bsdtar && ! have 7z && ! have unrar; then
+    case "$PKG" in
+      apt) soft "распаковка RAR: bsdtar" apt_install libarchive-tools ;;
+      dnf) soft "распаковка RAR: bsdtar" dnf_install bsdtar ;;
+    esac
+  fi
   step_end
 }
 

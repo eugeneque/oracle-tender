@@ -84,6 +84,12 @@ def fetch_eis_documents(external_id: str | None) -> list[DocumentRef]:
     except httpx.HTTPError as exc:
         logger.warning(f"Документы закупки {number} не получены из ЕИС: {exc}")
         raise EisUnavailableError(f"ЕИС не ответил: {exc}") from exc
-    except Exception as exc:  # noqa: BLE001 - запасной путь: не нашлось — просто нет документов
+    except ValueError as exc:
+        # Запасной путь: закупки с таким номером в ЕИС нет — просто нет документов.
         logger.warning(f"Документы закупки {number} не найдены в ЕИС: {exc}")
         return []
+    except Exception as exc:  # noqa: BLE001 - карточка не та или вёрстка не узнана
+        # С 15.12.2026 не «документов нет»: карточка нашлась, а файлы с неё не получены —
+        # человек должен видеть причину, а не «приложите файл» (32616702045).
+        logger.warning(f"Документы закупки {number} не получены из ЕИС: {exc}")
+        raise EisUnavailableError(f"Документы не получены из ЕИС: {exc}") from exc

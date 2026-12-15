@@ -260,64 +260,198 @@ class EisAdapter(SourceAdapter):
         return outcome
 
     def get_tender_details(self, external_id: str) -> TenderDetails:
+        """Строка реестра закупки по её номеру — из выдачи поиска.
+
+        Берётся только карточка с тем же номером (15.12.2026). Раньше бралась первая карточка
+        выдачи: полнотекстовый поиск по номеру находит и чужие закупки, в тексте которых этот
+        номер упоминается (перепубликация, ссылка на прошлую процедуру), — и тогда закупка
+        получала чужие поля и чужие документы.
+        """
+
+        number = normalize_number(external_id)
         with self._client() as client:
             response = fetch_with_retry(
-                client, "GET", SEARCH_PATH, params=self._search_params(1, external_id)
+                client, "GET", SEARCH_PATH, params=self._search_params(1, number)
             )
             response.raise_for_status()
             soup = BeautifulSoup(response.text, "lxml")
-            card = soup.select_one(".search-registry-entry-block")
             errors: list[PollError] = []
-            summary = self._parse_card(card, errors) if card else None
-            if summary is None:
-                raise ValueError(f"Тендер {external_id} не найден в выдаче ЕИС")
-            return TenderDetails(**summary.__dict__, raw_html=str(card))
+            for card in soup.select(".search-registry-entry-block"):
+                summary = self._parse_card(card, errors)
+                if summary is not None and summary.external_id == number:
+                    return TenderDetails(**summary.__dict__, raw_html=str(card))
+        raise EisNotFoundError(f"Тендер {external_id} не найден в выдаче ЕИС")
+
+    def _notice_urls(self, number: str, source_url: str | None):
+        """Адреса карточки извещения в ЕИС — по очереди, пока одна не откроется (15.12.2026).
+
+        Поиск ЕИС — самая медленная и капризная часть сайта (полнотекстовый, отвечает по
+        полминуты и отваливается по таймауту), а карточка 223-ФЗ открывается прямо по
+        реестровому номеру — так её адрес строят Тендерплан и Госплан. Поэтому у 223-ФЗ поиск
+        последний. У 44-ФЗ раздел сайта зависит от способа закупки (`ea20`, `ok20`, `zk20`…),
+        а Тендерплан пишет в адрес всегда `ea20`, — там поиск первый, адрес по номеру — запасной.
+        """
+
+        known = source_url if source_url and "zakupki.gov.ru" in source_url and "common-info.html" in source_url else None
+        by_number = (
+            f"{BASE_URL}/epz/order/notice/notice223/common-info.html?regNumber={number}"
+            if len(number) == 11
+            else f"{BASE_URL}/epz/order/notice/ea20/view/common-info.html?regNumber={number}"
+        )
+        if len(number) == 11:
+            yield from dict.fromkeys(filter(None, (known, by_number)))
+            yield lambda: self.get_tender_details(number).source_url
+        else:
+            yield lambda: self.get_tender_details(number).source_url
+            yield from dict.fromkeys(filter(None, (known, by_number)))
+
+    def _open_notice(self, client: httpx.Client, number: str, source_url: str | None) -> httpx.Response:
+        """Первая из `_notice_urls` карточка, на которой действительно эта закупка."""
+
+        errors: list[Exception] = []
+        tried: set[str] = set()
+        for candidate in self._notice_urls(number, source_url):
+            try:
+                url = candidate() if callable(candidate) else candidate
+                if url in tried:
+                    continue
+                tried.add(url)
+                response = fetch_with_retry(client, "GET", url)
+                if response.status_code == 404:
+                    raise EisNotFoundError(f"ЕИС ответил 404 на {url}")
+                response.raise_for_status()
+            except httpx.TransportError:
+                # Сайт не отвечает вовсе (таймаут, сброс соединения): остальные адреса того же
+                # сайта ответят так же, а каждый — это ещё минута ожидания у открытой карточки.
+                raise
+            except (httpx.HTTPError, EisNotFoundError) as exc:
+                errors.append(exc)
+                continue
+            if is_notice_of(response.text, number):
+                return response
+            errors.append(EisCardError(f"по адресу {url} открылась страница без номера {number}"))
+
+        network = [exc for exc in errors if isinstance(exc, httpx.HTTPError)]
+        if network and len(network) == len(errors):
+            raise network[-1]
+        if all(isinstance(exc, EisNotFoundError) for exc in errors):
+            raise EisNotFoundError(f"Закупки {number} в ЕИС нет")
+        raise EisCardError(
+            f"Карточка закупки {number} в ЕИС не открылась: " + "; ".join(str(exc) for exc in errors)
+        )
 
     def download_documents(
         self, external_id: str, source_url: str | None = None
     ) -> list[DocumentRef]:
-        """Реальный список документов извещения (раздел 5.2 ТЗ). У 44-ФЗ и 223-ФЗ разный
-        адрес вкладки "Документы" (у 223-ФЗ дополнительно нужен `noticeGuid`, которого нет в
-        одном только номере закупки) — поэтому URL не собирается по шаблону, а берётся из
-        самой карточки тендера: обе разновидности используют одинаковый класс вкладок
-        (`a.tabsNav__item`), просто ищем среди них ссылку на `documents.html`."""
+        """Реальный список документов извещения (раздел 5.2 ТЗ).
 
-        details = self.get_tender_details(external_id)
+        Карточка — первая открывшаяся из `_notice_urls`; вкладка «Документы» — по ссылке из
+        самой карточки (у 223-ФЗ в адресе вкладки `noticeInfoId`, которого в номере нет), а
+        если вкладки в вёрстке не нашлось — тот же адрес с `documents.html` вместо
+        `common-info.html`: у обеих редакций закона вкладки отличаются только именем страницы.
 
+        Пустой список — только когда страница документов открылась и файлов на ней нет.
+        Всё остальное (карточка не та, не открылась, вкладки нет) — исключение с понятным
+        текстом: «документов нет» там, где их не удалось получить, — недостоверно, и человек
+        видел «приложите файл» у закупки, документация которой лежит в ЕИС (32616702045,
+        15.12.2026).
+        """
+
+        number = normalize_number(external_id)
         with self._client() as client:
-            detail_response = fetch_with_retry(client, "GET", details.source_url)
-            detail_response.raise_for_status()
-            detail_soup = BeautifulSoup(detail_response.text, "lxml")
-
-            documents_link = None
-            for tab in detail_soup.select("a.tabsNav__item"):
-                href = tab.get("href", "")
-                if "documents.html" in href:
-                    documents_link = href
-                    break
-            if documents_link is None:
-                return []
-
-            documents_url = urljoin(BASE_URL, documents_link)
+            card = self._open_notice(client, number, source_url)
+            documents_url = documents_tab_url(card.text, str(card.url))
+            if documents_url is None:
+                raise EisCardError(
+                    f"На карточке закупки {number} в ЕИС не найдена вкладка «Документы» ({card.url})"
+                )
             docs_response = fetch_with_retry(client, "GET", documents_url)
             docs_response.raise_for_status()
-            docs_soup = BeautifulSoup(docs_response.text, "lxml")
+            return parse_document_links(docs_response.text)
 
-            # 44-ФЗ и 223-ФЗ верстают карточку документа по-разному (у 223-ФЗ, например, имя
-            # файла лежит в `data-tooltip` с вложенным HTML, а не в атрибуте `title`, как у
-            # 44-ФЗ) — вместо двух разных наборов селекторов ищем по общему для обеих
-            # разновидностей признаку: прямая ссылка на скачивание файла всегда ведёт на
-            # `.../filestore/public/...`.
-            refs: list[DocumentRef] = []
-            for link in docs_soup.select("a[href*='filestore/public']"):
-                file_url = link.get("href", "")
-                if not file_url:
-                    continue
-                file_name = link.get("title")
-                if not file_name:
-                    tooltip_html = link.get("data-tooltip")
-                    if tooltip_html:
-                        file_name = element_text(BeautifulSoup(tooltip_html, "lxml"))
-                file_name = file_name or element_text(link) or "Документ"
-                refs.append(DocumentRef(file_name=file_name, url=urljoin(BASE_URL, file_url)))
-            return refs
+
+class EisNotFoundError(ValueError):
+    """Закупки с таким номером в ЕИС нет (или её ещё не видно в поиске) — не сбой сайта."""
+
+
+class EisCardError(RuntimeError):
+    """Карточка ЕИС открылась не та или не той вёрстки — документы не получены."""
+
+
+def normalize_number(external_id: str | None) -> str:
+    """Номер без пробелов и суффикса лота: `32110674684.lot1` → `32110674684`."""
+
+    from app.adapters.eis_documents import normalize_eis_number
+
+    raw = re.sub(r"\s+", "", external_id or "")
+    return normalize_eis_number(raw) or raw
+
+
+def is_notice_of(html: str, number: str) -> bool:
+    """На странице — эта закупка: её номер есть в видимом тексте, а не только в адресе ссылок
+    (страница ошибки ЕИС может повторять запрошенный адрес в разметке)."""
+
+    text = re.sub(r"\s+", "", BeautifulSoup(html, "lxml").get_text(" "))
+    return number in text
+
+
+def documents_tab_url(card_html: str, card_url: str) -> str | None:
+    """Адрес вкладки «Документы» карточки извещения: из ссылки вкладки, иначе — по адресу
+    самой карточки (`common-info.html` → `documents.html` с теми же параметрами)."""
+
+    soup = BeautifulSoup(card_html, "lxml")
+    for tab in soup.select("a.tabsNav__item, .tabsNav a"):
+        href = tab.get("href") or ""
+        if "documents.html" in href:
+            return urljoin(card_url, href)
+    for tab in soup.select("a[href]"):
+        href = tab.get("href") or ""
+        label = (element_text(tab) or "").lower()
+        if "documents.html" in href and "документ" in label:
+            return urljoin(card_url, href)
+    if "common-info.html" in card_url:
+        return card_url.replace("common-info.html", "documents.html")
+    return None
+
+
+# Ссылка на сам файл. У 44-ФЗ и 223-ФЗ она ведёт в файловое хранилище ЕИС
+# (`/44fz/filestore/public/…`, `/223/filestore/public/…`); у старых закупок 223-ФЗ — на
+# `/223/purchase/public/download/download.html?id=…`. Печатные формы и подписи (иконка
+# ключа рядом с файлом) — не файлы документации.
+_FILE_HREF = re.compile(r"filestore/public|/download/download\.html\?id=|/download/.*[?&](uid|id)=", re.IGNORECASE)
+_NOT_FILE_HREF = re.compile(r"printForm|signview|sign\.html|signature", re.IGNORECASE)
+
+
+def parse_document_links(html: str) -> list[DocumentRef]:
+    """Файлы со страницы «Документы» извещения ЕИС.
+
+    44-ФЗ и 223-ФЗ верстают карточку файла по-разному (у 223-ФЗ имя лежит в `data-tooltip`
+    с вложенным HTML, у 44-ФЗ — в `title`), поэтому ищем по общему признаку — прямой ссылке
+    на скачивание. Одна ссылка — один файл, даже если на странице она встречается дважды
+    (иконка и подпись).
+    """
+
+    soup = BeautifulSoup(html, "lxml")
+    refs: list[DocumentRef] = []
+    seen: set[str] = set()
+    for link in soup.select("a[href]"):
+        file_url = (link.get("href") or "").strip()
+        if not _FILE_HREF.search(file_url) or _NOT_FILE_HREF.search(file_url):
+            continue
+        url = urljoin(BASE_URL, file_url)
+        file_name = (link.get("title") or "").strip()
+        if not file_name:
+            tooltip_html = link.get("data-tooltip")
+            if tooltip_html:
+                file_name = element_text(BeautifulSoup(tooltip_html, "lxml")) or ""
+        file_name = file_name or element_text(link) or ""
+        if url in seen:
+            # Вторая ссылка на тот же файл может нести имя, которого не было у первой.
+            if file_name:
+                for index, ref in enumerate(refs):
+                    if ref.url == url and ref.file_name == "Документ":
+                        refs[index] = DocumentRef(file_name=file_name, url=url)
+            continue
+        seen.add(url)
+        refs.append(DocumentRef(file_name=file_name or "Документ", url=url))
+    return refs

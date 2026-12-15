@@ -37,14 +37,13 @@ from typing import Any
 
 from loguru import logger
 from sqlalchemy import func, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.registry import get_adapter
 from app.models.log import LogLevel
 from app.models.tender import Tender
 from app.models.tender_card import TenderCard
-from app.models.tender_document import DocumentClass, TenderDocument
+from app.models.tender_document import DocumentClass
 from app.models.bitrix_deal import BitrixDealLink
 from app.models.tender_event import EventDelivery, TenderEvent, TenderEventView, TenderMonitor
 from app.models.user import User
@@ -881,38 +880,13 @@ def _refresh_fields(db: Session, tender: Tender) -> None:
 
 
 def _refresh_documents(db: Session, tender: Tender) -> None:
-    """Дописывает документы, которых ещё нет у закупки. Уже сохранённые не трогаются."""
+    """Дописывает документы, которых ещё нет у закупки, и докачивает недокачанные. Уже
+    сохранённые не трогаются. Та же сверка, что при открытии карточки (раздел 194), но
+    без паузы между сверками: наблюдение само решает, когда смотреть."""
 
-    existing = document_service.list_tender_documents(db, tender.id)
-    if not existing:
-        document_service.sync_tender_documents_with_status(db, tender)
-        return
-    adapter = get_adapter(tender.source.adapter_key)
-    if adapter is None:
-        return
-    refs = adapter.download_documents(tender.external_id, tender.source_url)
-    known = {doc.source_url for doc in existing}
-    tender_dir = document_service.get_storage_root() / str(tender.id)
-    tender_dir.mkdir(parents=True, exist_ok=True)
-    for ref in refs:
-        if ref.url in known:
-            continue
-        known.add(ref.url)
-        doc = TenderDocument(
-            tender_id=tender.id,
-            file_name=ref.file_name,
-            file_type=document_service._guess_extension(ref.file_name, ref.url),  # noqa: SLF001
-            source_url=ref.url,
-            document_class=document_service.classify_document(ref.file_name),
-        )
-        try:
-            with db.begin_nested():
-                db.add(doc)
-                db.flush()
-        except IntegrityError:
-            continue
-        document_service._process_document(doc, tender_dir)  # noqa: SLF001
-    db.commit()
+    error = document_service.refresh_tender_documents(db, tender, force=True)
+    if error:
+        raise RuntimeError(error)
 
 
 def _refresh_protocols(db: Session, tender: Tender) -> None:

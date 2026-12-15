@@ -31,7 +31,9 @@ from app.core.config import get_settings
 #       один раз.
 #   3 — таблицы docx читаются на своём месте в документе, строка таблицы — одной строкой
 #       текста (см. `extract_docx_text`).
-EXTRACTION_VERSION = 3
+#   4 — ODT/ODS (OpenDocument), сканы-картинки (OCR), RAR без bsdtar — через 7z/unrar/unar,
+#       таблица docx, на которой спотыкается python-docx, — по XML (15.12.2026, раздел 194).
+EXTRACTION_VERSION = 4
 
 # Предел на распаковку архива: защита от zip-бомбы и просто от гигантских комплектов
 # документации, которые незачем разбирать целиком. Считается на всё дерево архива сразу, а не
@@ -55,7 +57,7 @@ _ARCHIVE_EXTENSIONS = frozenset({".zip", ".7z", ".rar"})
 # в одном архиве. Разбирать оба незачем: текст тот же, а бюджет он съедает дважды и в анализ
 # требования уходят дублями. Порядок — по надёжности извлечения: у docx текст размечен, PDF
 # в худшем случае скан и тянет за собой OCR.
-_FORMAT_PREFERENCE = (".docx", ".doc", ".rtf", ".xlsx", ".xlsm", ".xls", ".txt", ".pdf")
+_FORMAT_PREFERENCE = (".docx", ".doc", ".odt", ".rtf", ".xlsx", ".xlsm", ".xls", ".ods", ".txt", ".pdf")
 
 
 @dataclass
@@ -99,8 +101,15 @@ def _member_text(name: str, content: bytes, budget: _ArchiveBudget) -> str | Non
     return extractor(content) if extractor is not None else None
 
 
+# Картинки внутри архива не распознаются: там это чаще логотипы, фото объекта и сканы подписей,
+# а OCR каждой съедал бы бюджет архива и минуты разбора. Отдельный файл-картинка — распознаётся.
+_IMAGE_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".tif", ".tiff"})
+
+
 def _is_readable_member(name: str) -> bool:
     extension = _extension_of(name)
+    if extension in _IMAGE_EXTENSIONS:
+        return False
     return extension in _ARCHIVE_EXTENSIONS or extension in _EXTRACTORS
 
 
@@ -187,16 +196,45 @@ def extract_docx_text(content: bytes) -> str | None:
             if text:
                 lines.append(text)
         elif tag == "tbl":
-            for row in Table(child, document).rows:
-                cells: list[str] = []
-                for cell in row.cells:
-                    value = " ".join(cell.text.split())
-                    if value and (not cells or cells[-1] != value):
-                        cells.append(value)
-                if cells:
-                    lines.append(" | ".join(cells))
+            try:
+                lines.extend(_docx_table_lines(Table(child, document)))
+            except Exception as exc:  # noqa: BLE001 - кривая сетка таблицы не должна терять документ
+                # python-docx падает на таблицах с нарушенной сеткой объединённых ячеек
+                # («no `tc` element at grid_offset=0», «Запрос ТКП.docx») — и раньше терялся
+                # весь документ. Такая таблица читается прямо из XML: ячейка — один раз.
+                logger.warning(f"Таблица docx прочитана по XML: {exc}")
+                lines.extend(_docx_table_lines_raw(child))
     text = "\n".join(lines).strip()
     return text or None
+
+
+def _docx_table_lines(table: Table) -> list[str]:
+    lines: list[str] = []
+    for row in table.rows:
+        cells: list[str] = []
+        for cell in row.cells:
+            value = " ".join(cell.text.split())
+            if value and (not cells or cells[-1] != value):
+                cells.append(value)
+        if cells:
+            lines.append(" | ".join(cells))
+    return lines
+
+
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _docx_table_lines_raw(table_element) -> list[str]:  # type: ignore[no-untyped-def]
+    lines: list[str] = []
+    for row in table_element.iter(f"{_W_NS}tr"):
+        cells = []
+        for cell in row.iter(f"{_W_NS}tc"):
+            value = " ".join("".join(node.text or "" for node in cell.iter(f"{_W_NS}t")).split())
+            if value and (not cells or cells[-1] != value):
+                cells.append(value)
+        if cells:
+            lines.append(" | ".join(cells))
+    return lines
 
 
 def extract_xlsx_text(content: bytes) -> str | None:
@@ -250,6 +288,71 @@ def extract_rtf_text(content: bytes) -> str | None:
     # экзотике.
     raw = content.decode("cp1251", errors="replace")
     text = rtf_to_text(raw, errors="ignore").strip()
+    return text or None
+
+
+_ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
+_ODF_TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+
+
+def extract_odf_text(content: bytes) -> str | None:
+    """OpenDocument — ODT и ODS (15.12.2026, раздел 194). Формы заявки и приложения у части
+    заказчиков 223-ФЗ выложены в LibreOffice («Приложение № 11 Форма….odt»), и до сих пор такие
+    файлы «разбирались успешно», но без единого слова текста. Внутри — ZIP с `content.xml`:
+    абзацы и заголовки — строками, строка таблицы — одной строкой через « | », как у docx."""
+
+    import xml.etree.ElementTree as ElementTree
+
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        root = ElementTree.fromstring(archive.read("content.xml"))
+
+    lines: list[str] = []
+
+    def text_of(node) -> str:  # type: ignore[no-untyped-def]
+        return " ".join("".join(node.itertext()).split())
+
+    def walk(node) -> None:  # type: ignore[no-untyped-def]
+        for child in node:
+            if child.tag == f"{_ODF_TABLE}table-row":
+                cells: list[str] = []
+                for cell in child:
+                    value = text_of(cell)
+                    if value and (not cells or cells[-1] != value):
+                        cells.append(value)
+                if cells:
+                    lines.append(" | ".join(cells))
+            elif child.tag in (f"{_ODF_TEXT}p", f"{_ODF_TEXT}h"):
+                value = text_of(child)
+                if value:
+                    lines.append(value)
+            else:
+                walk(child)
+
+    walk(root)
+    text = "\n".join(lines).strip()
+    return text or None
+
+
+def extract_image_text(content: bytes) -> str | None:
+    """Скан страницы картинкой (JPG, PNG, TIFF) — OCR тем же tesseract, что и сканы PDF.
+    Заказчики кладут так подписанные ТЗ и спецификации; без OCR файл «разбирался» пустым."""
+
+    if not get_settings().ocr_enabled:
+        return None
+    try:
+        import pytesseract
+        from PIL import Image, ImageSequence
+    except ImportError:
+        return None
+
+    settings = get_settings()
+    parts: list[str] = []
+    with Image.open(io.BytesIO(content)) as image:
+        for frame in ImageSequence.Iterator(image):
+            text = pytesseract.image_to_string(frame.convert("RGB"), lang=settings.ocr_languages).strip()
+            if text:
+                parts.append(text)
+    text = "\n".join(parts).strip()
     return text or None
 
 
@@ -347,23 +450,63 @@ def extract_7z_text(content: bytes, budget: _ArchiveBudget | None = None) -> str
     return text or None
 
 
+# Чем распаковать RAR — по очереди, что найдётся в системе. `bsdtar` (libarchive) ставится
+# установщиком, но на сервере он оказался не обязателен: без него RAR «разбирался успешно» без
+# единого слова текста, и закупка с документацией одним RAR («ТО АИИС КУЭ.rar», 32616702045)
+# выглядела закупкой без требований. 7-Zip и unrar читают и те RAR5, на которых спотыкается
+# старый libarchive. `{archive}` и `{target}` подставляются.
+_RAR_TOOLS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("bsdtar", ("-xf", "{archive}", "-C", "{target}")),
+    ("7z", ("x", "-y", "-o{target}", "{archive}")),
+    ("7zz", ("x", "-y", "-o{target}", "{archive}")),
+    ("7za", ("x", "-y", "-o{target}", "{archive}")),
+    ("unrar", ("x", "-o+", "-y", "{archive}", "{target}/")),
+    ("unar", ("-q", "-f", "-o", "{target}", "{archive}")),
+)
+
+RAR_TOOL_MISSING = (
+    "RAR-архив скачан, но распаковать его нечем: на сервере нет ни bsdtar, ни 7z, ни unrar — "
+    "установите пакет libarchive-tools (sudo apt install libarchive-tools)"
+)
+
+
+def _unpack_rar(archive_path, target) -> None:  # type: ignore[no-untyped-def]
+    """Распаковывает RAR первым подходящим инструментом из `_RAR_TOOLS`. Ни одного нет —
+    исключение с подсказкой, что поставить: молчаливый пустой текст недостоверен."""
+
+    import shutil
+    import subprocess
+
+    failures: list[str] = []
+    for tool, arguments in _RAR_TOOLS:
+        binary = shutil.which(tool)
+        if binary is None:
+            continue
+        for leftover in list(target.iterdir()):
+            shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
+        command = [binary, *(arg.format(archive=archive_path, target=target) for arg in arguments)]
+        try:
+            result = subprocess.run(command, capture_output=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            failures.append(f"{tool}: не уложился в 120 с")
+            continue
+        if result.returncode == 0 and any(path.is_file() for path in target.rglob("*")):
+            return
+        failures.append(f"{tool}: {result.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    if not failures:
+        raise ValueError(RAR_TOOL_MISSING)
+    raise ValueError("Не удалось распаковать RAR: " + "; ".join(failures))
+
+
 def extract_rar_text(content: bytes, budget: _ArchiveBudget | None = None) -> str | None:
     """Текст из RAR-архива.
 
     RAR — закрытый формат, читать его чистым Python нечем (`rarfile` — обёртка над внешним
-    распаковщиком). Зато `bsdtar` входит в состав macOS и большинства Linux-дистрибутивов и
-    умеет RAR через libarchive, так что отдельной установки обычно не требуется. Если его в
-    системе нет, документ просто останется без текста — как и раньше.
+    распаковщиком), поэтому архив распаковывается системной программой — см. `_RAR_TOOLS`.
     """
 
-    import shutil
-    import subprocess
     import tempfile
     from pathlib import Path
-
-    if shutil.which("bsdtar") is None:
-        logger.warning("bsdtar не найден — RAR-архив остаётся без извлечённого текста")
-        return None
 
     budget = budget or _ArchiveBudget()
     with tempfile.TemporaryDirectory() as directory:
@@ -371,16 +514,7 @@ def extract_rar_text(content: bytes, budget: _ArchiveBudget | None = None) -> st
         archive_path.write_bytes(content)
         target = Path(directory) / "unpacked"
         target.mkdir()
-
-        result = subprocess.run(
-            ["bsdtar", "-xf", str(archive_path), "-C", str(target)],
-            capture_output=True,
-            timeout=120,
-        )
-        if result.returncode != 0:
-            raise ValueError(
-                f"Не удалось распаковать RAR: {result.stderr.decode('utf-8', 'replace')[:200]}"
-            )
+        _unpack_rar(archive_path, target)
 
         paths = {
             str(path.relative_to(target)): path
@@ -437,6 +571,13 @@ _EXTRACTORS = {
     ".doc": extract_doc_text,
     ".xls": extract_xls_text,
     ".rtf": extract_rtf_text,
+    ".odt": extract_odf_text,
+    ".ods": extract_odf_text,
+    ".jpg": extract_image_text,
+    ".jpeg": extract_image_text,
+    ".png": extract_image_text,
+    ".tif": extract_image_text,
+    ".tiff": extract_image_text,
     ".zip": extract_zip_text,
     ".7z": extract_7z_text,
     ".rar": extract_rar_text,
@@ -461,6 +602,10 @@ _SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"{\\rtf", ".rtf"),
     (b"Rar!\x1a\x07", ".rar"),
     (b"7z\xbc\xaf\x27\x1c", ".7z"),
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"\x89PNG\r\n\x1a\n", ".png"),
+    (b"II*\x00", ".tif"),
+    (b"MM\x00*", ".tif"),
 )
 
 
@@ -494,7 +639,21 @@ def _refine_zip(content: bytes) -> str:
         return ".docx"
     if "xl/workbook.xml" in names:
         return ".xlsx"
+    if "content.xml" in names and "mimetype" in names:
+        try:
+            mimetype = archive_mimetype(content)
+        except Exception:  # noqa: BLE001 - не узнали — пусть будет архивом
+            mimetype = ""
+        if mimetype.endswith("opendocument.text"):
+            return ".odt"
+        if mimetype.endswith("opendocument.spreadsheet"):
+            return ".ods"
     return ".zip"
+
+
+def archive_mimetype(content: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        return archive.read("mimetype").decode("ascii", "replace").strip()
 
 
 def _refine_ole(content: bytes) -> str:

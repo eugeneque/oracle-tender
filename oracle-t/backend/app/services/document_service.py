@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -17,12 +17,14 @@ from sqlalchemy import or_ as sa_or, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.adapters.base import DocumentRef
+from app.adapters.eis_documents import EisUnavailableError, fetch_eis_documents, normalize_eis_number
 from app.adapters.http_utils import DEFAULT_USER_AGENT, resolve_verify
 from app.adapters.registry import get_adapter
 from app.core.config import get_settings
 from app.models.log import LogLevel
 from app.models.tender import Tender
-from app.models.tender_document import DocumentClass, ParseStatus, TenderDocument
+from app.models.tender_document import DocumentClass, ParseStatus, TenderDocument, TenderDocumentCheck
 from app.services.audit import log_action
 from app.services.document_extraction import EXTRACTION_VERSION, extract_text, sniff_extension
 
@@ -37,6 +39,11 @@ DELAY_BETWEEN_DOCUMENTS_SECONDS = 1.0
 # а цена отказа выше — без документа тендер остаётся без анализа требований.
 DOWNLOAD_RETRY_ATTEMPTS = 5
 MAX_DOCUMENT_BYTES = 50 * 1024 * 1024  # 50 МБ — защитный предел на один файл
+# Как часто комплект документов открытой закупки сверяется с площадкой (раздел 194): чаще —
+# лишние запросы к ЕИС при каждом открытии карточки, реже — изменения заказчика видны с опозданием.
+RECHECK_INTERVAL = timedelta(hours=6)
+# Начало текста ошибки скачивания — по нему недокачанный файл отличается от неразобранного.
+DOWNLOAD_ERROR_PREFIX = "Не удалось скачать"
 
 
 class DocumentTooLargeError(ValueError):
@@ -60,7 +67,7 @@ def _guess_extension(file_name: str, url: str) -> str | None:
     return None
 
 
-def _download_bytes(url: str) -> bytes:
+def _download_bytes(url: str, attempts: int | None = None) -> bytes:
     """Скачивает файл с повторными попытками (раздел 5.9 ТЗ: «при ошибке загрузки — повторные
     попытки через настраиваемый интервал»).
 
@@ -70,7 +77,7 @@ def _download_bytes(url: str) -> bytes:
     """
 
     settings = get_settings()
-    attempts = max(settings.http_retry_attempts, DOWNLOAD_RETRY_ATTEMPTS)
+    attempts = attempts or max(settings.http_retry_attempts, DOWNLOAD_RETRY_ATTEMPTS)
     last_error: Exception | None = None
 
     for attempt in range(1, attempts + 1):
@@ -128,13 +135,14 @@ def is_html_stub(content: bytes, file_type: str | None) -> bool:
     return head.startswith(_HTML_START)
 
 
-def _process_document(doc: TenderDocument, tender_dir: Path) -> None:
+def _process_document(doc: TenderDocument, tender_dir: Path, attempts: int | None = None) -> None:
     try:
-        content = _download_bytes(doc.source_url)
+        content = _download_bytes(doc.source_url, attempts) if attempts else _download_bytes(doc.source_url)
     except Exception as exc:  # noqa: BLE001 - ошибка одного документа не должна прервать остальные
         doc.parse_status = ParseStatus.ERROR.value
-        doc.parse_error = f"Не удалось скачать: {exc}"
+        doc.parse_error = f"{DOWNLOAD_ERROR_PREFIX}: {exc}"
         return
+    doc.parse_error = None
     if is_html_stub(content, doc.file_type or _guess_extension(doc.file_name, doc.source_url)):
         doc.parse_status = ParseStatus.ERROR.value
         doc.parse_error = LOGIN_PAGE_ERROR
@@ -195,6 +203,11 @@ def reextract_stale_documents(db: Session, tender: Tender) -> int:
             text = extract_text(doc.file_type, file_path.read_bytes())
         except Exception as exc:  # noqa: BLE001 - один документ не должен ронять анализ тендера
             logger.warning(f"Переразбор документа «{doc.file_name}» не удался: {exc}")
+            if not doc.extracted_text:
+                # «Успешно, но пусто» прятало причину — например, RAR без распаковщика (раздел 194).
+                doc.parse_status = ParseStatus.ERROR.value
+                doc.parse_error = f"Файл скачан, но текст не извлечён: {exc}"
+                updated += 1
             continue
 
         doc.extraction_version = EXTRACTION_VERSION
@@ -312,34 +325,106 @@ def sync_tender_documents_with_status(
     if existing:
         return existing, None
 
-    adapter = get_adapter(tender.source.adapter_key)
-    if adapter is None:
-        return [], None
-
     try:
-        doc_refs = adapter.download_documents(tender.external_id, tender.source_url)
+        doc_refs = list_document_refs(tender)
     except Exception as exc:  # noqa: BLE001 - изоляция сбоя одного тендера от остальных (раздел 5.1, 5.9 ТЗ)
-        logger.warning(f"Не удалось получить список документов тендера {tender.id}: {exc}")
+        reason = _failure_text(exc)
+        logger.warning(f"Не удалось получить список документов тендера {tender.id}: {reason}")
         log_action(
             db,
             component="documents",
             action=f"sync_documents:{tender.external_id}",
             result="error",
             level=LogLevel.WARNING,
-            details=str(exc),
+            details=reason,
         )
+        _mark_checked(db, tender, reason)
         db.commit()
-        return [], str(exc)
+        return [], reason
+
+    results, errors = _store_new_documents(db, tender, doc_refs, set())
+    _mark_checked(db, tender, None)
+    log_action(
+        db,
+        component="documents",
+        action=f"sync_documents:{tender.external_id}",
+        result="success" if not errors else "partial_error",
+        level=LogLevel.INFO if not errors else LogLevel.WARNING,
+        details=f"Скачано {len(results)}, ошибок {errors}",
+    )
+    db.commit()
+    for doc in results:
+        db.refresh(doc)
+    return results, None
+
+
+# Адаптеры, у которых перечень файлов и так берётся из ЕИС по номеру: второй заход в ЕИС за
+# тем же номером ничего не добавит.
+_EIS_BACKED_ADAPTERS = frozenset({"eis", "gosplan", "tenderplan", "lot_online", "etprf"})
+
+
+def list_document_refs(tender: Tender) -> list[DocumentRef]:
+    """Перечень файлов закупки: с площадки, а если площадка ничего не дала — из ЕИС.
+
+    Запасной путь через ЕИС раньше был у каждого адаптера свой, и не у всех: ЭТП ГПБ без
+    страницы процедуры отдавала пустой список, Фабрикант, ZakazRF и ТЭК-Торг при сбое своей
+    карточки до ЕИС не доходили вовсе. Теперь он общий (15.12.2026, раздел 194) — и берёт номер
+    ЕИС не только из идентификатора площадки, но и из реестрового номера записи (у Lot-online
+    идентификатор свой, `RAD…`). Пустой список — только если документов нет нигде; не удалось
+    получить ни там, ни там — исключение, его текст увидит человек.
+    """
+
+    adapter = get_adapter(tender.source.adapter_key) if tender.source else None
+    refs: list[DocumentRef] = []
+    error: Exception | None = None
+    if adapter is not None:
+        try:
+            refs = adapter.download_documents(tender.external_id, tender.source_url)
+        except Exception as exc:  # noqa: BLE001 - дальше запасной путь через ЕИС
+            error = exc
+    if refs:
+        return refs
+
+    number = normalize_eis_number(tender.external_id) or normalize_eis_number(tender.registry_number)
+    eis_backed = adapter is not None and adapter.source_key in _EIS_BACKED_ADAPTERS
+    if number and not eis_backed and not isinstance(error, EisUnavailableError):
+        try:
+            refs = fetch_eis_documents(number)
+        except EisUnavailableError as exc:
+            error = error or exc
+        if refs:
+            return refs
+    if error is not None:
+        raise error
+    return refs
+
+
+def _failure_text(exc: Exception) -> str:
+    """Причина для человека: «ЕИС не ответил: …», а не голое имя исключения."""
+
+    text = str(exc).strip()
+    if isinstance(exc, httpx.TimeoutException):
+        return f"площадка не ответила вовремя ({text or type(exc).__name__})"
+    if isinstance(exc, httpx.HTTPError):
+        return f"площадка не ответила: {text or type(exc).__name__}"
+    return text or type(exc).__name__
+
+
+def _store_new_documents(
+    db: Session, tender: Tender, doc_refs: list[DocumentRef], known_urls: set[str]
+) -> tuple[list[TenderDocument], int]:
+    """Сохраняет и скачивает файлы, которых у закупки ещё нет. Возвращает новые документы и
+    число тех из них, что не скачались или не разобрались."""
 
     tender_dir = get_storage_root() / str(tender.id)
     tender_dir.mkdir(parents=True, exist_ok=True)
 
     results: list[TenderDocument] = []
     errors = 0
-    seen_urls: set[str] = set()
+    seen_urls = set(known_urls)
     for ref in doc_refs:
         if ref.url in seen_urls:
-            continue  # адаптер отдал дубль ссылки в одном вызове — не пытаемся вставить дважды
+            continue  # уже есть или адаптер отдал дубль ссылки в одном вызове
         seen_urls.add(ref.url)
 
         doc = TenderDocument(
@@ -364,7 +449,7 @@ def sync_tender_documents_with_status(
                     TenderDocument.tender_id == tender.id, TenderDocument.source_url == ref.url
                 )
             )
-            if existing_doc:
+            if existing_doc and ref.url not in known_urls:
                 results.append(existing_doc)
             continue
 
@@ -375,16 +460,106 @@ def sync_tender_documents_with_status(
         if doc.parse_status == ParseStatus.ERROR.value:
             errors += 1
         results.append(doc)
+    return results, errors
 
-    log_action(
-        db,
-        component="documents",
-        action=f"sync_documents:{tender.external_id}",
-        result="success" if not errors else "partial_error",
-        level=LogLevel.INFO if not errors else LogLevel.WARNING,
-        details=f"Скачано {len(results)}, ошибок {errors}",
+
+def _mark_checked(db: Session, tender: Tender, error: str | None) -> None:
+    check = db.get(TenderDocumentCheck, tender.id)
+    if check is None:
+        check = TenderDocumentCheck(tender_id=tender.id, checked_at=datetime.now(timezone.utc))
+        db.add(check)
+    check.checked_at = datetime.now(timezone.utc)
+    check.error = error[:2000] if error else None
+    db.flush()
+
+
+def last_check(db: Session, tender: Tender) -> TenderDocumentCheck | None:
+    return db.get(TenderDocumentCheck, tender.id)
+
+
+_CLOSED_STATUSES = frozenset({"completed", "cancelled"})
+
+
+def needs_recheck(db: Session, tender: Tender, documents: list[TenderDocument]) -> bool:
+    """Пора ли сверить комплект с площадкой: есть недокачанные файлы, либо закупка ещё идёт и
+    с прошлой сверки прошло больше `RECHECK_INTERVAL`."""
+
+    check = last_check(db, tender)
+    if check is not None and datetime.now(timezone.utc) - check.checked_at < RECHECK_INTERVAL:
+        return False
+    if any(_download_failed(doc) for doc in documents):
+        return True
+    return (tender.status or "") not in _CLOSED_STATUSES
+
+
+def _download_failed(doc: TenderDocument) -> bool:
+    return (
+        doc.parse_status == ParseStatus.ERROR.value
+        and not doc.storage_path
+        and (doc.parse_error or "").startswith(DOWNLOAD_ERROR_PREFIX)
     )
+
+
+def refresh_tender_documents(db: Session, tender: Tender, *, force: bool = False) -> str | None:
+    """Сверяет сохранённый комплект документов с площадкой (раздел 194): докачивает файлы,
+    которые в прошлый раз не скачались, и дописывает новые. Уже скачанные не трогает.
+
+    Возвращает причину, если перечень файлов получить не удалось. Без `force` ничего не
+    делает, если сверка была недавно (`needs_recheck`)."""
+
+    existing = list_tender_documents(db, tender.id)
+    if not existing:
+        _, error = sync_tender_documents_with_status(db, tender)
+        return error
+    if not force and not needs_recheck(db, tender, existing):
+        return None
+
+    tender_dir = get_storage_root() / str(tender.id)
+    tender_dir.mkdir(parents=True, exist_ok=True)
+    retried = 0
+    for doc in existing:
+        if _download_failed(doc):
+            # Одна-две попытки, а не пять: файл уже не скачался однажды, и сверка не должна
+            # висеть минутами на одном мёртвом адресе.
+            _process_document(doc, tender_dir, attempts=2)
+            retried += 1
+
+    error: str | None = None
+    added: list[TenderDocument] = []
+    try:
+        refs = list_document_refs(tender)
+    except Exception as exc:  # noqa: BLE001 - сверка не должна ронять карточку
+        error = _failure_text(exc)
+        refs = []
+    if refs:
+        added, _ = _store_new_documents(db, tender, refs, {doc.source_url for doc in existing})
+
+    _mark_checked(db, tender, error)
+    if added or retried:
+        log_action(
+            db,
+            component="documents",
+            action=f"refresh_documents:{tender.external_id}",
+            result="success" if not error else "partial_error",
+            level=LogLevel.INFO,
+            details=f"Новых файлов {len(added)}, повторно скачано {retried}" + (f"; {error}" if error else ""),
+        )
     db.commit()
-    for doc in results:
-        db.refresh(doc)
-    return results, None
+    return error
+
+
+def refresh_in_background(tender_id: uuid.UUID) -> None:
+    """Сверка комплекта после ответа на открытие карточки: человек видит сохранённые файлы
+    сразу, а новые и докачанные — при следующем открытии."""
+
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        tender = db.get(Tender, tender_id)
+        if tender is None:
+            return
+        try:
+            refresh_tender_documents(db, tender)
+        except Exception as exc:  # noqa: BLE001 - фоновая сверка не должна шуметь в ответе
+            db.rollback()
+            logger.warning(f"Сверка документов закупки {tender_id} не удалась: {exc}")

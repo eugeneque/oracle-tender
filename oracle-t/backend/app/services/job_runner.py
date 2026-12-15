@@ -44,7 +44,7 @@ from app.services import (
 from app.services.ai_profile_service import compute_profile_score
 from app.services.ai_provider_service import PROVIDER_LABELS, get_active_provider
 from app.services.compliance_service import evaluate_tender
-from app.services.document_service import sync_tender_documents_with_status
+from app.services.document_service import refresh_tender_documents, sync_tender_documents_with_status
 from app.services.similarity_service import refresh_similar
 from app.services.tender_analysis import analyze_tender, kinds_summary
 from app.services.tender_service import (
@@ -58,7 +58,16 @@ from app.services.tender_service import (
 def _run_analysis(db: Session, tender: Tender, actor: User | None) -> str:
     # Документы должны быть скачаны и распознаны — иначе анализировать нечего, кроме
     # наименования (раздел 5.2 ТЗ). Раньше это делал HTTP-эндпоинт до вызова анализа.
-    _, documents_error = sync_tender_documents_with_status(db, tender)
+    documents, documents_error = sync_tender_documents_with_status(db, tender)
+    # Комплект уже был — сверяем с площадкой (раздел 194): недокачанные в прошлый раз файлы и
+    # новые документы заказчика должны попасть в этот разбор, а не в следующий.
+    recheck_error = None
+    if documents:
+        try:
+            recheck_error = refresh_tender_documents(db, tender)
+        except Exception as exc:  # noqa: BLE001 - сверка не отменяет разбор сохранённого
+            db.rollback()
+            recheck_error = str(exc)
     outcome = analyze_tender(db, tender, actor=actor)
 
     parts = [f"требований сохранено: {outcome.requirements_saved}{kinds_summary(outcome)}"]
@@ -71,6 +80,8 @@ def _run_analysis(db: Session, tender: Tender, actor: User | None) -> str:
             f"документы с площадки не получены ({documents_error}) — анализ выполнен только "
             "по наименованию; восстановите доступ к площадке и запустите анализ ещё раз"
         )
+    if recheck_error:
+        parts.append(f"новые документы на площадке не проверены ({recheck_error}) — разбор по сохранённым")
     if outcome.duplicates_removed:
         parts.append(f"повторов убрано: {outcome.duplicates_removed}")
     if outcome.requirements_skipped:

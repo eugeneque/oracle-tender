@@ -102,7 +102,7 @@ from app.models.tender import RelevanceStatus, Tender, TenderStage
 from app.models.tender_bookmark import TenderBookmark
 from app.models.tender_tag import TenderTag, TenderTagLink
 from app.models.tender_card import TenderCard
-from app.models.tender_document import DocumentClass, TenderDocument
+from app.models.tender_document import DocumentClass, TenderDocument, TenderDocumentCheck
 from app.models.tender_contract_conditions import TenderContractConditions
 from app.models.tender_delivery import TenderDeliveryTerms
 from app.models.tender_protocol_results import TenderProtocolResults
@@ -165,6 +165,7 @@ __all__ = [
     "TenderCard",
     "TenderPosition",
     "TenderDocument",
+    "TenderDocumentCheck",
     "DocumentClass",
     "TenderHistoryEntry",
     "EventDelivery",

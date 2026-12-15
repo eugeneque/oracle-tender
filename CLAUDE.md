@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0151_swappable_modules`), докстринг миграции объясняет «зачем».
+  (последняя — `0152_tender_document_checks`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -75,6 +75,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   раздел 192.
 - Код модуля связи с подписью без канала («BPL03 — замена брака») — интерфейс как записано (`Code.verbatim`, только в
   `module_hits`); правка справочника, значение которой ничего не задаёт, — предупреждение в `effect`; раздел 193.
+- Документы закупок (15.12.2026): ЕИС по номеру без поиска для 223-ФЗ и только карточка с тем же номером (`EisAdapter._open_notice`, `parse_document_links`), общий запасной путь через ЕИС (`document_service.list_document_refs`), 502 с причиной вместо пустого списка, сверка комплекта раз в 6 ч (`refresh_tender_documents`, таблица `tender_document_checks`), RAR через bsdtar/7z/unrar, ODT/ODS, OCR картинок; проверка одной закупки по шагам — `python -m app.services.document_doctor <номер>`; раздел 194.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

@@ -3,7 +3,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -86,7 +86,13 @@ from app.services.manual_request_service import (
     attach_uploaded_documents,
     create_manual_request,
 )
-from app.services.document_service import get_storage_root, sync_tender_documents
+from app.services.document_service import (
+    get_storage_root,
+    needs_recheck,
+    refresh_in_background,
+    sync_tender_documents,
+    sync_tender_documents_with_status,
+)
 from app.services.ai_client import AiNotConfiguredError, AiQuotaExceededError
 from app.services.tender_service import selection_funnel as tender_service_funnel
 from app.services.tender_service import (
@@ -548,15 +554,33 @@ def _document_out(document: TenderDocument) -> TenderDocumentOut:
 @router.get("/{tender_id}/documents", response_model=list[TenderDocumentOut])
 def get_tender_documents(
     tender_id: uuid.UUID,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
 ):
     """Список документов тендера — при первом обращении запускает их скачивание и разбор
     (раздел 5.2 ТЗ), при повторных — отдаёт уже сохранённые записи мгновенно (см. докстринг
-    `app/services/document_service.sync_tender_documents`)."""
+    `app/services/document_service.sync_tender_documents`).
+
+    Перечень файлов не получен — 502 с причиной (15.12.2026, раздел 194): пустой список
+    интерфейс показывал как «Документов нет — приложите файл», и у закупки 32616702045 это
+    читалось как «документации нет», хотя в ЕИС она лежала. Сохранённый комплект сверяется
+    с площадкой после ответа (`refresh_in_background`): недокачанные файлы и новые документы
+    появятся при следующем открытии."""
 
     tender = _get_subject_or_404(db, tender_id)
-    return [_document_out(document) for document in sync_tender_documents(db, tender)]
+    documents, error = sync_tender_documents_with_status(db, tender)
+    if not documents and error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=(
+                f"Документы закупки не получены: {error}. Это не значит, что документации нет, — "
+                "система запросит её снова при следующем открытии карточки и перед разбором."
+            ),
+        )
+    if documents and needs_recheck(db, tender, documents):
+        background.add_task(refresh_in_background, tender.id)
+    return [_document_out(document) for document in documents]
 
 
 @router.post(

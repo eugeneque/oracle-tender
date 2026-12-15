@@ -92,3 +92,25 @@ class TenderDocument(Base):
         неподдержанного формата текст при этом пуст — по карточке это было неразличимо."""
 
         return bool(self.extracted_text and self.extracted_text.strip())
+
+
+class TenderDocumentCheck(Base):
+    """Когда комплект документов закупки последний раз сверялся с площадкой и чем кончилось
+    (15.12.2026, раздел 194).
+
+    Документы скачиваются при первом открытии карточки, и раньше на этом всё заканчивалось:
+    файл, не скачавшийся из-за обрыва соединения, оставался ошибкой навсегда, а документы,
+    добавленные заказчиком позже (изменения, новая редакция ТЗ), — невидимыми, если закупка
+    не была под наблюдением. Сверка повторяется не чаще `RECHECK_INTERVAL`
+    (`document_service.refresh_tender_documents`); отдельная таблица, а не поле `tenders`,
+    чтобы отметка сверки не двигала `tenders.updated_at` — по нему пересчитываются профили.
+    """
+
+    __tablename__ = "tender_document_checks"
+
+    tender_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tenders.id", ondelete="CASCADE"), primary_key=True
+    )
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Причина, по которой перечень файлов не получен при последней сверке; NULL — получен.
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
