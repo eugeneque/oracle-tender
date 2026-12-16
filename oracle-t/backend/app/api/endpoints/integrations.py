@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_admin, require_tender_admin
 from app.db.session import get_db
 from app.models.tender import Tender
 from app.models.user import User
@@ -193,7 +193,7 @@ def test_routerai_connection(
 
 @router.get("/rusprofile", response_model=RusprofileSettingsOut)
 def get_rusprofile_settings(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> RusprofileSettingsOut:
     """Учётная запись rusprofile.ru (18.09.2026): под ней раздел «Моя компания» заполняется с
     сайта — реквизиты, лицензии, реализованные проекты и история участий с проигрышами."""
@@ -205,21 +205,21 @@ def get_rusprofile_settings(
 def update_rusprofile_settings(
     payload: RusprofileSettingsUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> RusprofileSettingsOut:
     return rusprofile_service.update_settings(db, payload, actor=admin)
 
 
 @router.post("/rusprofile/test", response_model=YandexConnectionTestResult)
 def test_rusprofile_connection(
-    db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)
 ) -> YandexConnectionTestResult:
     return rusprofile_service.test_connection(db, actor=admin)
 
 
 @router.get("/bitrix24", response_model=Bitrix24SettingsOut)
 def get_bitrix24_settings(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> Bitrix24SettingsOut:
     """Подключение к порталу Bitrix24 (08.10.2026): тендеры уходят сделками в выбранную
     воронку и стадию. Отправка по умолчанию выключена — портал боевой."""
@@ -231,7 +231,7 @@ def get_bitrix24_settings(
 def update_bitrix24_settings(
     payload: Bitrix24SettingsUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> Bitrix24SettingsOut:
     changes = payload.model_dump(include=payload.model_fields_set)
     try:
@@ -244,7 +244,7 @@ def update_bitrix24_settings(
 
 @router.post("/bitrix24/test", response_model=Bitrix24CheckResult)
 def test_bitrix24_connection(
-    db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)
 ) -> Bitrix24CheckResult:
     """Только чтение: стадии воронки и список полей сделки. В CRM ничего не пишется."""
 
@@ -270,7 +270,7 @@ def preview_bitrix24_deal(
 def push_bitrix24_deal(
     tender_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> Bitrix24PushResult:
     """Создаёт или обновляет сделку под тендер. Пока отправка выключена — 409.
 
@@ -293,7 +293,7 @@ def push_bitrix24_deal(
 def push_bitrix24_test_deal(
     tender_id: uuid.UUID | None = None,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> Bitrix24PushResult:
     """Одна тестовая сделка «[ТЕСТ] …» из последнего (или указанного) тендера — посмотреть на
     портале, как легли поля. Работает и при выключенной отправке: это явное разовое действие."""
@@ -312,7 +312,7 @@ def push_bitrix24_test_deal(
 
 @router.get("/bitrix24/ai", response_model=BitrixAiSettingsOut)
 def get_bitrix24_ai_settings(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> BitrixAiSettingsOut:
     """Обработчик приложения «ИИ анализ и решения» на портале (20.10.2026): адрес receive.php,
     признак секрета HMAC и выключатель отправки пакетов."""
@@ -324,7 +324,7 @@ def get_bitrix24_ai_settings(
 def update_bitrix24_ai_settings(
     payload: BitrixAiSettingsUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> BitrixAiSettingsOut:
     changes = payload.model_dump(include=payload.model_fields_set)
     try:
@@ -338,7 +338,7 @@ def preview_bitrix24_ai_package(
     tender: str,
     full_snapshot: bool = False,
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(require_tender_admin),
 ) -> BitrixAiPreview:
     """Пакет, который уйдёт на портал, — без отправки и без подписи."""
 
@@ -353,7 +353,7 @@ def preview_bitrix24_ai_package(
 def send_bitrix24_ai_package(
     payload: BitrixAiSendRequest,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> BitrixAiRequestOut:
     """Подписывает и отправляет пакет. Ответ портала (в том числе отказ) возвращается записью
     журнала: HTTP-код и тело ответа нужны администратору Bitrix24 для разбора."""
@@ -375,7 +375,7 @@ def send_bitrix24_ai_package(
 def retry_bitrix24_ai_package(
     request_pk: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> BitrixAiRequestOut:
     """Повтор технически не принятого пакета тем же request_id и теми же байтами."""
 
@@ -426,14 +426,14 @@ def upload_bitrix24_tender(
 
 @router.get("/bitrix24/ai/requests", response_model=list[BitrixAiRequestOut])
 def list_bitrix24_ai_requests(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> list[BitrixAiRequestOut]:
     return [BitrixAiRequestOut(**item) for item in bitrix_ai_service.list_requests(db)]
 
 
 @router.get("/api-clients", response_model=list[ApiClientOut])
 def list_api_clients(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> list[ApiClientOut]:
     """Ключи доступа внешних систем (раздел 5.10 ТЗ)."""
 
@@ -447,7 +447,7 @@ def list_api_clients(
 def create_api_client(
     payload: ApiClientCreate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> ApiClientCreated:
     """Выпускает ключ. Значение возвращается **единственный раз** — в базе лежит только хеш,
     и восстановить ключ потом невозможно, только выпустить новый."""
@@ -462,7 +462,7 @@ def create_api_client(
 def revoke_api_client(
     client_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> ApiClientOut:
     """Отзывает ключ. Запись остаётся: по ней видно, что ключ существовал и когда работал."""
 

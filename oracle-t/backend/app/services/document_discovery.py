@@ -40,7 +40,7 @@ from app.models.manufacturer import (
     ProductCharacteristic,
     SiType,
 )
-from app.services import si_type_linking
+from app.services import manual_documents, si_type_linking
 from app.services.audit import log_action
 
 COMPONENT = "product_catalog"
@@ -146,6 +146,10 @@ def score_hit(hit: SearchHit, *, product: Product, si_type: SiType | None, domai
     if _NOT_MANUAL_RE.search(hit.title):
         score -= 3
         reasons.append("не руководство по заголовку")
+    # Руководство оператора конфигуратора, инструкция по монтажу и т. п. — не руководство на
+    # прибор, хоть и названо «руководством» (замечание 16.12.2026, i-PROM).
+    if manual_documents.NOT_DEVICE_MANUAL_RE.search(f"{hit.title} {hit.url}"):
+        return None
     if score <= 0:
         return None
     return DocumentCandidate(url=hit.url, title=hit.title, score=score, reasons=reasons)

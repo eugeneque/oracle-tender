@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.region import FederalDistrict, Region, RegionResponsible
 from app.models.user import User
@@ -68,7 +68,7 @@ def put_region_responsible(
     region_code: str,
     payload: RegionResponsibleUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> dict:
     """Назначение ответственного по региону. PUT, а не PATCH: запись создаётся при первом
     назначении, и раздельные «создать/изменить» здесь только усложнили бы форму."""

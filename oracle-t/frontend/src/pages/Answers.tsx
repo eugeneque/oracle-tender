@@ -36,6 +36,7 @@ import { SkeletonBlocks } from "../components/board/Skeleton";
 import { EmptyState } from "../components/board/Surface";
 import { PageHeaderPortal } from "../components/nav/PageHeaderSlot";
 import { useAuth } from "../context/useAuth";
+import { isTenderAdmin } from "../utils/access";
 import { ANSWERS_CHANGED } from "../hooks/useAwaitingAnswers";
 import { daysLeft, formatDateTime, formatPrice, verdictLabel } from "../utils/format";
 
@@ -495,7 +496,8 @@ function AnswerCard({
 
 export function AnswersPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  // Проверяют ответы менеджеров администратор и тендерный специалист (раздел 203).
+  const isAdmin = isTenderAdmin(user);
   const [params, setParams] = useSearchParams();
   const view = (VIEWS.find((item) => item.id === params.get("view"))?.id ?? "awaiting") as AnswersView;
   const focus = params.get("focus");
@@ -544,7 +546,7 @@ export function AnswersPage() {
             <span className="hidden text-sm text-zinc-500 md:inline">
               {isAdmin
                 ? "Ответы менеджеров на заключение ИИ — модели они уходят только после вашей проверки"
-                : "Ваши ответы на заключение ИИ и решения администратора по ним"}
+                : "Ваши ответы на заключение ИИ и решения проверяющего по ним"}
             </span>
           </div>
         </PageHeaderPortal>
@@ -569,7 +571,7 @@ export function AnswersPage() {
               description={
                 isAdmin
                   ? "Когда менеджер ответит на заключение ИИ, ответ появится здесь — модели он не уйдёт, пока вы его не примете."
-                  : "Ответьте на заключение ИИ в карточке закупки — ответ уйдёт сюда на проверку администратору."
+                  : "Ответьте на заключение ИИ в карточке закупки — ответ уйдёт сюда на проверку администратору или тендерному специалисту."
               }
             />
           ) : (

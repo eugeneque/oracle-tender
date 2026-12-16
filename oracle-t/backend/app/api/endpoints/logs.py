@@ -13,7 +13,7 @@ from app.core import jobs
 from app.core.jobs import queue_info
 from app.db.session import get_db
 from app.models.job import BackgroundJob
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, is_tender_admin
 from app.schemas.job import BackgroundJobOut, JobQueueItem, UserJobQueue
 from app.schemas.log import LogFacets, LogPage
 from app.services import job_queue_service, log_service, tender_twins
@@ -193,10 +193,10 @@ def cancel_job(
     job = db.get(BackgroundJob, job_id)
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Задача не найдена")
-    if job.created_by_id != user.id and user.role != UserRole.ADMIN.value:
+    if job.created_by_id != user.id and not is_tender_admin(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Отменить чужой разбор может только администратор",
+            detail="Отменить чужой разбор может только администратор или тендерный специалист",
         )
     try:
         job = jobs.cancel(db, job, user)

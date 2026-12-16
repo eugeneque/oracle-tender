@@ -9,6 +9,7 @@ import { markWhatsNewSeen } from "../components/nav/WhatsNew";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { ONBOARDING, WHATS_NEW } from "../content/homeSlides";
 import { useAuth } from "../context/useAuth";
+import { canOpen, isTenderAdmin } from "../utils/access";
 
 // Страница «Что нового?» (28.09.2026 заменила дашборд): нововведения мозаикой в духе итогов
 // Apple-кейноута и гайд для нового пользователя на том же месте. С того же дня первой
@@ -57,7 +58,6 @@ function readTab(param: string | null): Tab {
 
 export function HomePage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
   const [tab, setTab] = useState<Tab>(() => readTab(tabParam));
@@ -82,7 +82,14 @@ export function HomePage() {
     }
   };
 
-  const news = useMemo(() => WHATS_NEW.filter((slide) => !slide.adminOnly || isAdmin), [isAdmin]);
+  // Плитки «для администратора» тендерному специалисту — только о разделах, которые ему открыты (раздел 203).
+  const news = useMemo(
+    () =>
+      WHATS_NEW.filter(
+        (slide) => !slide.adminOnly || (isTenderAdmin(user) && (!slide.link || canOpen(user, slide.link.to))),
+      ),
+    [user],
+  );
   const spotlight = news.find((slide) => slide.id === SPOTLIGHT_ID);
   const tiles = news.filter((slide) => slide.id !== SPOTLIGHT_ID);
   const [welcome, ...guide] = ONBOARDING;

@@ -443,6 +443,25 @@ def _run_registry_rematch_job() -> None:
         logger.warning(f"Пересопоставление реестров допуска после обновления не удалось: {exc}")
 
 
+def _run_manual_links_repair_job() -> None:
+    """Разово после запуска (16.12.2026): ссылки «на руководство», ведущие на документ не о
+    приборе (руководство оператора конфигуратора, описание типа), снимаются вместе с
+    прочитанным из них (`product_manual_ingest.repair_wrong_manual_links`)."""
+
+    from app.services import product_manual_ingest
+
+    db = SessionLocal()
+    try:
+        repaired = product_manual_ingest.repair_wrong_manual_links(db)
+        if repaired:
+            logger.info(f"Ссылки на руководство не о приборе сняты у {repaired} моделей")
+    except Exception as exc:  # noqa: BLE001 - сбой не должен ронять планировщик
+        db.rollback()
+        logger.warning(f"Проверка ссылок на руководства после обновления не удалась: {exc}")
+    finally:
+        db.close()
+
+
 def _run_meter_market_job() -> None:
     """Ночная догрузка поверок ФГИС «Аршин» для отчёта «Рынок ПУ» (раздел 79 ARCHITECTURE.md):
     цепочка файлов изменений от последнего применённого до `currentId` манифеста. Раньше
@@ -722,6 +741,13 @@ def start_scheduler() -> BackgroundScheduler | None:
         "date",
         run_date=now_msk() + timedelta(minutes=1),
         id="registry_poll_after_update",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _run_manual_links_repair_job,
+        "date",
+        run_date=now_msk() + timedelta(minutes=2),
+        id="manual_links_repair_after_update",
         replace_existing=True,
     )
     if settings.meter_market_enabled:

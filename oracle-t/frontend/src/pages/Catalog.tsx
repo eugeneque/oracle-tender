@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   Boxes,
@@ -44,6 +45,7 @@ import { PageHeader } from "../components/PageHeader";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { AI_COST_NOTE, Tooltip } from "../components/ui/Tooltip";
 import { useAuth } from "../context/useAuth";
+import { isTenderAdmin } from "../utils/access";
 import { formatDate } from "../utils/format";
 
 // Каталог продукции (переделан 28.09.2026 по замечанию «слишком много блоков друг над
@@ -193,13 +195,20 @@ function ToolbarButton({
 
 export function CatalogPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isTenderAdmin(user);
 
+  // Производитель и открытая модель — в адресе (`?m=…&p=…`), замечание 16.12.2026: обновление
+  // страницы возвращало на ООО «МИРТЕК», и открытую модель приходилось искать заново. Ссылкой
+  // с адресом можно и поделиться.
+  const [params, setParams] = useSearchParams();
   const [manufacturers, setManufacturers] = useState<Manufacturer[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [siTypes, setSiTypes] = useState<SiType[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
-  const [openProductId, setOpenProductId] = useState<string | null>(null);
+  const [openProductId, setOpenProductId] = useState<string | null>(() => params.get("p"));
+  // Первая загрузка производителя не закрывает модель из адреса.
+  const restoringProduct = useRef(true);
+  const manufacturerFromUrl = useRef(params.get("m"));
   const [step, setStep] = useState<StepKey>(readStep);
   const [hideDiscontinued, setHideDiscontinued] = useState(readHideDiscontinued);
 
@@ -288,7 +297,15 @@ export function CatalogPage() {
       setCatalogSites(sites);
       // Список отсортирован по доле рынка, и МИРТЕК в нём не первый; открывать справочник
       // всё равно нужно со своей продукции.
-      setSelectedId((current) => current ?? data.find((m) => m.is_mirtek)?.id ?? data[0]?.id ?? null);
+      const fromUrl = manufacturerFromUrl.current;
+      setSelectedId(
+        (current) =>
+          current ??
+          (fromUrl && data.some((m) => m.id === fromUrl) ? fromUrl : null) ??
+          data.find((m) => m.is_mirtek)?.id ??
+          data[0]?.id ??
+          null
+      );
     });
   }, []);
 
@@ -303,7 +320,8 @@ export function CatalogPage() {
 
   useEffect(() => {
     if (!selectedId) return;
-    setOpenProductId(null);
+    if (restoringProduct.current) restoringProduct.current = false;
+    else setOpenProductId(null);
     setNotice(null);
     void run("manufacturer", () => loadManufacturerData(selectedId));
   }, [selectedId]);
@@ -349,6 +367,20 @@ export function CatalogPage() {
     });
 
   const closeProduct = useCallback(() => setOpenProductId(null), []);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("m", selectedId);
+        if (openProductId) next.set("p", openProductId);
+        else next.delete("p");
+        return next;
+      },
+      { replace: true }
+    );
+  }, [selectedId, openProductId, setParams]);
 
   const switchStep = (next: StepKey) => {
     setStep(next);

@@ -46,7 +46,7 @@ const OUTCOME: Record<string, { label: string; tone: string; icon: typeof CheckC
   accepted: { label: "Принят", tone: "text-emerald-300", icon: CheckCircle2 },
   edited: { label: "Принят с правкой", tone: "text-emerald-300", icon: CheckCircle2 },
   rejected: { label: "Отклонён", tone: "text-red-300", icon: MessageSquareX },
-  replaced: { label: "Заменён ответом администратора", tone: "text-zinc-400", icon: Replace },
+  replaced: { label: "Заменён ответом проверяющего", tone: "text-zinc-400", icon: Replace },
 };
 
 /** Строка «Ответ менеджера · Принят · {аватар} Иванов, 15.12 14:02» и причина. */
@@ -56,7 +56,7 @@ export function ReviewVerdict({ item }: { item: AiFeedback }) {
     return (
       <div className="mt-2 flex items-center gap-1.5 text-[11px] text-amber-300">
         <Lock size={11} />
-        Ответ менеджера — на валидации у администратора, модели не передан
+        Ответ менеджера — на валидации у проверяющего, модели не передан
       </div>
     );
   }
@@ -91,7 +91,7 @@ export function ReviewVerdict({ item }: { item: AiFeedback }) {
           Менеджер писал: <span className="text-zinc-400 line-through decoration-zinc-600">{item.original_text}</span>
         </p>
       )}
-      {item.review_note && <p className="text-zinc-400">Комментарий администратора: {item.review_note}</p>}
+      {item.review_note && <p className="text-zinc-400">Комментарий проверяющего: {item.review_note}</p>}
     </div>
   );
 }

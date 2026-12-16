@@ -11,6 +11,7 @@ import type {
   UserRelevanceProfileInput,
 } from "../api/types";
 import { useAuth } from "../context/useAuth";
+import { isTenderAdmin } from "../utils/access";
 import { dialogVariants, scrimVariants } from "../utils/motion";
 import { plural } from "../utils/format";
 import { OkpdTreePicker } from "./OkpdTreePicker";
@@ -473,7 +474,7 @@ export function ProfilesManager({
   onEditingChange?: (title: string | null) => void;
 }) {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isTenderAdmin(user);
   const [editing, setEditing] = useState<UserRelevanceProfile | "new" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

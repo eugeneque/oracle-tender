@@ -61,8 +61,14 @@ CHIP = {
     "amber": (HexColor("#FEF3C7"), HexColor("#B45309")),
     "neutral": (HexColor("#ECECEE"), HexColor("#52525B")),
 }
-ROLE_LABELS = {"admin": "Администратор", "analyst": "Аналитик", "user": "Пользователь"}
-ROLE_CHIP = {"admin": "purple", "analyst": "blue", "user": "neutral"}
+ROLE_LABELS = {
+    "admin": "Администратор",
+    "tender_specialist": "Тендерный специалист",
+    "analyst": "Аналитик",
+    "user": "Пользователь",
+    "manager": "Менеджер",
+}
+ROLE_CHIP = {"admin": "purple", "tender_specialist": "amber", "analyst": "blue", "user": "neutral", "manager": "green"}
 KIND_CHIP = {"analysis": "blue", "ai_review": "purple", "export": "green", "catalog": "amber", "analytics": "amber"}
 WEEKDAYS = ["Понедельник", "Вторник", "Среда", "Четверг", "Пятница", "Суббота", "Воскресенье"]
 MONTHS = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"]

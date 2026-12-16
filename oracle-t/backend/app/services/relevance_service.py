@@ -87,7 +87,9 @@ class RelevanceOutcome:
 
 
 def tokenize(text: str) -> list[str]:
-    return [match.group(0).lower() for match in _WORD_RE.finditer(text or "")]
+    # «ё» = «е» (16.12.2026): «Поставка электросчётчиков для МУП …» не совпадала с ключом
+    # «электросчетчик*» — ключи пишут через «е», а заказчики — как придётся.
+    return [match.group(0).lower().replace("ё", "е") for match in _WORD_RE.finditer(text or "")]
 
 
 def _stem(word: str) -> str:
@@ -109,7 +111,7 @@ def _term_positions(tokens: list[str], term: str) -> list[int]:
     каждом ключе — лишняя обязанность для человека, который их пишет).
     """
 
-    term = term.strip().lower()
+    term = term.strip().lower().replace("ё", "е")
     if not term:
         return []
     if term.endswith("*"):

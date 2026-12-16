@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.core.jobs import enqueue_standalone, latest_standalone
 from app.db.session import get_db
 from app.models.job import JobKind
@@ -72,7 +72,7 @@ def get_current_poll(
 def post_poll_source(
     source_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     source = db.get(Source, source_id)
     if source is None:

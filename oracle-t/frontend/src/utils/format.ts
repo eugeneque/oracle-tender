@@ -236,24 +236,62 @@ export function registryStateStyle(state: string): { label: string; className: s
 // однофазные многофункциональные МИРТЕК-12-РУ-SP17» — так модели называет реестр ФГИС и часть
 // сайтов. В справочнике нужна только модель (замечание 14.10.2026): приписка съедала ширину
 // карточки, и в матрице вместо «МИРТЕК-12-РУ-SP17» читалось «Счетчики электрическ…».
-const DESCRIPTIVE_HEAD = /^(сч[её]тчик|прибор|устройств|измерител|преобразовател)/i;
+const DESCRIPTIVE_HEAD = /^(сч[её]тчик|электросч[её]тчик|прибор|устройств|измерител|преобразовател)/i;
+// Прилагательные перед описанием: «Многофункциональный однофазный счетчик электроэнергии CE210
+// C10.746…» у Энергомеры (замечание 16.12.2026: «сократить наименования модификаций»).
+const LEADING_ADJECTIVE = /^(многофункциональн|однофазн|тр[её]хфазн|интеллектуальн|электронн|многотарифн|малогабаритн|статическ)[а-яё]*,?$/i;
 const LOWERCASE_WORD = /^(?:[а-яё][а-яё,\-–]*|[-–—])$/;
+const QUALIFIER_WORD = /^(?:со?|без|для)$/;
+// Обозначение модели начинается с цифры, латиницы или кавычки: «CE210…», ««Пульсар 1Т»», «i-PROM.1».
+const MODEL_LIKE = /^[«"0-9A-Za-z]/;
+const TRAILING_ADJECTIVE = /[а-яё](?:ый|ий|ой|ая|ое|ые|ие)[,]?$/;
 
 /** Наименование прибора без описательной приписки: «Счетчик электроэнергии трехфазный
  * МИР С-04 малогабаритный» → «МИР С-04». Полное название остаётся в подсказке и в базе —
  * по нему ищут в реестре и сопоставляют с ТЗ. */
+// Короткие названия для соседних плашек (замечание 16.12.2026): сокращение не должно склеивать
+// разные модели — «Счетчик … наружный МИР С-04» и «Счетчик … МИР С-04 малогабаритный» оба дали
+// бы «МИР С-04». Совпавшим возвращается полное название, остальным — короткое.
+export function distinctDisplayNames(names: string[]): Map<string, string> {
+  const byShort = new Map<string, Set<string>>();
+  for (const name of names) {
+    const short = productDisplayName(name);
+    (byShort.get(short) ?? byShort.set(short, new Set()).get(short)!).add(name.trim());
+  }
+  const result = new Map<string, string>();
+  for (const name of names) {
+    const short = productDisplayName(name);
+    result.set(name, (byShort.get(short)?.size ?? 0) > 1 ? name.trim() : short);
+  }
+  return result;
+}
+
 export function productDisplayName(name: string): string {
   const trimmed = name.trim();
-  if (!DESCRIPTIVE_HEAD.test(trimmed)) return trimmed;
   const words = trimmed.split(/\s+/);
-  let start = 1;
-  while (start < words.length && LOWERCASE_WORD.test(words[start])) start += 1;
+  let head = 0;
+  while (head < words.length - 1 && LEADING_ADJECTIVE.test(words[head])) head += 1;
+  if (!DESCRIPTIVE_HEAD.test(words[head] ?? "")) return trimmed;
+  let start = head + 1;
+  // «… прибор учета электрической энергии со сплит-дисплеем i-PROM.1» — оговорка с предлогом
+  // отличает модель от соседней «i-PROM.1» и остаётся: «i-PROM.1 со сплит-дисплеем».
+  let qualifier = -1;
+  while (start < words.length && LOWERCASE_WORD.test(words[start])) {
+    if (qualifier < 0 && QUALIFIER_WORD.test(words[start])) qualifier = start;
+    start += 1;
+  }
+  const modelFirst = MODEL_LIKE.test(words[start] ?? "");
   let end = words.length;
-  while (end > start + 1 && LOWERCASE_WORD.test(words[end - 1])) end -= 1;
+  // Хвостовое прилагательное («МИР С-04 малогабаритный») — приписка; перечень функций после
+  // обозначения («Пульсар 1Т ЖКИ оптопорт 5/60 A без кнопки, реле») — различие исполнений.
+  while (end > start + 1 && LOWERCASE_WORD.test(words[end - 1]) && (!modelFirst || TRAILING_ADJECTIVE.test(words[end - 1])))
+    end -= 1;
   const rest = words.slice(start, end);
   // Описание с моделью в середине («… с функцией диагностирования … ОЗЗ в сетях …») — не
   // приписка, а часть названия: обрезанный кусок читался бы бессмыслицей.
-  if (rest.filter((word) => LOWERCASE_WORD.test(word)).length >= 2) return trimmed;
-  const model = rest.join(" ").replace(/[,\s]+$/, "");
-  return model || trimmed;
+  if (!modelFirst && rest.filter((word) => LOWERCASE_WORD.test(word)).length >= 2) return trimmed;
+  // «Электросчетчик «Пульсар 1Т» 4G, RS-485» → «Пульсар 1Т 4G, RS-485»: кавычки — от приписки.
+  const model = rest.join(" ").replace(/[«»"]/g, "").replace(/[,\s]+$/, "");
+  if (!model) return trimmed;
+  return qualifier >= 0 ? `${model} ${words.slice(qualifier, start).join(" ")}` : model;
 }

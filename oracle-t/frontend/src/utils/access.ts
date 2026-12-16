@@ -13,10 +13,16 @@ import type { User, UserRole } from "../api/types";
  * «Моя компания» только на просмотр, своя учётная запись. «Настройки», «Логирование», «Аналитика»,
  * «Приложения», «Модели ИИ» и «Пользователи» ему закрыты. Что ему можно менять, сервер решает сам
  * (`role_access.MANAGER_WRITES`); здесь — что показывать.
+ *
+ * Тендерный специалист (16.12.2026, раздел 203) — в работе как администратор: «Тендеры» с проверкой
+ * ответов менеджеров, «Каталог продукции», «Моя компания», «Настройки», «Приложения». Закрыты
+ * системные блоки: «Аналитика», «Пользователи», «Обновление», «Логирование», «Модели ИИ». Проверка
+ * «может как администратор» в рабочих разделах — `isTenderAdmin`, а не `role === "admin"`.
  */
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   admin: "Администратор",
+  tender_specialist: "Тендерный специалист",
   analyst: "Аналитик",
   user: "Пользователь",
   manager: "Менеджер",
@@ -24,20 +30,21 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 
 export const ROLE_HINTS: Record<UserRole, string> = {
   admin: "Все разделы и управление системой",
+  tender_specialist: "Как администратор в тендерах, каталоге, компании, настройках и приложениях — без Аналитики, Пользователей, Обновления, Логирования и Моделей ИИ",
   analyst: "Тендеры, Аналитика с рынком ПУ, Настройки, Логирование",
   user: "Тендеры, каталог, компания, приложения — без Аналитики",
-  manager: "Тендеры и разбор ИИ (ответы — на проверку администратору), каталог и компания — просмотр",
+  manager: "Тендеры и разбор ИИ (ответы — на проверку администратору или тендерному специалисту), каталог и компания — просмотр",
 };
 
 /** Разделы с ограниченным доступом: адрес → роли, которым он открыт. Не перечисленное открыто всем. */
 export const SECTION_ROLES: Record<string, UserRole[]> = {
   "/analytics": ["admin", "analyst"],
-  "/catalog": ["admin", "user", "manager"],
-  "/company": ["admin", "user", "manager"],
-  "/apps": ["admin", "user"],
-  // Ответы менеджеров: администратор их проверяет, менеджер видит свои (раздел 197).
-  "/tenders/answers": ["admin", "manager"],
-  "/settings": ["admin", "user", "analyst"],
+  "/catalog": ["admin", "tender_specialist", "user", "manager"],
+  "/company": ["admin", "tender_specialist", "user", "manager"],
+  "/apps": ["admin", "tender_specialist", "user"],
+  // Ответы менеджеров: администратор и тендерный специалист их проверяют, менеджер видит свои (раздел 197).
+  "/tenders/answers": ["admin", "tender_specialist", "manager"],
+  "/settings": ["admin", "tender_specialist", "user", "analyst"],
   "/logs": ["admin", "user", "analyst"],
   "/users": ["admin"],
   "/ai": ["admin"],
@@ -48,6 +55,15 @@ export function canOpen(user: User | null | undefined, to: string): boolean {
   const path = to.split("?")[0];
   const section = Object.keys(SECTION_ROLES).find((prefix) => path === prefix || path.startsWith(`${prefix}/`));
   return !section || (!!user && SECTION_ROLES[section].includes(user.role));
+}
+
+/**
+ * Администратор или тендерный специалист — «как администратор» в рабочих разделах (раздел 203):
+ * общие профили, каталог, компания, настройки, приложения, проверка ответов менеджеров.
+ * Системные блоки (пользователи, обновление, логи, модели ИИ) — по `role === "admin"`.
+ */
+export function isTenderAdmin(user: User | null | undefined): boolean {
+  return user?.role === "admin" || user?.role === "tender_specialist";
 }
 
 /** Менеджер: правка закрыта в «Каталоге», «Моей компании», матрице, этапах и отметках (раздел 197). */

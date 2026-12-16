@@ -20,7 +20,7 @@ from app.models.ai_feedback import AiScoreFeedback, FeedbackKind, FeedbackStatus
 from app.models.job import BackgroundJob, JobKind
 from app.models.log import LogLevel
 from app.models.tender import Tender
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, is_tender_admin
 from app.services import ai_conclusion_service, ai_profile_service
 from app.services.audit import log_action
 
@@ -82,7 +82,7 @@ def create(
             author = db.get(User, waiting.user_id) if waiting.user_id else None
             raise FeedbackConflict(
                 f"Ответ от {author.full_name if author else 'менеджера'} уже на валидации — "
-                "дождитесь решения администратора"
+                "дождитесь решения проверяющего"
             )
 
     if for_review:
@@ -105,7 +105,7 @@ def create(
     db.flush()
     # Администратор, ответивший сам, решает этим и ответы менеджеров на проверке: они
     # остаются в архиве как «заменён ответом администратора».
-    if actor.role == UserRole.ADMIN.value:
+    if is_tender_admin(actor):
         _replace_waiting(db, tender.id, by=feedback, actor=actor)
     log_action(
         db,
@@ -158,8 +158,8 @@ def _lock_for_review(db: Session, feedback_id: uuid.UUID, actor: User) -> AiScor
     """Ответ менеджера под блокировкой строки: два администратора, нажавшие одновременно,
     не примут и не отклонят один ответ дважды — второй увидит, кто успел первым."""
 
-    if actor.role != UserRole.ADMIN.value:
-        raise FeedbackError("Ответы менеджеров проверяет администратор")
+    if not is_tender_admin(actor):
+        raise FeedbackError("Ответы менеджеров проверяет администратор или тендерный специалист")
     item = db.scalar(
         select(AiScoreFeedback).where(AiScoreFeedback.id == feedback_id).with_for_update()
     )
@@ -380,8 +380,8 @@ def set_precedent(
         raise FeedbackError("Замечание не найдено — обновите карточку")
     if item.kind != FeedbackKind.DISAGREE.value:
         raise FeedbackError("Прецедентом бывает только несогласие")
-    if item.user_id != actor.id and actor.role != UserRole.ADMIN.value:
-        raise FeedbackError("Менять это может автор замечания или администратор")
+    if item.user_id != actor.id and not is_tender_admin(actor):
+        raise FeedbackError("Менять это может автор замечания, администратор или тендерный специалист")
     item.share_as_precedent = share
     log_action(
         db,
@@ -495,7 +495,7 @@ ANSWER_FILTERS = ("awaiting", "accepted", "rejected", "all")
 def _answers_query(user: User, view: str):
     query = select(AiScoreFeedback).where(AiScoreFeedback.needs_review.is_(True))
     # Менеджер видит только свои ответы — со статусом проверки, без кнопок.
-    if user.role != UserRole.ADMIN.value:
+    if not is_tender_admin(user):
         query = query.where(AiScoreFeedback.user_id == user.id)
     if view == "awaiting":
         query = query.where(AiScoreFeedback.status == FeedbackStatus.AWAITING_REVIEW.value)
@@ -579,7 +579,7 @@ def count_awaiting(db: Session, user: User) -> int:
     query = select(func.count()).select_from(AiScoreFeedback).where(
         AiScoreFeedback.status == FeedbackStatus.AWAITING_REVIEW.value
     )
-    if user.role != UserRole.ADMIN.value:
+    if not is_tender_admin(user):
         query = query.where(AiScoreFeedback.user_id == user.id)
     return db.scalar(query) or 0
 

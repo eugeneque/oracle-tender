@@ -31,6 +31,7 @@ import { RelevanceProfileSection } from "../components/settings/RelevanceProfile
 import { SourcesSection } from "../components/settings/SourcesSection";
 import { SpecialistFeedbackSection } from "../components/settings/SpecialistFeedbackSection";
 import { useAuth } from "../context/useAuth";
+import { canOpen, isTenderAdmin } from "../utils/access";
 import { SPRING_SNAPPY, SPRING_SOFT } from "../utils/motion";
 
 /**
@@ -187,6 +188,7 @@ function SettingsSearch({
   sources: Source[];
   onPick: (entry: SearchEntry) => void;
 }) {
+  const { user } = useAuth();
   const [query, setQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -222,8 +224,12 @@ function SettingsSearch({
               keywords: "площадка источник",
             },
       );
-    return [...SEARCH_INDEX, ...sourceEntries].filter((entry) => isAdmin || !entry.adminOnly);
-  }, [sources, isAdmin]);
+    // Переходы в другие разделы — только туда, куда роль пускает (тендерному специалисту, например,
+    // не показывать «Логирование», «Пользователей» и «Модели ИИ», раздел 203).
+    return [...SEARCH_INDEX, ...sourceEntries].filter(
+      (entry) => (isAdmin || !entry.adminOnly) && (!entry.to || canOpen(user, entry.to)),
+    );
+  }, [sources, isAdmin, user]);
 
   const results = useMemo(() => {
     if (!query.trim()) return [];
@@ -357,7 +363,8 @@ function SettingsSearch({
 
 export function SettingsPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  // Тендерный специалист в «Настройках» — как администратор (раздел 203).
+  const isAdmin = isTenderAdmin(user);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [sources, setSources] = useState<Source[]>([]);

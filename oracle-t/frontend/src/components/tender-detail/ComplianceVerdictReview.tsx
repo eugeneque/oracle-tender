@@ -9,6 +9,7 @@ import type {
   ComplianceStatusCode,
 } from "../../api/types";
 import { useAuth } from "../../context/useAuth";
+import { isTenderAdmin } from "../../utils/access";
 import { complianceLabel, formatDateTime } from "../../utils/format";
 
 /**
@@ -60,7 +61,7 @@ export function ComplianceVerdictReview({
   // Менеджер матрицу только смотрит (раздел 197): исправление вердикта уходит модели прецедентом.
   const readOnly = user?.role === "manager";
   const canWithdraw = (authorId: string | null) =>
-    !readOnly && (user?.role === "admin" || authorId === user?.id);
+    !readOnly && (isTenderAdmin(user) || authorId === user?.id);
 
   const run = async (request: () => Promise<ComplianceMatrix>) => {
     setIsBusy(true);

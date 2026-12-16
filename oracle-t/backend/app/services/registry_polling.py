@@ -72,7 +72,8 @@ POLL_RUNNING = "running"
 # (контрактный производитель в заметке, снимок строк), 5 — 14.12 (корпус словом «Корпус W9»,
 # уровень локализации «D17-2», действующая запись лучше истёкшей). Раньше новые правила доходили
 # до данных только следующим опросом — замечание 20.11.2026 «с РПП пока беда» смотрело старые привязки.
-MATCH_RULES_VERSION = 5
+# 6 — 16.12 (автозапись, сохранённая формой без правок, снова автоматическая — `is_auto_record`).
+MATCH_RULES_VERSION = 6
 # После неудачного опроса (реестр не ответил) при перезапусках не долбить его снова и снова.
 _RETRY_AFTER_ERROR_HOURS = 6
 
@@ -517,6 +518,24 @@ def _row_from_json(data: dict) -> RegistryRow:
     return RegistryRow(**{key: value for key, value in values.items() if key in known})
 
 
+AUTO_NOTE_PREFIX = "Найдено автоматически"
+
+
+def is_auto_record(record: ProductRegistryRecord) -> bool:
+    """Запись завёл опрос реестра, и человек её не подтверждал — опрос вправе её заменить или снять.
+
+    Отметка `auto_found_at` пропадает при любом сохранении формы «править», даже без правок
+    (замечание 16.12.2026: у МИРТЕК-12-РУ-SP17 с 12.11.2026 стояла запись ГИСП чужого корпуса
+    «МИРТЕК-12-РУ-D17-2» — правило корпуса появилось в тот же день, но опросы её больше не
+    трогали: после открытия формы она считалась ручной). Запись с заметкой опроса без отметки
+    «сверено» — по-прежнему автоматическая; запись, которую человек сверил или описал своими
+    словами, — его решение, как раньше."""
+
+    if record.auto_found_at is not None:
+        return True
+    return not record.verified_by_user and (record.note or "").startswith(AUTO_NOTE_PREFIX)
+
+
 def _apply_rows(db: Session, poll: AdmissionRegistryPoll, registry: str, rows: list[RegistryRow]) -> None:
     prepared = [(row, _fold(row.raw or row.product_name), _fold(row.organization)) for row in rows]
     now = datetime.now(timezone.utc)
@@ -533,7 +552,7 @@ def _apply_rows(db: Session, poll: AdmissionRegistryPoll, registry: str, rows: l
     for keys in _product_keys(db):
         poll.products_checked += 1
         record = records.get(keys.product.id)
-        manual = record is not None and record.auto_found_at is None
+        manual = record is not None and not is_auto_record(record)
         row = _best_row(keys, prepared)
         if row is None:
             if record is not None and not manual:
@@ -553,7 +572,7 @@ def _apply_rows(db: Session, poll: AdmissionRegistryPoll, registry: str, rows: l
         record.url = row.url or source_url
         record.score = row.score
         record.note = (
-            f"Найдено автоматически {now.astimezone().strftime('%d.%m.%Y')} в выгрузке "
+            f"{AUTO_NOTE_PREFIX} {now.astimezone().strftime('%d.%m.%Y')} в выгрузке "
             f"«{poll.file_name or 'реестра'}»: {row.product_name[:300]}"
             + (f" — {row.organization[:120]}" if row.organization else "")
             + _contract_note(keys, row)

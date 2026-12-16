@@ -257,6 +257,24 @@ def upsert_record(
     if record is None:
         record = ProductRegistryRecord(product_id=product.id, registry=registry)
         db.add(record)
+    auto_found_at = record.auto_found_at
+    # Форма «править», сохранённая без правок и без «сверено», не делает автозапись ручной
+    # (замечание 16.12.2026, МИРТЕК-12-РУ-SP17): иначе опрос реестра её больше не исправит.
+    untouched = auto_found_at is not None and not verified and (
+        record.presence,
+        record.record_number,
+        record.issued_at,
+        record.valid_to,
+        record.url,
+        record.note,
+    ) == (
+        presence,
+        (record_number or "").strip() or None,
+        issued_at,
+        valid_to,
+        (url or "").strip() or None,
+        (note or "").strip() or None,
+    )
     record.presence = presence
     record.record_number = (record_number or "").strip() or None
     record.issued_at = issued_at
@@ -267,7 +285,7 @@ def upsert_record(
     record.verified_at = datetime.now(timezone.utc) if verified else None
     record.updated_by_id = actor.id if actor else None
     # Запись человека — автоматический опрос реестра её больше не перезаписывает.
-    record.auto_found_at = None
+    record.auto_found_at = auto_found_at if untouched else None
     db.flush()
 
     log_action(

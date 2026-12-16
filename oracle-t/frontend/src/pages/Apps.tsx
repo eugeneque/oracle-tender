@@ -13,6 +13,7 @@ import { APP_STATUS_EVENT } from "../components/apps/AppKit";
 import { APP_STATUS_LABELS, visibleApps } from "../components/apps/appsCatalog";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useAuth } from "../context/useAuth";
+import { isTenderAdmin } from "../utils/access";
 
 /**
  * «Приложения» (23.10.2026, бывшие «Интеграции») — сетка карточек внешних сервисов по образцу
@@ -98,7 +99,7 @@ type Filter = "all" | "connected" | "off";
 
 export function AppsPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isTenderAdmin(user);
   const apps = visibleApps(isAdmin);
   const statuses = useAppStatuses(apps, isAdmin);
   const [filter, setFilter] = useState<Filter>("all");
@@ -199,7 +200,7 @@ export function AppsPage() {
 export function AppDetailPage() {
   const { appKey } = useParams();
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isTenderAdmin(user);
   const app = visibleApps(isAdmin).find((item) => item.key === appKey);
   const [info, setInfo] = useState<AppStatusInfo | undefined>();
 

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Lock } from "lucide-react";
 
 import { useAuth } from "../../context/useAuth";
-import { MANAGER_LOCK_HINT } from "../../utils/access";
+import { MANAGER_LOCK_HINT, isTenderAdmin } from "../../utils/access";
 import { cx } from "./cx";
 
 /**
@@ -42,11 +42,14 @@ export function ManagerLock({
   );
 }
 
-/** Действие администратора: администратору — как есть, менеджеру — под замочком, остальным — нет. */
+/**
+ * Действие администратора: администратору и тендерному специалисту (раздел 203) — как есть,
+ * менеджеру — под замочком, остальным — нет.
+ */
 export function AdminOnly({ children, block = false, className }: { children: ReactNode; block?: boolean; className?: string }) {
-  const role = useAuth().user?.role;
-  if (role === "admin") return <>{children}</>;
-  if (role === "manager")
+  const user = useAuth().user;
+  if (isTenderAdmin(user)) return <>{children}</>;
+  if (user?.role === "manager")
     return (
       <ManagerLock block={block} className={className}>
         {children}

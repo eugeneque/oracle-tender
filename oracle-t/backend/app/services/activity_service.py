@@ -21,7 +21,7 @@ from app.models.catalog_queue import CatalogLookupTask, CatalogQueueStatus
 from app.models.job import BackgroundJob, JobKind, JobStatus
 from app.models.tender import Tender
 from app.models.ai_feedback import AiScoreFeedback, FeedbackStatus
-from app.models.user import User, UserRole
+from app.models.user import User, UserRole, is_tender_admin
 from app.schemas.activity import ActivityCounter, ActivityFeed, ActivityItem
 from app.services.job_queue_service import KIND_LABELS
 
@@ -340,7 +340,8 @@ _OUTCOME_TITLE = {
     "accepted": "Ваш ответ принят",
     "edited": "Ваш ответ принят с правкой",
     "rejected": "Ваш ответ отклонён",
-    "replaced": "Администратор ответил сам",
+    # Решает администратор или тендерный специалист (раздел 203) — подпись без роли, имя — в `owner_name`.
+    "replaced": "Проверяющий ответил сам",
 }
 
 
@@ -351,7 +352,7 @@ def _answers(db: Session, user: User) -> list[ActivityItem]:
     from app.services import ai_feedback_service
 
     items: list[ActivityItem] = []
-    if user.role == UserRole.ADMIN.value:
+    if is_tender_admin(user):
         waiting = ai_feedback_service.count_awaiting(db, user)
         if waiting:
             oldest = db.scalar(

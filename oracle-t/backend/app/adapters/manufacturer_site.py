@@ -35,6 +35,7 @@ from bs4 import BeautifulSoup
 from loguru import logger
 
 from app.adapters.http_utils import DEFAULT_USER_AGENT, fetch_with_retry, resolve_verify
+from app.services import manual_documents
 
 REQUEST_TIMEOUT_SECONDS = 25.0
 # Вежливая пауза между запросами к одному сайту: мы ходим по чужому публичному сайту без
@@ -188,8 +189,14 @@ class ManufacturerSiteAdapter:
             return None
         if _NEGATIVE_KEYWORDS.search(haystack):
             return None
+        # Документ на программу, монтаж, пульт, поверку — не руководство на прибор, а
+        # «руководство по эксплуатации» важнее прочих «руководств» (замечание 16.12.2026:
+        # у i-PROM побеждало «Руководство оператора» конфигуратора — первое на странице).
+        rank = manual_documents.manual_rank(text, url)
+        if rank == 0:
+            return None
 
-        score = 1.0
+        score = 1.0 + 0.5 * (rank - 1)
         if _MANUAL_KEYWORDS.search(text):
             score += 1.0  # явная подпись «Руководство по эксплуатации» — сильный признак
         # Совпадение модели в имени файла/подписи важнее, чем на странице целиком:

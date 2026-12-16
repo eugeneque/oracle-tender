@@ -101,6 +101,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   только `MODEL_VISIBLE`), страница «Тендеры → Ответы» (`pages/Answers.tsx`, `ai_feedback_service.accept/reject/replace`),
   каталог/компания — под замочком (`board/ManagerLock.tsx`), вкладка «Информация» и просмотры
   (`tender_info_service`, таблица `tender_views`), аватары BoardUI (`board/Avatar.tsx`); раздел 197.
+- Роль «Тендерный специалист» (16.12.2026, `tender_specialist`): в работе как администратор — проверка «как админ»
+  `models/user.is_tender_admin` / `deps.require_tender_admin`, на фронте `access.isTenderAdmin`; системные блоки
+  (Аналитика, Пользователи, Обновление, Логирование, Модели ИИ) — `require_admin`/`require_analytics`, «Логирование» —
+  `role_access.SPECIALIST_CLOSED`; раздел 203.
 - Подтверждение «Расшифровки кодов» по позициям (16.12.2026): галочки у обозначений, у снятых — интерфейс модификации
   решением аналитика, причина только для снятых (`POST /meter-market/types/{id}/confirm-codes`, `ConfirmCodesDialog.tsx`);
   позиция буквы в обозначении по ролям кодов группы (`code_decoder.group_role`: S в «S2T2HQ» у МИР — реле, не DIN),

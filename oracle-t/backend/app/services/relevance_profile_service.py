@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.models.relevance_profile import RelevanceProfile, RelevanceProfileMatch
 from app.models.tender import Tender
-from app.models.user import User, UserRole
+from app.models.user import User, is_tender_admin
 from app.services import relevance_service
 from app.services.relevance_service import exclusion_text, match_profile, tender_text, tokenize
 
@@ -195,8 +195,8 @@ def prepare_for_filter(db: Session, profile_id: uuid.UUID) -> RelevanceProfile |
 
 
 def can_edit(profile: RelevanceProfile, user: User) -> bool:
-    """Общие профили — только администратор; личные — автор или администратор."""
+    """Общие профили — только администратор (и тендерный специалист); личные — автор или они."""
 
-    if user.role == UserRole.ADMIN.value:
+    if is_tender_admin(user):
         return True
     return not profile.is_default and profile.owner_id == user.id

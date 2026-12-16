@@ -78,6 +78,9 @@ class IngestOutcome:
     ai_failed: int = 0
     characteristics_saved: int = 0
     messages: list[str] = field(default_factory=list)
+    # Почему не скачался или не прочитался документ — для ответа кнопки «Перечитать»
+    # (замечание 16.12.2026: «не скачалось» без причины при «прочитан: 33 значения»).
+    failure_reason: str | None = None
 
 
 class RobotsGate:
@@ -181,10 +184,13 @@ def ingest_manuals(
         verify=resolve_verify(manufacturer.website or "https://example.com"),
     ) as client:
         for product in products:
-            if not refresh and _has_manual_characteristics(db, product):
+            url = _manual_url(db, product)
+            # Ссылка сменилась после разбора (обход нашёл руководство по эксплуатации вместо
+            # руководства оператора, 16.12.2026) — прочитанное из прежнего документа заменяется.
+            relinked = bool(url and product.manual_read_url and product.manual_read_url != url)
+            if not refresh and not relinked and _has_manual_characteristics(db, product):
                 outcome.skipped_have_data += 1
                 continue
-            url = _manual_url(db, product)
             if not url:
                 outcome.skipped_no_link += 1
                 continue
@@ -201,6 +207,8 @@ def ingest_manuals(
             if url in parsed:
                 # Тот же документ уже разобран в этом прогоне — записываем результат модели
                 # без повторного скачивания и без повторного обращения к YandexGPT.
+                if relinked:
+                    _drop_manual_values(db, product)
                 outcome.reused_documents += 1
                 outcome.characteristics_saved += _apply(db, product, parsed[url], actor=actor)
                 product.manual_read_url = url
@@ -213,14 +221,17 @@ def ingest_manuals(
             if outcome.processed >= limit:
                 continue
 
-            text = _download_text(client, url)
+            text, reason = _download_text(client, url)
             if not text:
                 outcome.failed += 1
+                outcome.failure_reason = reason
                 continue
 
             outcome.processed += 1
             if not use_ai:
                 continue
+            if relinked:
+                _drop_manual_values(db, product)
             try:
                 characteristics, saved = _extract(db, product, text, actor=actor)
             except AiQuotaExceededError as exc:
@@ -340,6 +351,20 @@ def ingest_uploaded_manual(
     return outcome
 
 
+def _drop_manual_values(db: Session, product: Product) -> None:
+    """Значения, прочитанные из прежнего документа по ссылке, — кроме подтверждённых человеком."""
+
+    for item in db.scalars(
+        select(ProductCharacteristic).where(
+            ProductCharacteristic.product_id == product.id,
+            ProductCharacteristic.source == CharacteristicSource.USER_MANUAL.value,
+            ProductCharacteristic.verified_by_user.is_(False),
+        )
+    ):
+        db.delete(item)
+    db.flush()
+
+
 def _has_manual_characteristics(db: Session, product: Product) -> bool:
     return (
         db.scalar(
@@ -366,8 +391,9 @@ def _manual_url(db: Session, product: Product) -> str | None:
     return value if value and value.startswith("http") else None
 
 
-def _download_text(client: httpx.Client, url: str) -> str | None:
-    """Файл руководства → текст. `None` — не скачался, слишком велик или формат не поддержан."""
+def _download_text(client: httpx.Client, url: str) -> tuple[str | None, str | None]:
+    """Файл руководства → (текст, `None`) либо (`None`, причина): не скачался, слишком велик,
+    формат не поддержан или в нём нет текста."""
 
     try:
         before_network()  # раздел 200
@@ -378,19 +404,25 @@ def _download_text(client: httpx.Client, url: str) -> str | None:
                 buffer.write(chunk)
                 if buffer.tell() > MAX_MANUAL_BYTES:
                     logger.warning(f"Руководство {url} больше {MAX_MANUAL_BYTES} байт — пропущено")
-                    return None
+                    return None, f"файл больше {MAX_MANUAL_BYTES // (1024 * 1024)} МБ"
             content = buffer.getvalue()
+    except httpx.HTTPStatusError as exc:
+        logger.warning(f"Руководство {url} не загружено: {exc}")
+        return None, f"сайт ответил «{exc.response.status_code}» — файла по ссылке нет или он закрыт"
     except Exception as exc:  # noqa: BLE001 - один недоступный документ не должен ронять прогон
         logger.warning(f"Руководство {url} не загружено: {exc}")
-        return None
+        return None, f"сайт не отдал файл ({type(exc).__name__})"
 
     extension = _extension_of(url) or sniff_extension(content)
     try:
         text = extract_text(extension, content)
     except Exception as exc:  # noqa: BLE001 - см. выше
         logger.warning(f"Руководство {url} не разобрано: {exc}")
-        return None
-    return (text or "")[:MAX_MANUAL_CHARS] or None
+        return None, f"файл {extension or 'без расширения'} не читается"
+    text = (text or "")[:MAX_MANUAL_CHARS]
+    if not text.strip():
+        return None, "в файле нет текста (скан без текстового слоя?)"
+    return text, None
 
 
 def _extension_of(url: str) -> str | None:
@@ -442,3 +474,75 @@ def _apply(db: Session, product: Product, characteristics: list, *, actor: User)
     )
     db.commit()
     return outcome.saved
+
+
+def repair_wrong_manual_links(db: Session) -> int:
+    """Снять ссылки «на руководство», которые ведут на документ не о приборе, и прочитанное из
+    них (замечание 16.12.2026). До правила `manual_documents` у i-PROM в «Руководство по
+    эксплуатации» попало «Руководство оператора» конфигуратора, у i-prom.3Z — «Описание типа»,
+    и модель читала из них «значения» прибора. Ссылка, которую внёс или подтвердил человек, не
+    трогается. Обход сайта производителя ставится в очередь: он найдёт настоящее руководство
+    по новому правилу, а разбор прочитает его. Повторный запуск ничего не находит.
+
+    Возвращает число моделей, у которых ссылка снята."""
+
+    from app.adapters.manufacturer_catalog import PROFILES
+    from app.models.catalog_queue import CatalogQueueReason
+    from app.services import catalog_queue_service, catalog_site_sync, manual_documents
+
+    group_name, field_name = MANUAL_FIELD
+    links = db.scalars(
+        select(ProductCharacteristic).where(
+            ProductCharacteristic.group_name == group_name,
+            ProductCharacteristic.field_name == field_name,
+            ProductCharacteristic.verified_by_user.is_(False),
+            ProductCharacteristic.source != CharacteristicSource.MANUAL_ENTRY.value,
+        )
+    ).all()
+    wrong = [link for link in links if link.value and manual_documents.NOT_DEVICE_MANUAL_RE.search(link.value)]
+    if not wrong:
+        return 0
+    manufacturers: set = set()
+    for link in wrong:
+        product = db.get(Product, link.product_id)
+        if product is None:
+            continue
+        _drop_manual_values(db, product)
+        db.delete(link)
+        product.manual_read_url = None
+        manufacturers.add(product.manufacturer_id)
+        log_action(
+            db,
+            component=COMPONENT,
+            action=f"repair_manual_link:{product.id}",
+            result="success",
+            level=LogLevel.INFO,
+            details=(
+                f"{product.model_name}: ссылка «на руководство» вела не на руководство к прибору "
+                f"({link.value}) — снята вместе с прочитанными из неё значениями; сайт производителя "
+                "обойдётся заново"
+            ),
+        )
+    db.commit()
+    by_name = {profile.manufacturer_legal_name: key for key, profile in PROFILES.items()}
+    for manufacturer in db.scalars(select(Manufacturer).where(Manufacturer.id.in_(manufacturers))):
+        key = catalog_site_sync.MIRTEK_ADAPTER_KEY if manufacturer.is_mirtek else by_name.get(manufacturer.legal_name)
+        if key:
+            catalog_queue_service.enqueue(db, adapter_key=key, reason=CatalogQueueReason.MANUAL, run_now=False)
+    return len(wrong)
+
+
+def manual_values_count(db: Session, product: Product) -> int:
+    """Сколько значений модели прочитано из руководства — для ответа «перечитать не удалось»."""
+
+    from sqlalchemy import func
+
+    return (
+        db.scalar(
+            select(func.count(ProductCharacteristic.id)).where(
+                ProductCharacteristic.product_id == product.id,
+                ProductCharacteristic.source == CharacteristicSource.USER_MANUAL.value,
+            )
+        )
+        or 0
+    )

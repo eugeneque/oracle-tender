@@ -181,10 +181,46 @@ def _number(value: str) -> float:
     return float(value.replace(",", "."))
 
 
+# Поле справочника «Максимальный ток: 10 А, 100 А» — перечень исполнений типа: брать нужно все
+# числа, а не первое. Раньше у МИРТЕК-32-РУ-D37 из «10 А, 100 А» и «57,7 В, 220 В или 230 В»
+# выходило только полукосвенное и косвенное включение, и прибора не было среди «Трёхфазных
+# прямого включения на DIN-рейку» (замечание 16.12.2026).
+_CURRENT_FIELD_LIST = re.compile(r"Максимальный ток:\s*([^.\n]+)")
+_CURRENT_IN_LIST = re.compile(rf"(?<![\d.,])({_NUM})\s*[АA]\b")
+
+
 def _max_currents(text: str) -> list[float]:
     values = [_number(m.group(2)) for m in _CURRENT_PAIR.finditer(text)]
     values += [_number(m.group(1)) for m in _CURRENT_MAX.finditer(text)]
+    for field_value in _CURRENT_FIELD_LIST.finditer(text):
+        values += [_number(m.group(1)) for m in _CURRENT_IN_LIST.finditer(field_value.group(1))]
     return values
+
+
+# Напряжение и токи в условном обозначении исполнения: «МИРТЕК-32-РУ-D37-A1R1-**230-5-100A**-…»,
+# «НАРТИС-И300-W133-2-A5SR1-**57-5-10A**-…». Это включение именно этой модели, а характеристики
+# могли прийти из «Описания типа» на все исполнения сразу («57,7 В, 220 В или 230 В»).
+_DESIGNATION_RATING = re.compile(
+    r"(?<![\d.,])(57|58|100|127|220|230|240)\s*[-‐‑–]\s*(\d+(?:[.,]\d+)?)\s*[-‐‑–]\s*(\d+(?:[.,]\d+)?)\s*[AА](?![A-Za-zА-Яа-я])"
+)
+
+
+def connection_from_designation(*designations: str | None) -> str | None:
+    """Включение по обозначению исполнения: 57,7 В — косвенное; 230 В и максимальный ток от
+    40 А — прямое; 230 В и до 12,5 А — полукосвенное. `None` — обозначение этого не называет
+    или называет разное."""
+
+    found: set[str] = set()
+    for designation in designations:
+        for match in _DESIGNATION_RATING.finditer(designation or ""):
+            voltage, maximum = int(match.group(1)), _number(match.group(3))
+            if voltage in (57, 58, 100):
+                found.add(CONNECTION_INDIRECT)
+            elif maximum >= 40:
+                found.add(CONNECTION_DIRECT)
+            elif 5 < maximum <= 12.5:
+                found.add(CONNECTION_SEMI)
+    return found.pop() if len(found) == 1 else None
 
 
 def facets_from_text(text: str | None) -> MeterFacets:
@@ -276,6 +312,7 @@ def product_facets(
     model_code: str | None,
     device_type: str | None,
     characteristics: dict[str, str | None],
+    registry_modification: str | None = None,
 ) -> MeterFacets:
     """Признаки модели каталога: характеристики с подписью поля (чтобы «Максимальный
     ток: 100 А» разобрался как ток) плюс наименование."""
@@ -303,6 +340,17 @@ def product_facets(
         facets.phases = {form.phases}
     if form.mountings:
         facets.mountings = set(form.mountings)
+    # Включение, названное обозначением исполнения, важнее перечня типа в характеристиках.
+    own = connection_from_designation(model_code, model_name, registry_modification)
+    if own:
+        facets.connections = {own}
+        if own != CONNECTION_DIRECT:
+            facets.phases = {3}
+    # Сплит-исполнение бывает только прямого включения (файл «Параметры для ПУ»): трёхфазный
+    # МИРТЕК-32-РУ-SP31 без токов в характеристиках стоял в строке «включение не определено»
+    # (замечание 16.12.2026).
+    if not facets.connections and facets.phases and facets.mountings == {MOUNT_SPLIT}:
+        facets.connections = {CONNECTION_DIRECT}
     return facets
 
 
@@ -388,6 +436,7 @@ def product_kinds_from_values(product, values: dict[str, str | None]) -> list[st
         model_code=product.model_code,
         device_type=product.device_type,
         characteristics=values,
+        registry_modification=getattr(product, "registry_modification", None),
     )
     if not (facets.hv or (facets.phases and facets.connections)):
         return []

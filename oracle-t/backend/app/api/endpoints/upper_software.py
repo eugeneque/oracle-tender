@@ -11,7 +11,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.manufacturer import Product
 from app.models.user import User
@@ -50,7 +50,7 @@ def get_platforms(db: Session = Depends(get_db), _user: User = Depends(get_curre
     status_code=status.HTTP_202_ACCEPTED,
 )
 def post_platform_sync(
-    adapter_key: str, db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    adapter_key: str, db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)
 ):
     """Ручное чтение списка одной площадки — в очередь, как обход каталога."""
 
@@ -69,7 +69,7 @@ def post_platform_sync(
     response_model=UpperSoftwareSyncOutcomeOut,
 )
 def post_platform_sync_now(
-    adapter_key: str, db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    adapter_key: str, db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)
 ):
     """Синхронное чтение — для отладки и первичного наполнения: результат виден сразу."""
 

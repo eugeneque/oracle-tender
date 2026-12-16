@@ -33,7 +33,7 @@ from app.models.compliance_review import ComplianceVerdictReview, ReviewKind, Re
 from app.models.log import LogLevel
 from app.models.manufacturer import Manufacturer
 from app.models.tender import Tender
-from app.models.user import User, UserRole
+from app.models.user import User, is_tender_admin
 from app.services import compliance_service
 from app.services.audit import log_action
 from app.services.lot_position import position_key
@@ -223,7 +223,7 @@ def withdraw(db: Session, tender: Tender, review_id: uuid.UUID, actor: User) -> 
     review = db.get(ComplianceVerdictReview, review_id)
     if review is None or review.tender_id != tender.id or not review.is_current:
         raise ReviewError("Оценка не найдена или уже отозвана — обновите карточку")
-    if review.user_id != actor.id and actor.role != UserRole.ADMIN.value:
+    if review.user_id != actor.id and not is_tender_admin(actor):
         raise ReviewError("Отозвать можно только свою оценку")
     review.is_current = False
 

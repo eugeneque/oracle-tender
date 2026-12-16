@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api, ApiError } from "../../api/client";
 import type { AiFeedback, ConclusionSnapshot } from "../../api/types";
 import { useAuth } from "../../context/useAuth";
+import { isTenderAdmin } from "../../utils/access";
 import { formatDateTime, verdictLabel } from "../../utils/format";
 import { HIDDEN_FROM_MODEL, LockedAnswer, ReviewVerdict } from "../answers/ReviewLock";
 
@@ -57,7 +58,7 @@ function PrecedentToggle({ item }: { item: AiFeedback }) {
   const [error, setError] = useState<string | null>(null);
   // Менеджер прецедент не включает: это решает администратор, принимая ответ (раздел 197).
   const canEdit =
-    user?.role === "admin" || (user?.role !== "manager" && item.user_id !== null && item.user_id === user?.id);
+    isTenderAdmin(user) || (user?.role !== "manager" && item.user_id !== null && item.user_id === user?.id);
 
   const toggle = async () => {
     setIsBusy(true);
@@ -157,7 +158,7 @@ export function AiFeedbackCard({ item, showTender = false }: { item: AiFeedback;
         <div className="mt-2">
           <LockedAnswer
             item={item}
-            hint={user?.role === "admin" ? "Проверьте его на странице «Тендеры → Ответы»" : undefined}
+            hint={isTenderAdmin(user) ? "Проверьте его на странице «Тендеры → Ответы»" : undefined}
           />
         </div>
       ) : (

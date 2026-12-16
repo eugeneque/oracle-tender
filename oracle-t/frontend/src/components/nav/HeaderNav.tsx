@@ -6,6 +6,7 @@ import { Link, useLocation } from "react-router-dom";
 import { WHATS_NEW } from "../../content/homeSlides";
 import type { Slide, SlideTone } from "../../content/homeSlides";
 import { useAuth } from "../../context/useAuth";
+import { isTenderAdmin } from "../../utils/access";
 import { SPRING_SNAPPY, dropdownVariants, staggerContainer, staggerItem } from "../../utils/motion";
 import { NAV_GROUPS, isNavItemActive, visibleNavItems } from "./navConfig";
 import { useUpdatePulse } from "./updatePulse";
@@ -145,7 +146,7 @@ export function HeaderNav() {
                 >
                   <DropdownPanel
                     items={group.items}
-                    news={groupNews(group.items, user?.role === "admin")}
+                    news={groupNews(group.items, isTenderAdmin(user))}
                     pathname={pathname}
                     search={search}
                   />

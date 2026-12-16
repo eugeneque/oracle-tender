@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "analyst" | "user" | "manager";
+export type UserRole = "admin" | "tender_specialist" | "analyst" | "user" | "manager";
 
 export interface User {
   id: string;
@@ -1729,7 +1729,7 @@ export interface AiFeedback {
   created_at: string;
   processed_at: string | null;
   user_has_avatar?: boolean;
-  /** Ответ менеджера (раздел 197): ждёт проверки администратора и модели не передаётся. */
+  /** Ответ менеджера (раздел 197): ждёт проверки администратора или тендерного специалиста (раздел 203) и модели не передаётся. */
   needs_review?: boolean;
   review_outcome?: "accepted" | "edited" | "rejected" | "replaced" | null;
   reviewed_by_id?: string | null;

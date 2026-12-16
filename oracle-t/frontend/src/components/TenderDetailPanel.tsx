@@ -60,7 +60,7 @@ import { TenderHistoryTab } from "./tender-detail/TenderHistoryTab";
 import { TenderInfoTab } from "./tender-detail/TenderInfoTab";
 import { useAuth } from "../context/useAuth";
 import { ANSWERS_CHANGED } from "../hooks/useAwaitingAnswers";
-import { MANAGER_LOCK_HINT, isManager } from "../utils/access";
+import { MANAGER_LOCK_HINT, isManager, isTenderAdmin } from "../utils/access";
 import { TenderEventsJournal, newEventsDot } from "./tender-detail/TenderEventsJournal";
 import { TenderGuaranteesRegistry } from "./tender-detail/TenderGuaranteesRegistry";
 import { TenderOverviewTab, WinnerBlock } from "./tender-detail/TenderOverviewTab";
@@ -793,7 +793,7 @@ export function TenderDetailPanel({
         setMatrix(null);
         await loadRequirements();
         setAnalysisJob(job);
-        setActiveTab("requirements");
+        setActiveTab("compliance");
       } else if (job.kind === "tender_evaluation") {
         await loadMatrix();
         setActiveTab("compliance");
@@ -940,8 +940,8 @@ export function TenderDetailPanel({
         setRunningAction("ai-feedback");
         setJobId(created.job.id);
       }
-      // Ответ администратора заменяет ответы менеджеров на валидации — перечитать их статус.
-      if (user?.role === "admin") await loadFeedback();
+      // Ответ администратора (и тендерного специалиста) заменяет ответы менеджеров на валидации — перечитать их статус.
+      if (isTenderAdmin(user)) await loadFeedback();
       window.dispatchEvent(new Event(ANSWERS_CHANGED));
     } catch (err) {
       setScoreError(err instanceof ApiError ? err.message : "Не удалось отправить замечание");
@@ -997,11 +997,9 @@ export function TenderDetailPanel({
     { key: "overview", label: "Основное" },
     { key: "documents", label: "Документы", badge: documents?.length },
     { key: "extra", label: "Дополнительно" },
-    {
-      key: "requirements",
-      label: "Требования",
-      badge: requirements?.length ?? tender.requirements_count,
-    },
+    // «Требования» — в «Ещё» (замечание тендерного специалиста 16.12.2026: «всё расписано в
+    // «Конкуренции»»). Сверяемые с приборами требования там и показаны, по строке на каждое;
+    // полный перечень (услуги, участник, поставка) нужен редко — для проверки разбора.
     { key: "compliance", label: "Конкуренция" },
     { key: "calculation", label: "Расчёт" },
     // Кто и когда работал с закупкой, версии разбора, просмотры (раздел 197) — последней.
@@ -1015,6 +1013,7 @@ export function TenderDetailPanel({
     { key: "events", label: "Журнал событий", dot: hasNewEvents },
   ];
   const moreTabs: { key: TabKey; label: string; badge?: number; dot?: boolean }[] = [
+    { key: "requirements", label: "Все требования", badge: requirements?.length ?? tender.requirements_count },
     { key: "application", label: "Заявка" },
     { key: "card", label: "Карточка закупки" },
     ...tableTabs

@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.integration_setting import RusprofileSyncResult
@@ -96,7 +96,7 @@ def get_company_profile(
 def update_company_profile(
     payload: CompanyProfileUpdate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(require_tender_admin),
 ) -> CompanyProfileOut:
     """Сохраняет форму профиля. Присланы только изменённые разделы — остальные не трогаются.
 
@@ -141,7 +141,7 @@ def list_company_profiles(
 def create_company_profile(
     payload: CompanyProfileUpdate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(require_tender_admin),
 ) -> CompanyProfileOut:
     """Заводит ещё одну компанию. Ограничения на количество нет.
 
@@ -163,7 +163,7 @@ def update_company_profile_by_id(
     profile_id: uuid.UUID,
     payload: CompanyProfileUpdate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(require_tender_admin),
 ) -> CompanyProfileOut:
     profile = _require_profile(db, profile_id)
     try:
@@ -179,7 +179,7 @@ def update_company_profile_by_id(
 def make_company_profile_primary(
     profile_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(require_tender_admin),
 ) -> CompanyProfileOut:
     """Делает компанию основной — той, с которой считается AI-оценка и синхронизируется
     история участий.
@@ -196,7 +196,7 @@ def make_company_profile_primary(
 def delete_company_profile(
     profile_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(require_tender_admin),
 ) -> Response:
     profile = _require_profile(db, profile_id)
     try:
@@ -218,7 +218,7 @@ def _sync_with_rusprofile(db: Session, profile, actor: User) -> RusprofileSyncRe
 @router.post("/rusprofile-sync", response_model=RusprofileSyncResult)
 def sync_primary_with_rusprofile(
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> RusprofileSyncResult:
     """«Обновить из rusprofile» для основной компании (18.09.2026).
 
@@ -239,7 +239,7 @@ def sync_primary_with_rusprofile(
 def sync_company_profile_with_rusprofile(
     profile_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> RusprofileSyncResult:
     """То же для любой компании из списка. У неосновных обновляются профиль, допуски и
     проекты; история участий привязана к основной и здесь не трогается."""
@@ -267,7 +267,7 @@ class EgrulCandidateOut(BaseModel):
 @router.get("/egrul-lookup", response_model=list[EgrulCandidateOut])
 def egrul_lookup(
     query: str = Query(..., min_length=3, max_length=300, description="ИНН, ОГРН, название или ссылка rusprofile"),
-    _admin: User = Depends(require_admin),
+    _admin: User = Depends(require_tender_admin),
 ) -> list[EgrulCandidateOut]:
     """Автопоиск юридических данных (раздел 7 ТЗ).
 

@@ -1,9 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
-import { Info } from "lucide-react";
+import { ChevronRight, Info } from "lucide-react";
 
 import type { Product, ProductMounting, SiType } from "../../api/types";
-import { productDisplayName } from "../../utils/format";
+import { distinctDisplayNames } from "../../utils/format";
 import { Tooltip } from "../ui/Tooltip";
 
 // Модели производителя, разложенные по исполнениям: строки — фазность, столбцы — способ
@@ -76,9 +76,41 @@ function columnsOf(p: Product): ColumnKey[] {
   return p.mountings.length ? p.mountings : ["unknown"];
 }
 
-function byName(a: Product, b: Product) {
-  return productDisplayName(a.model_name).localeCompare(productDisplayName(b.model_name), "ru");
+// Корпус Энергомеры в обозначении: «CE207 R7.849.2.OA…» → «CE207 R7», «CE208 C4.846…» → «CE208 C4»,
+// «CE101 R5.1 145» → «CE101 R5.1» (R5.1 — свой корпус). Латинская и кириллическая «CE/СЕ».
+const CORPUS_RE = /((?:C|С)(?:E|Е)\s?\d{3}[MМ]?)[\s-]+([A-ZА-Я]{1,2}\d{1,2}(?:\.\d(?!\d))?)(?=[.\s]|$)/i;
+// Меньше трёх исполнений прятать под плашку незачем: пара читается и так.
+const MIN_GROUP = 3;
+
+// Группа плашки (замечание тендерного специалиста 16.12.2026): у Энергомеры и Пульсара в
+// ячейке десятки исполнений одной модели — «CE207 R7…» ×7, «Пульсар 1Т …» ×50, — длинные
+// названия мешали найти нужный корпус. Группа — корпус Энергомеры или общая модель
+// (`model_code`), внутри — исполнения с интерфейсами.
+function groupKeyOf(p: Product, sharedCodes: Set<string>): string | null {
+  const corpus = CORPUS_RE.exec(p.model_code ?? "") ?? CORPUS_RE.exec(p.model_name);
+  if (corpus) return `${corpus[1].toUpperCase().replace(/\s+/g, "")} ${corpus[2].toUpperCase()}`;
+  const code = p.model_code?.trim();
+  return code && sharedCodes.has(code) ? code : null;
 }
+
+// Название исполнения внутри группы — без повторения ключа: «.849.2.OA.QUVLF SPDs» под «CE207 R7».
+function childLabel(label: string, key: string): string {
+  const flat = (text: string) => text.toUpperCase().replace(/[СC]/g, "C").replace(/[ЕE]/g, "E").replace(/\s+/g, "");
+  const head = flat(key);
+  let taken = 0;
+  let consumed = 0;
+  while (consumed < label.length && taken < head.length) {
+    const ch = flat(label[consumed]);
+    if (ch && ch !== head[taken]) return label;
+    taken += ch.length;
+    consumed += 1;
+  }
+  if (taken < head.length) return label;
+  const rest = label.slice(consumed).replace(/^[\s.,-]+/, "");
+  return rest || label;
+}
+
+type CellEntry = { kind: "one"; product: Product } | { kind: "group"; key: string; products: Product[] };
 
 export function ProductMatrix({
   products,
@@ -92,13 +124,35 @@ export function ProductMatrix({
   onSelect: (productId: string) => void;
 }) {
   const siCodeById = useMemo(() => new Map(siTypes.map((s) => [s.id, s.si_code])), [siTypes]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const labels = useMemo(() => distinctDisplayNames(products.map((p) => p.model_name)), [products]);
+  const labelOf = (p: Product) => labels.get(p.model_name) ?? p.model_name;
+  const byName = (a: Product, b: Product) => labelOf(a).localeCompare(labelOf(b), "ru");
+  const sharedCodes = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of products) {
+      const code = p.model_code?.trim();
+      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    return new Set([...counts].filter(([, n]) => n >= MIN_GROUP).map(([code]) => code));
+  }, [products]);
 
-  const { cells, columns, rows } = useMemo(() => {
+  // ВПУ — одной строкой во всю ширину (замечание 16.12.2026: CE401 стоял трижды — в «Сплит»,
+  // «DIN-рейка» и «Щит»): у высоковольтного прибора способ установки по столбцам не выбирают,
+  // а повтор читался как три разных модели. Столбцы и их счётчики считаются без ВПУ.
+  const { cells, columns, rows, hvProducts } = useMemo(() => {
     const cells = new Map<string, Product[]>();
     const usedColumns = new Set<ColumnKey>();
+    const hvColumns = new Set<ColumnKey>();
     const usedRows = new Set<RowKey>();
+    const hvProducts: Product[] = [];
     for (const p of products) {
       for (const row of rowsOf(p)) {
+        if (row === "hv") {
+          hvProducts.push(p);
+          columnsOf(p).forEach((col) => hvColumns.add(col));
+          continue;
+        }
         usedRows.add(row);
         for (const col of columnsOf(p)) {
           usedColumns.add(col);
@@ -107,10 +161,12 @@ export function ProductMatrix({
         }
       }
     }
+    const shown = usedColumns.size ? usedColumns : hvColumns;
     return {
       cells,
-      columns: COLUMNS.filter((c) => usedColumns.has(c.key)),
+      columns: COLUMNS.filter((c) => shown.has(c.key)),
       rows: ROWS.filter((r) => usedRows.has(r.key)),
+      hvProducts,
     };
   }, [products]);
 
@@ -126,12 +182,14 @@ export function ProductMatrix({
   const columnCount = (col: ColumnKey) =>
     new Set(rows.flatMap((r) => (cells.get(`${r.key}:${col}`) ?? []).map((p) => p.id))).size;
 
-  const renderChip = (p: Product) => {
+  // `wrap` — исполнение внутри группы: отличие (код модуля связи) стоит в конце обозначения,
+  // и обрезанное «849.2.OG.QUVLF GS0…» ничем не отличалось от соседнего.
+  const renderChip = (p: Product, label: string = labelOf(p), wrap = false) => {
     const discontinued = p.status === "discontinued";
     const siCode = p.si_type_id ? siCodeById.get(p.si_type_id) ?? null : null;
     const needsReview = p.review_status === "needs_review";
     const origin = [
-      p.model_name !== productDisplayName(p.model_name) ? p.model_name : null,
+      p.model_name.trim() !== label ? p.model_name : null,
       p.execution ? `Исполнение: ${p.execution}` : null,
       p.data_source === "fgis" ? `Заведена из реестра ФГИС${p.registry_modification ? `: ${p.registry_modification}` : ""}` : null,
       familyIds.has(p.id) ? "Запись на всю серию, без кода корпуса: показана во всех столбцах, где у серии есть корпус" : null,
@@ -150,8 +208,8 @@ export function ProductMatrix({
           }`}
         >
           <span className="min-w-0 flex-1">
-            <span className={`block truncate ${discontinued ? "text-zinc-500" : "text-zinc-200"}`}>
-              {productDisplayName(p.model_name)}
+            <span className={`block ${wrap ? "break-words" : "truncate"} ${discontinued ? "text-zinc-500" : "text-zinc-200"}`}>
+              {label}
             </span>
             {/* Регистрационный номер в Госреестре СИ; «без кода СИ» — пометка, а не пустое
                 место (вопрос тестировщика 18.09.2026). */}
@@ -166,23 +224,86 @@ export function ProductMatrix({
     );
   };
 
-  const renderCell = (row: RowKey, col: ColumnKey) => {
-    const items = cells.get(`${row}:${col}`) ?? [];
-    const active = items.filter((p) => p.status !== "discontinued").sort(byName);
-    const discontinued = items.filter((p) => p.status === "discontinued").sort(byName);
+  const entriesOf = (items: Product[]): CellEntry[] => {
+    const groups = new Map<string, Product[]>();
+    const entries: CellEntry[] = [];
+    for (const p of [...items].sort(byName)) {
+      const key = groupKeyOf(p, sharedCodes);
+      if (key) (groups.get(key) ?? groups.set(key, []).get(key)!).push(p);
+      else entries.push({ kind: "one", product: p });
+    }
+    for (const [key, members] of groups) {
+      if (members.length >= MIN_GROUP) entries.push({ kind: "group", key, products: members });
+      else members.forEach((product) => entries.push({ kind: "one", product }));
+    }
+    const nameOf = (e: CellEntry) => (e.kind === "one" ? labelOf(e.product) : e.key);
+    return entries.sort((a, b) => nameOf(a).localeCompare(nameOf(b), "ru"));
+  };
+
+  const toggle = (key: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  // `cell` — группа раскрывается в своей ячейке: «CE207 R7» стоит и в «DIN-рейке», и в «Щите».
+  const renderGroup = (cell: string, key: string, members: Product[]) => {
+    const id = `${cell}|${key}`;
+    // Группа выбранной модели раскрыта всегда: по ссылке «?p=…» карточка открыта, и её плашка видна.
+    const open = expanded.has(id) || members.some((p) => p.id === selectedProductId);
+    const codes = [...new Set(members.map((p) => (p.si_type_id ? siCodeById.get(p.si_type_id) : null)).filter(Boolean))];
+    return (
+      <div key={`group:${key}`} className="flex flex-col gap-1">
+        <button
+          onClick={() => toggle(id)}
+          aria-expanded={open}
+          className="flex w-full items-center gap-2 rounded-lg border border-white/[0.08] px-2.5 py-1.5 text-left text-xs transition-colors hover:border-white/15 hover:bg-white/[0.04]"
+        >
+          <ChevronRight size={13} className={`shrink-0 text-zinc-500 transition-transform ${open ? "rotate-90" : ""}`} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-zinc-200">
+              {key} <span className="text-zinc-500">· {members.length} исп.</span>
+            </span>
+            <span className="block truncate font-mono text-[10px] text-zinc-500">
+              {codes.length ? codes.join(", ") : "без кода СИ"}
+            </span>
+          </span>
+          {members.some((p) => p.review_status === "needs_review") && (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" aria-label="нужно проверить" />
+          )}
+        </button>
+        {open && (
+          <div className="ml-2 flex flex-col gap-1 border-l border-white/[0.08] pl-2">
+            {members.map((p) => renderChip(p, childLabel(labelOf(p), key), true))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderEntries = (cell: string, items: Product[]) =>
+    entriesOf(items).map((e) => (e.kind === "one" ? renderChip(e.product) : renderGroup(cell, e.key, e.products)));
+
+  const renderList = (cell: string, items: Product[]) => {
+    const active = items.filter((p) => p.status !== "discontinued");
+    const discontinued = items.filter((p) => p.status === "discontinued");
     if (!items.length) return <span className="text-[11px] text-zinc-600">—</span>;
     return (
       <div className="flex flex-col gap-1.5">
-        {active.map(renderChip)}
+        {renderEntries(cell, active)}
         {discontinued.length > 0 && (
           <>
             <div className="mt-2 text-[11px] text-zinc-600">Сняты с производства · {discontinued.length}</div>
-            {discontinued.map(renderChip)}
+            {renderEntries(`${cell}:off`, discontinued)}
           </>
         )}
       </div>
     );
   };
+
+  const renderCell = (row: RowKey, col: ColumnKey) => renderList(`${row}:${col}`, cells.get(`${row}:${col}`) ?? []);
 
   return (
     <div className="overflow-x-auto">
@@ -221,6 +342,21 @@ export function ProductMatrix({
             ))}
           </div>
         ))}
+        {hvProducts.length > 0 && (
+          <div className="contents">
+            <div className="border-b border-white/[0.06] px-3 py-3 text-xs text-zinc-400">
+              <Tooltip content="Высоковольтные приборы учёта показаны один раз: способ установки у них по столбцам не выбирают">
+                <span>Высоковольтные (ВПУ)</span>
+              </Tooltip>
+            </div>
+            <div
+              className="border-b border-l border-white/[0.06] px-3 py-3"
+              style={{ gridColumn: `span ${Math.max(columns.length, 1)}` }}
+            >
+              <div className="max-w-[24rem]">{renderList("hv", hvProducts)}</div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

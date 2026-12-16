@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.notification import TRIGGER_TITLES, Notification
 from app.models.user import User
@@ -67,7 +67,7 @@ def get_notifications(
 
 @router.get("/settings", response_model=NotificationSettingsOut)
 def get_notification_settings(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> NotificationSettingsOut:
     return notification_service.get_settings_out(db)
 
@@ -76,14 +76,14 @@ def get_notification_settings(
 def update_notification_settings(
     payload: NotificationSettingsUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> NotificationSettingsOut:
     return notification_service.update_settings(db, payload, actor=admin)
 
 
 @router.post("/test", response_model=NotificationTestResult)
 def send_test_notification(
-    db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)
 ) -> NotificationTestResult:
     """Проверочное письмо. Неудача — ожидаемый результат проверки, а не 500-я ошибка:
     отвечаем описанием причины, чтобы админ увидел его прямо в настройках."""
@@ -101,7 +101,7 @@ def send_test_notification(
 
 @router.get("/recipients", response_model=list[KnownRecipient])
 def get_known_recipients(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> list[KnownRecipient]:
     """Адреса для подсказок в поле получателей: кому система уже писала. Только для
     администратора — форму рассылки видит тоже только он."""
@@ -113,7 +113,7 @@ def get_known_recipients(
 def send_broadcast(
     payload: NotificationBroadcastRequest,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> NotificationTestResult:
     """Произвольное письмо администратора.
 

@@ -76,6 +76,23 @@ function readView(): View {
   }
 }
 
+/** Артикул производителя — только настоящий (замечание 16.12.2026: «не совсем понятна суть поля
+ * «Артикул»»). Обход сайта записывал в поле последний кусок адреса страницы модели
+ * («elektroschetchik-pulsar-1t-4g-rs-485-5-100a-spodes», «i_prom1_s_split») — так модель узнаётся
+ * при следующем обходе, но человеку это не артикул. Настоящий артикул на сайте есть у Энергомеры
+ * («101002008013433»), и он в адресе страницы не встречается. */
+function catalogArticle(product: Product): string | null {
+  const article = product.article?.trim();
+  if (!article) return null;
+  let url = product.source_url ?? "";
+  try {
+    url = decodeURIComponent(url);
+  } catch {
+    // адрес с битым %-кодом сравнивается как есть
+  }
+  return url.toLowerCase().includes(article.toLowerCase()) ? null : article;
+}
+
 export function ProductDrawer({
   product,
   siTypes,
@@ -300,7 +317,7 @@ export function ProductDrawer({
 
   const passport: [string, React.ReactNode][] = [
     ["Код СИ (ГРСИ)", siType ? <span className="font-mono">{siType.si_code}</span> : <span className="text-zinc-500">не привязан</span>],
-    ["Артикул", product.article ?? "—"],
+    ["Артикул", catalogArticle(product) ?? "—"],
     ["Исполнение", product.execution ?? "—"],
     ["Статус", STATUS_LABELS[product.status] ?? product.status],
     [

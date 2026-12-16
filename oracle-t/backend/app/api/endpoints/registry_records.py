@@ -11,7 +11,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.manufacturer import Product
 from app.models.user import User
@@ -87,7 +87,7 @@ def get_registry_polls(db: Session = Depends(get_db), _user: User = Depends(get_
     response_model=RegistryPollOut,
     status_code=status.HTTP_202_ACCEPTED,
 )
-def post_registry_poll(registry: str, admin: User = Depends(require_admin)):
+def post_registry_poll(registry: str, admin: User = Depends(require_tender_admin)):
     """Скачать выгрузку реестра и разложить по моделям. Идёт в фоне; ход — в
     `GET /catalog/registries/polls`."""
 
@@ -102,7 +102,7 @@ def post_registry_upload(
     registry: str,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Выгрузка, скачанная из браузера (XLSX ГИСП или PDF перечня Россетей), — когда реестр
     не отдал её серверу."""
@@ -138,7 +138,7 @@ def put_product_record(
     registry: str,
     payload: RegistryRecordUpsert,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Завести или обновить запись по паре «модель × реестр»."""
 
@@ -170,7 +170,7 @@ def delete_product_record(
     product_id: uuid.UUID,
     registry: str,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     _get_product_or_404(db, product_id)
     _check_registry(registry)

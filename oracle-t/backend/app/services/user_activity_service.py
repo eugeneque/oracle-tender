@@ -198,9 +198,9 @@ def _ai_stats(db: Session, user_id: uuid.UUID) -> dict:
 WORK_AREAS: list[dict] = [
     {"key": "analysis", "label": "Запуски разбора ИИ", "roles": None},
     # Менеджер матрицу только смотрит (раздел 197).
-    {"key": "verdicts", "label": "Исправления вердиктов матрицы", "roles": {UserRole.ADMIN.value, UserRole.USER.value, UserRole.ANALYST.value}},
+    {"key": "verdicts", "label": "Исправления вердиктов матрицы", "roles": {UserRole.ADMIN.value, UserRole.TENDER_SPECIALIST.value, UserRole.USER.value, UserRole.ANALYST.value}},
     {"key": "feedback", "label": "Замечания к заключению ИИ", "roles": None},
-    {"key": "catalog", "label": "Правки автозаполнения «Каталог продукции»", "roles": {UserRole.ADMIN.value, UserRole.USER.value}},
+    {"key": "catalog", "label": "Правки автозаполнения «Каталог продукции»", "roles": {UserRole.ADMIN.value, UserRole.TENDER_SPECIALIST.value, UserRole.USER.value}},
     {"key": "analytics", "label": "Правки автозаполнения «Аналитика»", "roles": {UserRole.ADMIN.value, UserRole.ANALYST.value}},
 ]
 

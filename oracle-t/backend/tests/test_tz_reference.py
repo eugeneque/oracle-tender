@@ -107,9 +107,10 @@ def test_reference_manufacturer_gets_meets_where_catalog_is_silent():
     assert decide_verdict(REQUIREMENTS, verdicts)[0] == "passes"
 
 
-def test_reference_keeps_catalog_contradiction():
-    """«Не соответствует» по фактам каталога у эталона не затирается — противоречие ТЗ и
-    прибора должен увидеть человек."""
+def test_reference_catalog_contradiction_goes_to_review():
+    """«Не соответствует» по фактам каталога у эталона не затирается молча, но и «не
+    проходит» не ставит (замечание 16.12.2026, 32616712092: эталон КПЗ M2M-3 «не проходил»
+    по базовому току из каталога): «частично» с пояснением каталога и на проверку."""
 
     product = Product(id=uuid.uuid4(), manufacturer_id=ENERGOMERA.id, model_name="CE207", model_code="CE207")
     reference = TzReference(
@@ -121,7 +122,10 @@ def test_reference_keeps_catalog_contradiction():
     )
     apply_reference_rules(ENERGOMERA, REQUIREMENTS, verdicts, reference, [ENERGOMERA])
 
-    assert verdicts[3].status == ComplianceStatus.NOT_MEETS.value
+    assert verdicts[3].status == ComplianceStatus.PARTIAL.value
+    assert verdicts[3].confidence < 0.6 and "нет модема" in verdicts[3].explanation
+    assert "ошибка каталога" in verdicts[3].explanation
+    assert decide_verdict(REQUIREMENTS, verdicts)[0] == "caveats"
 
 
 def test_reference_without_catalog_model_is_not_failed_by_another_model():

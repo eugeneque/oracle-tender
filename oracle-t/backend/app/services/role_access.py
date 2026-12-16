@@ -73,3 +73,21 @@ def manager_denial(method: str, path: str) -> str | None:
         if method in methods and pattern.match(path):
             return None
     return DENIED_WRITE
+
+
+# Тендерный специалист (16.12.2026, раздел 203): закрыты системные блоки. Пользователи, обновление,
+# модели ИИ и расход токенов закрыты на эндпоинтах (`require_admin`), «Аналитика» —
+# `require_analytics`; здесь — то, что на эндпоинтах открыто всем ролям со входом: «Логирование».
+# Очереди и отмена разборов (`/jobs…`) — не «Логирование», ими пользуется карточка закупки.
+SPECIALIST_CLOSED = [re.compile(r"^/logs(/.*)?$")]
+
+DENIED_SPECIALIST = "Раздел недоступен роли «Тендерный специалист»"
+
+
+def specialist_denial(path: str) -> str | None:
+    """Почему тендерному специалисту нельзя этот адрес; `None` — можно."""
+
+    path = path.rstrip("/") or "/"
+    if path.startswith("/api/"):
+        path = path[4:]
+    return DENIED_SPECIALIST if any(p.match(path) for p in SPECIALIST_CLOSED) else None

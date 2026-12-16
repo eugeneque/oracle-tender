@@ -205,6 +205,9 @@ def _housing_variants(characteristic: ProductCharacteristic | None) -> list[dict
     value = characteristic.value if characteristic else None
     if not value:
         return []
+    # «длина: 225 мм (W111), 150 мм (W112); ширина: …» — сначала в «Ш×Д×В» по корпусам: иначе
+    # каждая сторона становилась отдельным «корпусом» (замечание 16.12.2026, НАРТИС-И100-W113).
+    value = characteristic_values.shown_value(characteristic.field_name, value)
     keyed = characteristic_values._segments_with_keys(value)
     if len(keyed) < 2:
         return []
@@ -236,6 +239,26 @@ def _stale_value(item: ParameterField) -> bool:
     return characteristic_values.normalise_value(item.field_name, characteristic.value) is None
 
 
+def _foreign_housings(product: Product, item: ParameterField) -> bool:
+    """Значение перечисляет корпуса, но не корпус этой модели: у НАРТИС-И100-W113 «Размеры»
+    из руководства — только для W111, W112 и W115 (замечание 16.12.2026). Карточка
+    показывала кнопки чужих корпусов и первым — размеры W111, будто это размеры W113.
+    Размеров чужого корпуса модели не даём: строка — «—» с подсказкой, что было в источнике."""
+
+    code = product_form_factor.body_code(product.model_code, product.model_name)
+    keys = {key for variant in item.variants for key in variant["keys"]}
+    if not code or not keys or code in keys:
+        return False
+    # Ключи — тоже коды корпусов той же буквы (W111, W112…): значит, перечень корпусов серии,
+    # а не исполнений по другому признаку («R5», «S7» у Энергомеры).
+    if not all((product_form_factor.body_code(key) or "")[:1] == code[:1] for key in keys):
+        return False
+    item.variants = []
+    item.shown_value = None
+    item.vague = True
+    return True
+
+
 def _model_value(product: Product, item: ParameterField, mounting: str | None = None) -> None:
     """Значение поля для этой модели, а не для серии (замечание 12.11.2026).
 
@@ -251,6 +274,14 @@ def _model_value(product: Product, item: ParameterField, mounting: str | None = 
         return
     if _VAGUE_RE.match(value) or _stale_value(item):
         item.vague = True
+        return
+    # Значение в сегодняшнем виде (16.12.2026): класс точности «5S/1» из кода «A5SR1» — «0,5S/1»,
+    # габариты «длина: 266 мм, ширина: 170 мм…» — «170×266×89 мм». Дальше выбор корпуса — по нему.
+    stored = value
+    value = characteristic_values.shown_value(item.field_name, value)
+    if value != stored:
+        item.shown_value = value
+    if _foreign_housings(product, item):
         return
     narrowed = product_form_factor.model_specific_value(
         item.field_name,

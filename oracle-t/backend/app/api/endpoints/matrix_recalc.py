@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import require_tender_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.services import matrix_recalc_service
@@ -27,7 +27,7 @@ def get_estimate(
     mode: str = Query("evaluation"),
     scope: str = Query("open"),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_admin),
+    _user: User = Depends(require_tender_admin),
 ) -> dict:
     try:
         return matrix_recalc_service.estimate(db, mode, scope)
@@ -39,7 +39,7 @@ def get_estimate(
 def start_recalc(
     body: RecalcIn,
     db: Session = Depends(get_db),
-    user: User = Depends(require_admin),
+    user: User = Depends(require_tender_admin),
 ) -> dict:
     try:
         return matrix_recalc_service.launch(db, body.mode, body.scope, user)

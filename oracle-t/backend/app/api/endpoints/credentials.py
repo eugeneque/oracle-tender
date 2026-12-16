@@ -11,7 +11,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import require_tender_admin
 from app.core.crypto import SecretStorageError
 from app.db.session import get_db
 from app.models.user import User
@@ -40,7 +40,7 @@ def _handle(exc: CredentialError) -> HTTPException:
 
 @router.get("", response_model=list[SourceCredentialOut])
 def list_credentials(
-    db: Session = Depends(get_db), _admin: User = Depends(require_admin)
+    db: Session = Depends(get_db), _admin: User = Depends(require_tender_admin)
 ) -> list[SourceCredentialOut]:
     return credentials_service.list_credentials(db)
 
@@ -49,7 +49,7 @@ def list_credentials(
 def create_credential(
     payload: SourceCredentialCreate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> SourceCredentialOut:
     try:
         return credentials_service.create_credential(db, payload, actor=admin)
@@ -68,7 +68,7 @@ def update_credential(
     credential_id: uuid.UUID,
     payload: SourceCredentialUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> SourceCredentialOut:
     try:
         return credentials_service.update_credential(db, credential_id, payload, actor=admin)
@@ -84,7 +84,7 @@ def update_credential(
 def delete_credential(
     credential_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> Response:
     try:
         credentials_service.delete_credential(db, credential_id, actor=admin)

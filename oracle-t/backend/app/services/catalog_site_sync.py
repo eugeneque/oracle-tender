@@ -66,7 +66,7 @@ from app.models.manufacturer import (
 )
 from app.models.user import User
 from app.seed.characteristics_data import is_known_field, resolve_field
-from app.services import catalog_queue_service, characteristic_values, designation_facts, si_type_linking
+from app.services import catalog_queue_service, characteristic_values, designation_facts, manual_documents, si_type_linking
 from app.services.audit import log_action
 from app.services.catalog_queue_service import TaskOutcome
 
@@ -787,19 +787,23 @@ def _document_values(details: CatalogProductDetails) -> list[tuple[str, str, str
         ("Документация", "Дата обновления документации", date.today().isoformat()),
     ]
 
+    manual: tuple[int, str] | None = None
     for document in details.documents:
         if _CERTIFICATE_PATTERN.search(document.title):
             values.append(("Документация", "Ссылка на сертификат", document.url))
             values.append(("Документация", "Ссылка на описание типа", document.url))
         elif _DECLARATION_PATTERN.search(document.title):
             values.append(("Документация", "Ссылка на декларацию", document.url))
-        elif _MANUAL_PATTERN.search(document.title) and "Ссылка на руководство" not in [
-            v[1] for v in values
-        ]:
-            # Руководств на карточке бывает несколько (на сам счётчик и на сменный модуль
-            # связи) — в справочник идёт первое, оно же руководство на прибор: документы
-            # перечислены на сайте в этом порядке.
-            values.append(("Документация", "Ссылка на руководство", document.url))
+        elif _MANUAL_PATTERN.search(document.title):
+            # Руководств на карточке бывает несколько (на сам счётчик, на сменный модуль
+            # связи, на программу-конфигуратор) — в справочник идёт руководство по эксплуатации
+            # прибора, при равенстве — первое по порядку сайта. Раньше бралось просто первое, и у
+            # i-PROM им оказалось «Руководство оператора» конфигуратора (замечание 16.12.2026).
+            rank = manual_documents.manual_rank(document.title, document.url)
+            if rank and (manual is None or rank > manual[0]):
+                manual = (rank, document.url)
+    if manual is not None:
+        values.append(("Документация", "Ссылка на руководство", manual[1]))
 
     return values
 

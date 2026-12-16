@@ -134,7 +134,7 @@ def _fgis(db: Session, product: Product) -> DataSource:
             "fgis",
             label,
             STATE_OK,
-            f"Прочитано ИИ{version}: {read} значений. По рангу ниже сайта и руководства — "
+            f"Прочитано ИИ{version}: {_values(read)}. По рангу ниже сайта и руководства — "
             "заполняет только то, чего в них нет.",
             url,
             [SourceAction(ACTION_EXTRACT_FGIS, "Перечитать", ai=True)],
@@ -151,6 +151,17 @@ def _fgis(db: Session, product: Product) -> DataSource:
     )
 
 
+def _values(count: int) -> str:
+    """«1 значение», «3 значения», «33 значения», «25 значений»."""
+
+    tail = count % 100
+    if 11 <= tail <= 14:
+        word = "значений"
+    else:
+        word = {1: "значение", 2: "значения", 3: "значения", 4: "значения"}.get(count % 10, "значений")
+    return f"{count} {word}"
+
+
 def _manual(db: Session, product: Product, values: dict) -> DataSource:
     label = "Руководство по эксплуатации"
     link = values.get(("Документация", "Ссылка на руководство"))
@@ -158,11 +169,14 @@ def _manual(db: Session, product: Product, values: dict) -> DataSource:
     read = _count_by_source(db, product, CharacteristicSource.USER_MANUAL.value)
     upload = SourceAction(ACTION_UPLOAD_MANUAL, "Загрузить PDF", ai=True)
     if read:
+        # Ссылка сменилась после разбора — прочитанное из прежнего документа (16.12.2026).
+        relinked = bool(url and product.manual_read_url and product.manual_read_url != url)
         return DataSource(
             "manual",
             label,
             STATE_OK,
-            f"Прочитано ИИ: {read} значений.",
+            f"Прочитано ИИ: {_values(read)}."
+            + (" Это значения из прежней ссылки — новое руководство будет прочитано при обучении каталога." if relinked else ""),
             url,
             [SourceAction(ACTION_READ_MANUAL, "Перечитать", ai=True), upload] if url else [upload],
         )

@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.network_gate import released_during_network
 from app.db.session import get_db
 from app.models.manufacturer import CharacteristicSource, Product, ProductCharacteristic, SiType
@@ -92,7 +92,7 @@ def get_manufacturers(db: Session = Depends(get_db), _user: User = Depends(get_c
 def post_manufacturer(
     payload: ManufacturerCreate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Новый производитель заводится строкой без переработки схемы (раздел 6.3 ТЗ) —
     администратором из интерфейса, а не миграцией."""
@@ -110,7 +110,7 @@ def patch_manufacturer(
     manufacturer_id: uuid.UUID,
     payload: ManufacturerUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     manufacturer = _get_manufacturer_or_404(db, manufacturer_id)
     return product_catalog_service.update_manufacturer(
@@ -135,7 +135,7 @@ def get_si_types(
 def post_search_si_types(
     manufacturer_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     manufacturer = _get_manufacturer_or_404(db, manufacturer_id)
     # ФГИС отвечает минутами — без открытой транзакции запроса (раздел 200).
@@ -149,7 +149,7 @@ def patch_si_type(
     si_type_id: uuid.UUID,
     payload: SiTypeUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     si_type = _get_si_type_or_404(db, si_type_id)
     updated = product_catalog_service.update_si_type(
@@ -162,7 +162,7 @@ def patch_si_type(
 def post_fetch_description_type(
     si_type_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     si_type = _get_si_type_or_404(db, si_type_id)
     updated = product_catalog_service.fetch_description_type(db, si_type, actor=admin)
@@ -198,7 +198,7 @@ def post_product(
     manufacturer_id: uuid.UUID,
     payload: ProductCreate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     manufacturer = _get_manufacturer_or_404(db, manufacturer_id)
     if payload.si_type_id is not None:
@@ -219,7 +219,7 @@ def patch_product(
     product_id: uuid.UUID,
     payload: ProductUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     product = _get_product_or_404(db, product_id)
     fields = payload.model_dump(exclude_unset=True)
@@ -255,7 +255,7 @@ def put_characteristic(
     product_id: uuid.UUID,
     payload: CharacteristicUpsert,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     product = _get_product_or_404(db, product_id)
     try:
@@ -276,7 +276,7 @@ def post_similar_characteristics(
     product_id: uuid.UUID,
     payload: SimilarModelsRequest,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Модели той же серии и корпуса с тем же значением поля, что было до правки, — чтобы
     исправить их одним действием (замечание 12.11 и 16.11.2026). `apply=true` записывает
@@ -314,7 +314,7 @@ def post_verify_characteristic(
     characteristic_id: uuid.UUID,
     payload: CharacteristicVerify,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     characteristic = db.get(ProductCharacteristic, characteristic_id)
     if characteristic is None:
@@ -331,7 +331,7 @@ def post_verify_characteristic(
 def post_extract_from_si_type(
     product_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """AI-экстракция характеристик из текста «Описание типа» привязанного кода СИ
     (раздел 5.3 ТЗ, п.2 алгоритма). Текст должен быть предварительно загружен —
@@ -384,7 +384,7 @@ def post_extract_from_si_type(
 def post_extract_from_manufacturer_site(
     product_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """AI-экстракция характеристик из «Руководства пользователя» на сайте производителя
     (раздел 5.3 ТЗ, п.3 алгоритма). Обход внешнего сайта занимает десятки секунд."""
@@ -422,7 +422,7 @@ MAX_IMPORT_BYTES = 5 * 1024 * 1024  # защитный предел на раз�
 def post_import_catalog(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """CSV-импорт «Производитель → код СИ → модель» (раздел 5.3 ТЗ, п.4 алгоритма)."""
 
@@ -465,7 +465,7 @@ def get_catalog_queue(
 def post_fgis_lookup(
     payload: CatalogLookupRequest,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Поставить модель в очередь поиска в реестре ФГИС вне расписания.
 
@@ -512,7 +512,7 @@ def get_catalog_sites(
 def post_catalog_site_sync(
     adapter_key: str,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Ручной запуск обхода каталога одного производителя. Плановый — раз в неделю по всем
     сайтам сразу; здесь та же операция по кнопке для конкретного сайта."""
@@ -541,7 +541,7 @@ def post_catalog_site_sync_now(
     use_ai: bool = False,
     full_refresh: bool = False,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Синхронный обход каталога — для отладки и первичного наполнения справочника.
 
@@ -584,7 +584,7 @@ def post_ingest_manuals(
     use_ai: bool = True,
     refresh: bool = False,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Скачать руководства по эксплуатации моделей производителя и извлечь из них
     характеристики (раздел 5.3 ТЗ, п.3).
@@ -621,7 +621,7 @@ def post_link_si_types(
     manufacturer_id: uuid.UUID,
     relink: bool = False,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Привязать модели производителя к утверждённым типам СИ (`products.si_type_id`).
 
@@ -674,7 +674,7 @@ def get_catalog_documents_summary(
 def post_catalog_documents_check(
     manufacturer_id: uuid.UUID | None = None,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Ручной запуск сверки документов с источниками — по одному производителю или по
     всем. Плановая идёт раз в неделю; здесь та же операция по кнопке. В фоне, через
@@ -709,7 +709,7 @@ def post_catalog_documents_check(
 def post_learn_manufacturer(
     manufacturer_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Полный проход обучения по производителю в фоне: карточки Аршина → исполнения →
     «Описание типа» → поиск документации → руководства. Итог — в задаче очереди
@@ -728,7 +728,7 @@ def post_learn_manufacturer(
 @router.post("/catalog/learn", status_code=status.HTTP_202_ACCEPTED)
 def post_learn_all(
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> dict:
     """Проход обучения по всем производителям — то же, что делает планировщик раз в неделю."""
 
@@ -754,7 +754,7 @@ def get_catalog_autofill_status(
 @router.post("/catalog/autofill", status_code=status.HTTP_202_ACCEPTED)
 def post_catalog_autofill(
     _db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> dict:
     """Опрос всего каталога одной кнопкой — то же, что планировщик делает раз в сутки."""
 
@@ -769,7 +769,7 @@ def post_catalog_autofill(
 def post_manufacturer_autofill(
     manufacturer_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Сквозной опрос одного производителя в фоне (встаёт в общую очередь)."""
 
@@ -790,7 +790,7 @@ def post_manufacturer_autofill(
 def post_discover_modifications(
     manufacturer_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Исполнения из карточек Аршина → каталог. Карточки без списка исполнений
     перечитываются из ФГИС. Быстрый шаг без обращений к модели."""
@@ -810,7 +810,7 @@ def post_ingest_description_types(
     limit: int = 10,
     refresh: bool = False,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Загрузить «Описания типа» электросчётчиков производителя и разнести характеристики
     по привязанным моделям. `limit` — документов за проход (каждый — обращения к модели);
@@ -831,7 +831,7 @@ def post_discover_documents(
     manufacturer_id: uuid.UUID,
     limit: int = 20,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Найти через Яндекс руководства на официальном сайте для моделей без ссылки на
     руководство. Только ссылки; разбор — «Разобрать руководства»."""
@@ -848,7 +848,7 @@ def post_discover_documents(
 def post_find_documentation(
     product_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Найти документацию одной модели поиском в интернете (официальный сайт) и сразу
     разобрать её. Для прибора, которого нет в каталоге на сайте производителя, это
@@ -924,7 +924,7 @@ def get_product_data_sources(
 def post_read_manual(
     product_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Прочитать руководство модели по уже известной ссылке — сейчас, не дожидаясь
     еженедельного обучения каталога. Выполняет модель ИИ."""
@@ -951,9 +951,22 @@ def post_read_manual(
             detail="У модели нет ссылки на руководство — найдите его поиском или загрузите PDF",
         )
     if outcome.failed:
+        # Причина и что стало с прочитанным раньше (замечание 16.12.2026): «не скачалось» без
+        # объяснения рядом с «прочитан: 33 значения» выглядело как ошибка самой карточки.
+        kept = product_manual_ingest.manual_values_count(db, product)
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Руководство не скачалось или не читается — загрузите PDF вручную",
+            detail=(
+                "Руководство перечитать не удалось: "
+                + (outcome.failure_reason or "файл не скачался или не читается")
+                + ". "
+                + (
+                    f"Значения, прочитанные из него раньше ({kept}), остались в карточке. "
+                    if kept
+                    else ""
+                )
+                + "Можно загрузить PDF вручную."
+            ),
         )
     if outcome.ai_failed:
         raise HTTPException(
@@ -967,7 +980,7 @@ def post_manual_upload(
     product_id: uuid.UUID,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ):
     """Руководство, скачанное человеком: когда сайт производителя закрыт для роботов.
     Читает модель ИИ; прочитанное получают и модели семейства с той же ссылкой."""
@@ -991,14 +1004,14 @@ def post_manual_upload(
 
 
 @router.get("/catalog/repair-characteristics", response_model=CatalogRepairOut)
-def get_repair_preview(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+def get_repair_preview(db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)):
     """Предпросмотр наведения порядка: что изменится, база не трогается. Без ИИ."""
 
     return CatalogRepairOut(**vars(catalog_repair.repair(db, apply=False, actor=admin)))
 
 
 @router.post("/catalog/repair-characteristics", response_model=CatalogRepairOut)
-def post_repair(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+def post_repair(db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)):
     """Применить наведение порядка; сайты затронутых производителей обходятся заново в фоне.
     Без ИИ."""
 

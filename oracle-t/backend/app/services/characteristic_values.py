@@ -114,20 +114,101 @@ def _number(text: str) -> str:
     return re.sub(r"\s+", "", text).replace(".", ",")
 
 
-def normalise_accuracy_class(value: str) -> str:
-    """Класс точности к виду «активная/реактивная», как его пишут в ТЗ."""
+def _code_class(text: str) -> str:
+    """Класс из кода условного обозначения: в коде нет ни нуля, ни запятой — НАРТИС пишет
+    0,5S как «A5S» («A5SR1», замечание 16.12.2026: в карточке НАРТИС-И300-W133 стояло «5S/1»),
+    0,2S — «A2S», 0,5 по реактивной — «R5». Класса 5 у счётчиков нет, а «S» бывает только у
+    0,2S и 0,5S, поэтому «5», «5S», «2S» — это доли единицы. «05S» — то же с нулём."""
+
+    number = _number(text)
+    special = number.endswith("S")
+    digits = number.rstrip("S").strip()
+    if "," not in digits:
+        if digits.startswith("0") and len(digits) == 2:
+            digits = f"0,{digits[1]}"
+        elif digits == "5" or (special and digits == "2"):
+            digits = f"0,{digits}"
+    return digits + ("S" if special else "")
+
+
+# Классы точности счётчиков электроэнергии: 0,2S, 0,5S, 1, 2 — по активной (ГОСТ 31819.21/.22),
+# 0,5, 1, 2 — по реактивной (ГОСТ 31819.23); 0,2, 0,5, 3 — у старых типов (ГОСТ Р 52322).
+_VALID_CLASSES = frozenset({"0,1", "0,2", "0,2S", "0,5", "0,5S", "1", "1,0", "2", "2,0", "3"})
+# Номер стандарта рядом с классом: по нему понятно, активная это энергия или реактивная.
+# «1 по ГОСТ 31819.21-2012, 2 по ГОСТ 31819.23-2012» — так пишут «Описание типа» и РЭ.
+_ACTIVE_STANDARDS = r"31819\.2[12]|5232[23]|6205[23][-‐‑–]2[12]"
+_REACTIVE_STANDARDS = r"31819\.23|52425|6205[23][-‐‑–]2[34]"
+_STANDARD_RE = re.compile(
+    r"(?:ГОСТ|IEC|МЭК|СТ\s*РК)?\s*(?:Р\s*)?(?:IEC\s*|МЭК\s*)?"
+    r"(?:31819\.\d{2}|3181[89]\.\d{1,2}|5232[23]|52425|6205[23][-‐‑–]\d{2})(?:[-‐‑–]\d{2,4})?",
+    re.IGNORECASE,
+)
+_CLASS_TOKEN = r"(0[.,]\d\s*S?|[123](?:[.,]0)?\s*S?)"
+_CLASS_BY_STANDARD_RE = re.compile(
+    rf"(?<![\d.,]){_CLASS_TOKEN}(?![\d.,])[^0-9;]{{0,40}}?(?:ГОСТ|IEC|МЭК)?\s*(?:Р\s*)?(?:IEC\s*|МЭК\s*)?"
+    rf"(?P<std>{_ACTIVE_STANDARDS}|{_REACTIVE_STANDARDS})",
+    re.IGNORECASE,
+)
+
+
+def _class_by_standard(text: str) -> str | None:
+    """«1 по ГОСТ 31819.21-2012; 2 по ГОСТ 31819.23-2012» → «1/2»: класс — по номеру стандарта."""
+
+    active = reactive = None
+    for match in _CLASS_BY_STANDARD_RE.finditer(text):
+        value = _number(match.group(1))
+        if re.fullmatch(_REACTIVE_STANDARDS, match.group("std").replace("‐", "-").replace("‑", "-").replace("–", "-")):
+            reactive = reactive or value
+        else:
+            active = active or value
+    if active and reactive:
+        return f"{active}/{reactive}"
+    return active
+
+
+def accuracy_class_is_valid(value: str | None) -> bool:
+    """Значение — класс точности («1», «0,5S/1»), а не номер стандарта или код обозначения."""
+
+    if not value:
+        return False
+    parts = [part.strip() for part in value.split("/")]
+    return 0 < len(parts) <= 2 and all(part in _VALID_CLASSES for part in parts)
+
+
+def normalise_accuracy_class(value: str) -> str | None:
+    """Класс точности к виду «активная/реактивная», как его пишут в ТЗ.
+
+    `None` — в значении нет класса, только номера стандартов: «31819.21/31819.23» у NP71
+    (замечание 16.12.2026) модель взяла из «Описания типа» строку «ГОСТ 31819.21, ГОСТ 31819.23»
+    вместо самих классов, и карточка показывала номера ГОСТ как класс точности."""
 
     text = value.strip()
     # Коды сравниваются по латинице (замена похожих букв), словесная запись — по исходному
     # тексту: после замены «активной» перестало бы быть кириллицей.
     folded = text.translate(_HOMOGLYPHS)
-    for pattern, subject in ((_ACCURACY_CODE_RE, folded), (_ACCURACY_PAIR_RE, folded), (_ACCURACY_WORDS_RE, text)):
-        match = pattern.search(subject)
-        if match:
-            return f"{_number(match.group(1))}/{_number(match.group(2))}"
+    match = _ACCURACY_CODE_RE.search(folded)
+    if match:
+        return f"{_code_class(match.group(1))}/{_code_class(match.group(2))}"
     match = _ACCURACY_ACTIVE_ONLY_RE.match(folded)
     if match:
-        return _number(match.group(1))
+        return _code_class(match.group(1))
+    by_standard = _class_by_standard(text)
+    if by_standard:
+        return by_standard
+    for pattern, subject in ((_ACCURACY_PAIR_RE, folded), (_ACCURACY_WORDS_RE, text)):
+        match = pattern.search(subject)
+        if match:
+            # «5S/1», сохранённое до 16.12.2026 из кода «A5SR1», — тоже доля единицы.
+            pair = f"{_code_class(match.group(1))}/{_code_class(match.group(2))}"
+            # «31819.21/31819.23» — номера стандартов, не классы: чисел больше 3 в классе нет.
+            if not accuracy_class_is_valid(pair) and any(
+                float(number.replace(",", ".")) > 3 for number in re.findall(r"\d+(?:[.,]\d+)?", pair)
+            ):
+                return None
+            return pair
+    # Без номеров стандартов цифр не осталось — значит, класса в значении нет.
+    if _STANDARD_RE.search(text) and not re.search(r"\d", _STANDARD_RE.sub(" ", text)):
+        return None
     return text
 
 
@@ -160,6 +241,8 @@ def normalise_value(field_name: str, value: str | None) -> str | None:
     if field_name in NUMERIC_FIELDS and not re.search(r"\d", text):
         return None
     if field_name == _DIMENSIONS_FIELD:
+        # Стороны словами — в вид «Ш×Д×В мм» (замечание 16.12.2026, `normalise_dimensions`).
+        text = normalise_dimensions(text)
         # «длина х ширина х высота, мм, не более» — подпись столбца таблицы, а не значение
         # (замечание 19.11.2026). Габариты — это три числа, с одним числом уже не размеры.
         if len(re.findall(r"\d+(?:[.,]\d+)?", text)) < 2:
@@ -174,7 +257,83 @@ _DIMENSIONS_FIELD = "Габаритные размеры"
 # сопоставление не выдают за ответ (замечание 20.11.2026: «63 мм» в «Размерах»): габариты из
 # одного числа и числовые поля без цифры. Остальные правила `normalise_value` меняют вид
 # значения, а не отбрасывают его, — показывать их сохранённый вид безопасно.
-STALE_CHECKED_FIELDS = NUMERIC_FIELDS
+# С 16.12.2026 — и класс точности: «31819.21/31819.23» (номера стандартов вместо класса, NP71).
+STALE_CHECKED_FIELDS = NUMERIC_FIELDS | {_ACCURACY_FIELD}
+
+
+def shown_value(field_name: str, value: str) -> str:
+    """Сохранённое значение в сегодняшнем виде — для карточки и сверки кодом, без перезаписи
+    базы: класс точности «5S/1», записанный из кода «A5SR1» до правила 16.12.2026, — как
+    «0,5S/1», «A1R1» — как «1/1»; габариты «длина: 266 мм, ширина: 170 мм, глубина: 89 мм» —
+    как «170×266×89 мм». Остальные поля — как записаны."""
+
+    if not value:
+        return value
+    if field_name == _ACCURACY_FIELD:
+        return normalise_accuracy_class(value) or value
+    if field_name == _DIMENSIONS_FIELD:
+        return normalise_dimensions(value)
+    return value
+
+
+# Подписанные стороны габаритов: «длина: 266 мм, ширина: 170 мм, глубина: 89 мм». Порядок в
+# справочнике — как в «Параметрах для ПУ»: ширина (b) × длина (a) × высота (c).
+_DIMENSION_SIDES = (
+    ("width", re.compile(r"ширин\w*", re.IGNORECASE)),
+    ("length", re.compile(r"длин\w*", re.IGNORECASE)),
+    ("height", re.compile(r"высот\w*|глубин\w*|толщин\w*", re.IGNORECASE)),
+)
+_SIDE_LABEL_RE = re.compile(r"(ширин\w*|длин\w*|высот\w*|глубин\w*|толщин\w*)\s*(?:[:—–=]|-\s)?\s*", re.IGNORECASE)
+# Число стороны и корпус, к которому оно относится: «225 мм (W111)», «150 мм для W112».
+_SIDE_NUMBER_RE = re.compile(
+    rf"(?<![\d.,])(?P<num>\d+(?:[.,]\d+)?)\s*(?:мм|mm)?\.?\s*(?:\(\s*(?:для\s+)?(?P<key1>{_KEY})\s*\)|для\s+(?:корпус\w*\s+)?(?P<key2>{_KEY}))?",
+    re.IGNORECASE,
+)
+
+
+def labelled_dimensions(value: str) -> dict[str | None, dict[str, str]] | None:
+    """Стороны габаритов, записанные словами, по корпусам: `{"W111": {"length": "225", …}}`,
+    `None` — ключ для значения без корпусов. `None` целиком — значение записано не так.
+
+    Так их записывала модель из руководств НАРТИС (замечание 16.12.2026): «длина: 266 мм,
+    ширина: 170 мм, глубина: 89 мм» и по корпусам — «длина: 225 мм (W111), 150 мм (W112);
+    ширина: …». Карточка делила такое значение по корпусам на семь кнопок «W111, W112, W111,
+    W112, W111, W112, W115» с подписями «длина: 225 мм» — ни одна не была размерами корпуса."""
+
+    labels = list(_SIDE_LABEL_RE.finditer(value))
+    if len(labels) < 2:
+        return None
+    sides: dict[str | None, dict[str, str]] = {}
+    for index, label in enumerate(labels):
+        side = next(name for name, pattern in _DIMENSION_SIDES if pattern.fullmatch(label.group(1)))
+        end = labels[index + 1].start() if index + 1 < len(labels) else len(value)
+        for number in _SIDE_NUMBER_RE.finditer(value, label.end(), end):
+            key = number.group("key1") or number.group("key2")
+            sides.setdefault(_fold(key) if key else None, {}).setdefault(side, number.group("num").replace(".", ","))
+    return sides or None
+
+
+def _dimension_text(sides: dict[str, str]) -> str | None:
+    if not all(name in sides for name, _ in _DIMENSION_SIDES):
+        return None
+    return "×".join(sides[name] for name, _ in _DIMENSION_SIDES) + " мм"
+
+
+def normalise_dimensions(value: str) -> str:
+    """Габариты, записанные словами, — в вид «Ш×Д×В мм», как в «Параметрах для ПУ» и в ТЗ:
+    «длина: 266 мм, ширина: 170 мм, глубина: 89 мм» → «170×266×89 мм». По корпусам — перечнем
+    «225×132×75 мм (W111); 150×105×62 мм (W112)»; корпус, у которого названы не все три стороны
+    («высота 63 мм» у W115), в перечень не попадает — одно число не размеры (19.11.2026).
+    Значение в другой записи возвращается как есть."""
+
+    sides = labelled_dimensions(value)
+    if not sides:
+        return value
+    if set(sides) == {None}:
+        return _dimension_text(sides[None]) or value
+    keyed = [(key, _dimension_text(item)) for key, item in sides.items() if key]
+    complete = [f"{text} ({key})" for key, text in keyed if text]
+    return "; ".join(complete) if complete else value
 _DURATION_FIELDS = frozenset({"Средняя наработка на отказ", "Срок службы"})
 _DURATION_RE = re.compile(
     r"^(?:не\s+менее\s+|более\s+|≥\s*)?(?P<num>\d[\d\s]*(?:[.,]\d+)?)\s*(?P<unit>ч(?:ас\w*)?|лет|год\w*|г)\b\.?(?P<rest>.*)$",

@@ -15,7 +15,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.company_participation import (
     OUTCOME_LABELS,
@@ -104,7 +104,7 @@ def list_participations(
 def create_participation(
     payload: ParticipationWrite,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> ParticipationOut:
     """Ручное добавление участия, не покрытого синхронизацией (раздел 5.6 ТЗ)."""
 
@@ -125,7 +125,7 @@ def update_participation(
     participation_id: uuid.UUID,
     payload: ParticipationWrite,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> ParticipationOut:
     _validate_outcome(payload.outcome)
     try:
@@ -141,7 +141,7 @@ def update_participation(
 def delete_participation(
     participation_id: uuid.UUID,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> None:
     try:
         company_participation_service.delete_participation(db, participation_id, actor=admin)
@@ -152,7 +152,7 @@ def delete_participation(
 @router.post("/sync", response_model=ParticipationSyncResultOut)
 def sync_participations(
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> ParticipationSyncResultOut:
     """Обновление истории участий из ЕИС — победы и проигрыши двумя разными путями.
 

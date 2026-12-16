@@ -17,11 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.relevance_profile import CollectionTerm, RelevanceProfile
 from app.models.source import Source
-from app.models.user import User, UserRole
+from app.models.user import User, is_tender_admin
 from app.services import ai_relevance_service, okpd2_service, relevance_profile_service, relevance_service
 from app.services.audit import log_action
 
@@ -42,7 +42,7 @@ def _clean_terms(values: list[str]) -> list[str]:
 
 
 def _is_admin(user: User) -> bool:
-    return user.role == UserRole.ADMIN.value
+    return is_tender_admin(user)
 
 
 # --- фразы сбора --------------------------------------------------------------------------
@@ -88,7 +88,7 @@ def list_terms(db: Session = Depends(get_db), _user: User = Depends(get_current_
 
 @router.post("/terms", response_model=TermOut, status_code=status.HTTP_201_CREATED)
 def create_term(
-    payload: TermIn, db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    payload: TermIn, db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)
 ) -> CollectionTerm:
     exists = db.scalar(
         select(CollectionTerm).where(func.lower(CollectionTerm.phrase) == payload.phrase.lower())
@@ -115,7 +115,7 @@ def update_term(
     term_id: uuid.UUID,
     payload: TermUpdate,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> CollectionTerm:
     term = db.get(CollectionTerm, term_id)
     if term is None:
@@ -136,7 +136,7 @@ def update_term(
 
 @router.delete("/terms/{term_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_term(
-    term_id: uuid.UUID, db: Session = Depends(get_db), admin: User = Depends(require_admin)
+    term_id: uuid.UUID, db: Session = Depends(get_db), admin: User = Depends(require_tender_admin)
 ) -> None:
     term = db.get(CollectionTerm, term_id)
     if term is None:
@@ -475,7 +475,7 @@ class BackfillResultOut(BaseModel):
 def recalculate(
     only_unprocessed: bool = False,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> BackfillResultOut:
     """Пересчитывает отметку общих профилей по всем собранным закупкам.
 
@@ -524,7 +524,7 @@ def ai_pending(
 def ai_check(
     limit: int = 50,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> AiCheckResultOut:
     """Проверка моделью: действительно ли закупка наша (раздел 5.4 ТЗ).
 

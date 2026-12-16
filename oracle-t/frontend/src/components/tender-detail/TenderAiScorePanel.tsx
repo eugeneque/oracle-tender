@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../../context/useAuth";
+import { isTenderAdmin } from "../../utils/access";
 import { HIDDEN_FROM_MODEL, LockedAnswer } from "../answers/ReviewLock";
 import type {
   AiConclusion,
@@ -550,13 +551,13 @@ function FeedbackBar({
           <div className="rounded-lg border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2 text-xs text-zinc-300">
             <div className="mb-1 flex items-center gap-1.5 text-amber-300">
               <Lock size={12} />
-              Ваш ответ на валидации у администратора — модели он передан не будет, пока его не примут
+              Ваш ответ на валидации у проверяющего — модели он передан не будет, пока его не примут
             </div>
             <span className="text-zinc-400">{awaiting.kind === "agree" ? "Согласен" : "Не согласен"}</span>
             {awaiting.text ? `: ${awaiting.text}` : ""}
           </div>
         ) : (
-          <LockedAnswer item={awaiting} hint="Новый ответ можно будет дать после решения администратора" />
+          <LockedAnswer item={awaiting} hint="Новый ответ можно будет дать после решения проверяющего" />
         )}
       </div>
     );
@@ -568,7 +569,7 @@ function FeedbackBar({
         <LockedAnswer
           item={awaiting}
           hint={
-            user?.role === "admin"
+            isTenderAdmin(user)
               ? "Проверьте его на странице «Тендеры → Ответы» — или ответьте сами, он будет заменён"
               : undefined
           }
@@ -602,7 +603,7 @@ function FeedbackBar({
         <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
           <label className="mb-1.5 block text-xs text-zinc-400">
             {manager
-              ? "Почему вы не согласны? Ответ уйдёт администратору на проверку — модели он передаётся только после неё."
+              ? "Почему вы не согласны? Ответ уйдёт на проверку администратору или тендерному специалисту — модели он передаётся только после неё."
               : "Почему вы не согласны? ИИ пересмотрит заключение по вашему замечанию."}
           </label>
           <textarea

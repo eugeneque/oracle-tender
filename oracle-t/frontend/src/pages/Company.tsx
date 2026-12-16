@@ -6,6 +6,7 @@ import { CompanyParticipationsPanel } from "../components/settings/CompanyPartic
 import { CompanyProfilesPanel } from "../components/settings/CompanyProfileSection";
 import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { useAuth } from "../context/useAuth";
+import { isTenderAdmin } from "../utils/access";
 
 /**
  * «Моя компания» — отдельный раздел приложения (раздел 5.6 ТЗ).
@@ -39,7 +40,7 @@ const TABS: Array<{ key: Tab; label: string }> = [
 
 export function CompanyPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin";
+  const isAdmin = isTenderAdmin(user);
   const [tab, setTab] = useState<Tab>("profile");
   const [profile, setProfile] = useState<CompanyProfile | null>(null);
   // Синхронизация основной компании с rusprofile пополняет историю участий; вкладка

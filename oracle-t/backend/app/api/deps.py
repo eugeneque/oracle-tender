@@ -46,6 +46,14 @@ def get_current_user(
         denial = manager_denial(request.method, request.url.path)
         if denial:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=denial)
+    # Тендерному специалисту закрыты системные блоки (раздел 203). Большинство и так за
+    # `require_admin`, но «Логирование» открыто на чтение и обычным ролям — закрываем здесь.
+    elif user.role == UserRole.TENDER_SPECIALIST.value:
+        from app.services.role_access import specialist_denial
+
+        denial = specialist_denial(request.url.path)
+        if denial:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=denial)
     return user
 
 
@@ -78,7 +86,12 @@ def require_role(*allowed_roles: UserRole):
     return dependency
 
 
+# Управление системой: пользователи, обновление, логирование, модели ИИ и их расход.
 require_admin = require_role(UserRole.ADMIN)
+
+# Работа «как администратор» с закупками, каталогом, компанией, настройками отбора и источников,
+# приложениями и ответами менеджеров — администратор и тендерный специалист (раздел 203).
+require_tender_admin = require_role(UserRole.ADMIN, UserRole.TENDER_SPECIALIST)
 
 
 # Раздел «Аналитика» (дашборд тендеров и «Рынок ПУ») и правка справочника рынка ПУ — аналитик и

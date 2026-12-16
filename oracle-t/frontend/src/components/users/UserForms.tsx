@@ -19,7 +19,7 @@ import { errorText } from "./userMeta";
  * и страницы пользователя (раздел 181).
  */
 
-const ROLES: UserRole[] = ["user", "manager", "analyst", "admin"];
+const ROLES: UserRole[] = ["user", "manager", "tender_specialist", "analyst", "admin"];
 // Подсказка роли — под полем, а не в пунктах: `Select` BoardUI показывает выбранный пункт целиком, и
 // с подсказкой кнопка становилась двухэтажной.
 const ROLE_OPTIONS: SelectOption<UserRole>[] = ROLES.map((role) => ({ id: role, label: ROLE_LABELS[role] }));

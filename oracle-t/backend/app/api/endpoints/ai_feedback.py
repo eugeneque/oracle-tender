@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_tender_admin
 from app.db.session import get_db
 from app.models.tender import Tender
 from app.models.user import User
@@ -92,7 +92,7 @@ def accept_answer(
     feedback_id: uuid.UUID,
     payload: AnswerAccept,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> AiFeedbackCreated:
     """Принять ответ менеджера (как есть или с правкой текста): несогласие уходит на пересмотр."""
 
@@ -115,7 +115,7 @@ def reject_answer(
     feedback_id: uuid.UUID,
     payload: AnswerReject,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> AiFeedbackOut:
     """Отклонить ответ менеджера — модели он не передаётся."""
 
@@ -134,7 +134,7 @@ def replace_answer(
     feedback_id: uuid.UUID,
     payload: AnswerReplace,
     db: Session = Depends(get_db),
-    admin: User = Depends(require_admin),
+    admin: User = Depends(require_tender_admin),
 ) -> AiFeedbackCreated:
     """«Свой ответ» администратора вместо ответа менеджера."""
 

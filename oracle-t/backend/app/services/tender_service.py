@@ -870,7 +870,8 @@ def _all_feeds_representatives(prefer=None):
     одним ключом остаются записи одной площадки — той, чья запись лучшая по тому же
     порядку. Записи самой этой площадки не схлопываются между собой: на одной площадке
     одинаковые наименование, заказчик и день — это разные процедуры (лоты отдельными
-    закупками), а не перепубликация.
+    закупками), а не перепубликация. Кроме точных копий (16.12.2026): та же сумма и тот же
+    срок подачи у записи без номера лота — одна закупка, пришедшая под двумя `_id`.
     Где ещё нашлась закупка, карточке подсказывает `feed_sources_by_tender`.
 
     Представитель выбирается среди записей, отвечающих фильтру (`prefer`, 16.11.2026).
@@ -901,6 +902,9 @@ def _all_feeds_representatives(prefer=None):
             # сортировки второй ступени не уходят на диск. Совпадение хешей у разных ключей
             # при сотнях тысяч закупок — порядка 1e-10.
             func.hashtextextended(_twin_key(), 0).label("twin_key"),
+            Tender.price.label("price"),
+            Tender.application_end.label("application_end"),
+            Tender.lot_no.label("lot_no"),
             *order,
             func.row_number()
             .over(
@@ -939,13 +943,38 @@ def _all_feeds_representatives(prefer=None):
             func.first_value(by_number.c.source_id)
             .over(partition_by=by_number.c.twin_key, order_by=stage_order)
             .label("winner_source_id"),
+            by_number.c.price,
+            by_number.c.application_end,
+            by_number.c.lot_no,
+            func.row_number()
+            .over(
+                partition_by=(
+                    by_number.c.twin_key,
+                    by_number.c.source_id,
+                    by_number.c.price,
+                    by_number.c.application_end,
+                ),
+                order_by=stage_order,
+            )
+            .label("copy_rn"),
         )
         .where(by_number.c.rn == 1, by_number.c.twin_key.is_not(None))
         .subquery()
     )
+    # Точная копия на той же площадке (замечание тендерного специалиста 16.12.2026: две
+    # карточки Тендерплана «МАОУ "ЦЕНТР ОБРАЗОВАНИЯ"», 182 600 ₽, срок 17.12 14:42 — разные
+    # `_id`, всё остальное одно). Лоты одной площадки по-прежнему не склеиваются: у них
+    # своя сумма, а у лотов одной процедуры — номер лота. Без суммы или срока подачи сравнивать
+    # не по чему — такие записи остаются отдельными, как раньше.
+    not_a_copy = or_(
+        by_twin.c.copy_rn == 1,
+        by_twin.c.price.is_(None),
+        by_twin.c.application_end.is_(None),
+        by_twin.c.lot_no.is_not(None),
+    )
     return union_all(
         select(by_number.c.id).where(by_number.c.rn == 1, by_number.c.twin_key.is_(None)),
-        select(by_twin.c.id).where(by_twin.c.source_id == by_twin.c.winner_source_id),
+        select(by_twin.c.id).where(by_twin.c.source_id == by_twin.c.winner_source_id, not_a_copy),
     )
 
 
