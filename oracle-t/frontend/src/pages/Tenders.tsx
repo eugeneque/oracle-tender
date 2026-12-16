@@ -7,6 +7,7 @@ import {
   Download,
   FilePlus2,
   ListFilter,
+  Lock,
   RefreshCw,
   Star,
   X,
@@ -68,6 +69,8 @@ import { TenderDetailModal } from "../components/TenderDetailModal";
 import { TagChip, TagRow } from "../components/tags/TagChip";
 import { TenderSplitView } from "../components/tender-views/TenderSplitView";
 import { TenderTableView } from "../components/tender-views/TenderTableView";
+import { useAuth } from "../context/useAuth";
+import { MANAGER_LOCK_HINT, isManager } from "../utils/access";
 import { loadTendersView } from "../utils/tendersView";
 import type { TenderViewKey } from "../utils/tendersView";
 import { foundInLabel } from "../components/FoundInSources";
@@ -518,6 +521,8 @@ type ViewKey = TenderViewKey;
 
 export function TendersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+  // Менеджер (раздел 197): новую заявку и сбор с площадок запускает тендерный специалист.
+  const readOnly = isManager(useAuth().user);
   const [activeView] = useState<ViewKey>(loadTendersView);
   // Справочник тегов — для чипов в фильтрах. Перечитывается при открытии панели фильтров:
   // тег, заведённый в карточке минуту назад, должен быть виден без перезагрузки.
@@ -1134,19 +1139,31 @@ export function TendersPage() {
             {/* «Новая заявка» и «Экспорт в Excel» — на виду, а не в меню «⋯» (09.12.2026): ими
                 пользуются каждый день. В «⋯» остался только выбор площадок для синхронизации. */}
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <Button size="sm" icon={FilePlus2} aria-label="Новая заявка" onClick={() => setIsNewRequestOpen(true)} title="Новая заявка: завести закупку, которую заказчик прислал напрямую, и приложить документы">
+              <Button
+                size="sm"
+                icon={readOnly ? Lock : FilePlus2}
+                aria-label="Новая заявка"
+                disabled={readOnly}
+                onClick={() => setIsNewRequestOpen(true)}
+                title={
+                  readOnly
+                    ? `Новую заявку заводит тендерный специалист. ${MANAGER_LOCK_HINT}`
+                    : "Новая заявка: завести закупку, которую заказчик прислал напрямую, и приложить документы"
+                }
+              >
                 <span className="header-label">Новая заявка</span>
               </Button>
               <Button size="sm" icon={Download} aria-label="Экспорт в Excel" busy={isExporting} onClick={() => void exportXlsx()} title="Экспорт в Excel: все закупки по текущим фильтрам, в порядке списка">
                 <span className="header-label">{isExporting ? "Формирую…" : "Экспорт в Excel"}</span>
               </Button>
-              {(feed === "standard" || feed === "all") && (
+              {!readOnly && (feed === "standard" || feed === "all") && (
                 <RowMenu
                   alwaysVisible
                   label="Ещё действия"
                   items={[{ id: "resources", label: "Площадки для синхронизации", icon: Database, onAction: () => setIsResourcesOpen(true) }]}
                 />
               )}
+              {!readOnly && (
               <Button
                 size="sm"
                 variant="primary"
@@ -1171,6 +1188,7 @@ export function TendersPage() {
               >
                 {isSyncing ? "Синхронизация…" : "Синхронизировать"}
               </Button>
+              )}
             </div>
           </div>
         </PageHeaderPortal>

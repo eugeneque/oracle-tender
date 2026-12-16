@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ExternalLink, FileClock, Loader2 } from "lucide-react";
+import { AdminOnly } from "../board/ManagerLock";
 
 import { ApiError, api } from "../../api/client";
 import type { CatalogDocument, CatalogDocumentsSummary, CatalogTask } from "../../api/types";
@@ -32,10 +33,8 @@ function isRecentlyChanged(document: CatalogDocument, lastCheckedAt: string | nu
 
 export function CatalogDocumentsSection({
   manufacturerId,
-  isAdmin,
 }: {
   manufacturerId: string | null;
-  isAdmin: boolean;
 }) {
   const [documents, setDocuments] = useState<CatalogDocument[]>([]);
   const [summary, setSummary] = useState<CatalogDocumentsSummary | null>(null);
@@ -114,16 +113,18 @@ export function CatalogDocumentsSection({
             </p>
           </div>
         </div>
-        {isAdmin && manufacturerId && (
-          <button
-            onClick={handleCheck}
-            disabled={busy}
-            title="Сверить документы производителя с источниками сейчас, не дожидаясь еженедельной проверки"
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
-          >
-            {busy ? <Loader2 size={13} className="animate-spin" /> : <FileClock size={13} />}
-            Проверить актуальность
-          </button>
+        {manufacturerId && (
+          <AdminOnly>
+            <button
+              onClick={handleCheck}
+              disabled={busy}
+              title="Сверить документы производителя с источниками сейчас, не дожидаясь еженедельной проверки"
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
+            >
+              {busy ? <Loader2 size={13} className="animate-spin" /> : <FileClock size={13} />}
+              Проверить актуальность
+            </button>
+          </AdminOnly>
         )}
       </div>
 

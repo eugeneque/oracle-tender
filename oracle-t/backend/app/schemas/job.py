@@ -24,6 +24,10 @@ class BackgroundJobOut(BaseModel):
     # пользователя, `slot` — сервер занят разборами других; `queue_ahead` — сколько их.
     queue_reason: Literal["own", "slot"] | None = None
     queue_ahead: int | None = None
+    # Кто запустил (раздел 197): карточка, открытая вторым человеком во время разбора, пишет
+    # «Разбирает {имя}» — разбор идёт, второй не запускается.
+    created_by_id: uuid.UUID | None = None
+    created_by_name: str | None = None
 
 
 class JobQueueItem(BaseModel):

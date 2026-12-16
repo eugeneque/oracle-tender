@@ -20,7 +20,8 @@ from app.core import activity
 from app.models.catalog_queue import CatalogLookupTask, CatalogQueueStatus
 from app.models.job import BackgroundJob, JobKind, JobStatus
 from app.models.tender import Tender
-from app.models.user import User
+from app.models.ai_feedback import AiScoreFeedback, FeedbackStatus
+from app.models.user import User, UserRole
 from app.schemas.activity import ActivityCounter, ActivityFeed, ActivityItem
 from app.services.job_queue_service import KIND_LABELS
 
@@ -332,9 +333,74 @@ def _system(db: Session, user: User, since: datetime) -> list[ActivityItem]:
     return items
 
 
+# Решение по ответу менеджер мог пропустить, уйдя с работы, — держим его неделю, а не сутки.
+ANSWER_WINDOW = timedelta(days=7)
+_OUTCOME_STATUS = {"accepted": "success", "edited": "success", "rejected": "error", "replaced": "cancelled"}
+_OUTCOME_TITLE = {
+    "accepted": "Ваш ответ принят",
+    "edited": "Ваш ответ принят с правкой",
+    "rejected": "Ваш ответ отклонён",
+    "replaced": "Администратор ответил сам",
+}
+
+
+def _answers(db: Session, user: User) -> list[ActivityItem]:
+    """Ответы менеджеров (раздел 197): менеджеру — решения по его ответам и кто их принял,
+    администратору — сколько ответов ждёт проверки."""
+
+    from app.services import ai_feedback_service
+
+    items: list[ActivityItem] = []
+    if user.role == UserRole.ADMIN.value:
+        waiting = ai_feedback_service.count_awaiting(db, user)
+        if waiting:
+            oldest = db.scalar(
+                select(AiScoreFeedback.created_at)
+                .where(AiScoreFeedback.status == FeedbackStatus.AWAITING_REVIEW.value)
+                .order_by(AiScoreFeedback.created_at)
+                .limit(1)
+            )
+            items.append(
+                ActivityItem(
+                    id="answers:waiting",
+                    scope="mine",
+                    kind="answers_waiting",
+                    title="Ответы менеджеров ждут проверки",
+                    subtitle=f"На валидации: {waiting}",
+                    status="queued",
+                    started_at=oldest or datetime.now(timezone.utc),
+                    link="/tenders/answers",
+                )
+            )
+        return items
+    if user.role != UserRole.MANAGER.value:
+        return items
+    since = datetime.now(timezone.utc) - ANSWER_WINDOW
+    for feedback, tender, reviewer, has_avatar in ai_feedback_service.recent_decisions(db, user, since):
+        outcome = feedback.review_outcome or "accepted"
+        items.append(
+            ActivityItem(
+                id=f"answer:{feedback.id}",
+                scope="mine",
+                kind="answer_review",
+                title=_OUTCOME_TITLE.get(outcome, "Ответ проверен"),
+                subtitle=tender.title if tender else None,
+                status=_OUTCOME_STATUS.get(outcome, "success"),  # type: ignore[arg-type]
+                message=feedback.review_note,
+                started_at=feedback.created_at,
+                finished_at=feedback.reviewed_at,
+                link=f"/tenders/answers?view=all&focus={feedback.id}",
+                owner_name=reviewer,
+                actor_id=feedback.reviewed_by_id,
+                actor_has_avatar=has_avatar,
+            )
+        )
+    return items
+
+
 def feed(db: Session, user: User) -> ActivityFeed:
     since = datetime.now(timezone.utc) - RECENT_WINDOW
-    items = _mine(db, user, since) + _system(db, user, since)
+    items = _mine(db, user, since) + _system(db, user, since) + _answers(db, user)
     # Идущие — сверху, затем свежие итоги.
     items.sort(
         key=lambda item: (

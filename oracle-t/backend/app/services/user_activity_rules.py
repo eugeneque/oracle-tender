@@ -70,6 +70,10 @@ RULES: list[Rule] = [
     _r("DELETE", rf"{_T}/compliance/reviews/{_ID}", "ai_review.verdict_undo", "Отменено исправление вердикта", "ai_review"),
     _r("POST", rf"{_T}/ai-score/feedback", "ai_review.feedback", "Замечание к заключению ИИ", "ai_review"),
     _r("PATCH", rf"{_T}/ai-score/feedback/{_ID}", "ai_review.feedback_edit", "Правка замечания к заключению", "ai_review"),
+    # Проверка ответов менеджеров администратором (раздел 197).
+    _r("POST", rf"/ai-feedback/{_ID}/accept", "ai_review.answer_accept", "Принят ответ менеджера", "ai_review"),
+    _r("POST", rf"/ai-feedback/{_ID}/reject", "ai_review.answer_reject", "Отклонён ответ менеджера", "ai_review"),
+    _r("POST", rf"/ai-feedback/{_ID}/replace", "ai_review.answer_replace", "Свой ответ вместо ответа менеджера", "ai_review"),
     # — Выгрузки и скачивания (GET).
     _r("GET", r"/export/tenders\.xlsx", "export.tenders", "Тендеры в Excel", "export"),
     _r("GET", r"/export/bitrix24-leads\.csv", "export.bitrix_leads", "Лиды Битрикс24 в CSV", "export"),
@@ -144,6 +148,8 @@ RULES: list[Rule] = [
 # ещё нет токена).
 _SKIP = [
     re.compile(rf"^{_T}/monitoring/seen$"),
+    # Просмотр карточки — свой счётчик (`tender_views`), не действие.
+    re.compile(rf"^{_T}/views$"),
     re.compile(r"^/relevance/profiles/preview$"),
     re.compile(r"^/auth/(login|logout)$"),
     re.compile(r"^/catalog/(documents/check|fgis/lookup)$"),

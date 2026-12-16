@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AdminOnly } from "../board/ManagerLock";
 
 import { ApiError, api } from "../../api/client";
 import type {
@@ -349,7 +350,7 @@ export function CompanyParticipationsPanel({
               ? `Выгрузка из ЕИС: ${formatDateTime(data.summary.last_synced_at)}`
               : "Из ЕИС ещё не выгружалось"}
           </div>
-          {isAdmin && (
+          <AdminOnly>
             <div className="flex items-center gap-2">
               {!showForm && (
                 <button onClick={() => setShowForm(true)} className={secondaryButton}>
@@ -378,7 +379,7 @@ export function CompanyParticipationsPanel({
                 </button>
               </Tooltip>
             </div>
-          )}
+          </AdminOnly>
         </div>
 
         {data && data.items.length === 0 ? (

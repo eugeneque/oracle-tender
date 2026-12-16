@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, ThumbsDown, ThumbsUp, Undo2 } from "lucide-react";
+import { Loader2, Lock, ThumbsDown, ThumbsUp, Undo2 } from "lucide-react";
 
 import { api, ApiError } from "../../api/client";
 import type {
@@ -57,7 +57,10 @@ export function ComplianceVerdictReview({
   const correction = entry.reviews.find((item) => item.kind === "disagree") ?? null;
   const agreements = entry.reviews.filter((item) => item.kind === "agree");
   const myAgreement = agreements.find((item) => item.user_id === user?.id) ?? null;
-  const canWithdraw = (authorId: string | null) => user?.role === "admin" || authorId === user?.id;
+  // Менеджер матрицу только смотрит (раздел 197): исправление вердикта уходит модели прецедентом.
+  const readOnly = user?.role === "manager";
+  const canWithdraw = (authorId: string | null) =>
+    !readOnly && (user?.role === "admin" || authorId === user?.id);
 
   const run = async (request: () => Promise<ComplianceMatrix>) => {
     setIsBusy(true);
@@ -119,6 +122,16 @@ export function ComplianceVerdictReview({
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
+        {readOnly ? (
+          <span
+            className="flex items-center gap-1 text-[11px] text-zinc-600"
+            title="Исправление вердикта уходит модели прецедентом — его даёт тендерный специалист"
+          >
+            <Lock size={11} />
+            Только просмотр
+          </span>
+        ) : (
+        <>
         <button
           onClick={() =>
             void (myAgreement ? withdraw(myAgreement.id) : send({ kind: "agree" }))
@@ -145,6 +158,8 @@ export function ComplianceVerdictReview({
           <ThumbsDown size={11} />
           Не согласен
         </button>
+        </>
+        )}
         {isBusy && <Loader2 size={11} className="animate-spin text-zinc-500" />}
         {agreements.length > 0 && (
           <span className="ml-auto truncate text-[11px] text-zinc-600" title="Согласились с вердиктом">

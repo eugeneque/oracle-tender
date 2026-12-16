@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { BookOpen, FileText, GraduationCap, Layers, Loader2, Search } from "lucide-react";
+import { AdminOnly } from "../board/ManagerLock";
 
 import { ApiError, api } from "../../api/client";
 import type {
@@ -23,11 +24,9 @@ import { AI_COST_NOTE, Tooltip } from "../ui/Tooltip";
 
 export function RegistryLearningSection({
   manufacturerId,
-  isAdmin,
   onChanged,
 }: {
   manufacturerId: string | null;
-  isAdmin: boolean;
   // Каталог мог измениться (заведены исполнения, добавлены характеристики) — родитель
   // перечитывает модели и коды СИ.
   onChanged: () => Promise<void>;
@@ -170,47 +169,49 @@ export function RegistryLearningSection({
             Исполнения и характеристики из реестра ФГИС и руководств по эксплуатации.
           </p>
         </div>
-        {isAdmin && manufacturerId && (
-          <div className="flex flex-wrap gap-2">
-            {button(
-              "learn",
-              "Полный проход",
-              "В фоне: карточки Аршина → исполнения → «Описание типа» → поиск документации → руководства",
-              <GraduationCap size={13} />,
-              handleLearn,
-              true
-            )}
-            {button(
-              "modifications",
-              "Исполнения из реестра",
-              "Завести в каталог исполнения, представленные на испытания в Аршине, которых нет на сайте производителя",
-              <Layers size={13} />,
-              handleModifications
-            )}
-            {button(
-              "descriptions",
-              "Разобрать «Описания типа»",
-              "Загрузить «Описание типа» и разнести характеристики по моделям (до 10 документов за запуск)",
-              <BookOpen size={13} />,
-              handleDescriptions,
-              true
-            )}
-            {button(
-              "documents",
-              "Найти документацию",
-              "Найти через Яндекс руководства на официальном сайте для моделей без ссылки (до 20 моделей за запуск)",
-              <Search size={13} />,
-              handleDocuments
-            )}
-            {button(
-              "manuals",
-              "Разобрать руководства",
-              "Скачать руководства по эксплуатации моделей и извлечь из них характеристики. За один запуск — до 20 документов; уже разобранные пропускаются",
-              <FileText size={13} />,
-              handleManuals,
-              true
-            )}
-          </div>
+        {manufacturerId && (
+          <AdminOnly block>
+            <div className="flex flex-wrap gap-2">
+              {button(
+                "learn",
+                "Полный проход",
+                "В фоне: карточки Аршина → исполнения → «Описание типа» → поиск документации → руководства",
+                <GraduationCap size={13} />,
+                handleLearn,
+                true
+              )}
+              {button(
+                "modifications",
+                "Исполнения из реестра",
+                "Завести в каталог исполнения, представленные на испытания в Аршине, которых нет на сайте производителя",
+                <Layers size={13} />,
+                handleModifications
+              )}
+              {button(
+                "descriptions",
+                "Разобрать «Описания типа»",
+                "Загрузить «Описание типа» и разнести характеристики по моделям (до 10 документов за запуск)",
+                <BookOpen size={13} />,
+                handleDescriptions,
+                true
+              )}
+              {button(
+                "documents",
+                "Найти документацию",
+                "Найти через Яндекс руководства на официальном сайте для моделей без ссылки (до 20 моделей за запуск)",
+                <Search size={13} />,
+                handleDocuments
+              )}
+              {button(
+                "manuals",
+                "Разобрать руководства",
+                "Скачать руководства по эксплуатации моделей и извлечь из них характеристики. За один запуск — до 20 документов; уже разобранные пропускаются",
+                <FileText size={13} />,
+                handleManuals,
+                true
+              )}
+            </div>
+          </AdminOnly>
         )}
       </div>
 

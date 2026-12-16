@@ -8,6 +8,13 @@
 Замечания видят все — это общий архив по закупке, а не личные заметки. С 23.10.2026
 несогласие ещё и уходит прецедентом в разбор похожих закупок
 (`ai_conclusion_service.precedents_block`).
+
+Ответ менеджера (15.12.2026, раздел 197 ARCHITECTURE.md) модели сразу не передаётся: он ждёт
+проверки администратором (`awaiting_review`) на странице «Тендеры → Ответы». Принятый ответ
+становится обычным — несогласие идёт на пересмотр и может стать прецедентом; отклонённый или
+заменённый ответом администратора остаётся в архиве и в запросы к модели не попадает никогда.
+Что модель видит, решает `MODEL_VISIBLE` — список, а не «всё, кроме»: новый статус по умолчанию
+модели не виден.
 """
 
 import enum
@@ -34,6 +41,29 @@ class FeedbackStatus(str, enum.Enum):
     PROCESSING = "processing"
     APPLIED = "applied"
     ERROR = "error"
+    # Ответ менеджера до проверки, отклонённый и заменённый ответом администратора — модели не
+    # передаются (раздел 197).
+    AWAITING_REVIEW = "awaiting_review"
+    REJECTED = "rejected"
+    REPLACED = "replaced"
+
+
+# Несогласия, которые уходят модели в пересчёты этой закупки (`feedback_block`).
+MODEL_VISIBLE = (
+    FeedbackStatus.PENDING.value,
+    FeedbackStatus.PROCESSING.value,
+    FeedbackStatus.APPLIED.value,
+    FeedbackStatus.ERROR.value,
+)
+
+
+class ReviewOutcome(str, enum.Enum):
+    """Решение администратора по ответу менеджера."""
+
+    ACCEPTED = "accepted"
+    EDITED = "edited"  # принят с правкой текста; исходный — в `original_text`
+    REJECTED = "rejected"
+    REPLACED = "replaced"  # администратор ответил сам — `replaced_by_id`
 
 
 class AiScoreFeedback(Base):
@@ -69,6 +99,24 @@ class AiScoreFeedback(Base):
     # ARCHITECTURE.md). Замечание о частностях одной закупки автор выключает.
     share_as_precedent: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"
+    )
+
+    # Проверка ответа менеджера (раздел 197). `needs_review` остаётся и после решения: в архиве
+    # видно, что ответ писал менеджер и кто его проверил.
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    review_outcome: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Причина отклонения или пояснение администратора — менеджер видит её в уведомлении.
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Текст менеджера до правки администратором.
+    original_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replaced_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("ai_score_feedback.id", ondelete="SET NULL"), nullable=True
     )
 
     created_at: Mapped[datetime] = mapped_column(

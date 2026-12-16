@@ -17,6 +17,9 @@ import {
   Upload,
 } from "lucide-react";
 
+import { useAuth } from "../../context/useAuth";
+import { ManagerLock } from "../board/ManagerLock";
+
 import { ApiError, api, getToken, uploadFile } from "../../api/client";
 import type {
   IntegrationDocument,
@@ -145,6 +148,8 @@ function VerdictBadge({ verdict, text }: { verdict: IntegrationVerdict | null; t
 }
 
 export function SoftwareIntegrationsSection({ canDelete }: { canDelete: boolean }) {
+  // Менеджер — только просмотр (раздел 197): сервер его правки отклонит, поэтому действия под замочком.
+  const readOnly = useAuth().user?.role === "manager";
   const [data, setData] = useState<SoftwareIntegrationsOverview | null>(null);
   const [edits, setEdits] = useState<Record<string, IntegrationDraft>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -278,21 +283,23 @@ export function SoftwareIntegrationsSection({ canDelete }: { canDelete: boolean 
           >
             <History size={13} /> История
           </button>
-          <button
-            onClick={handleAutofill}
-            disabled={busy !== null}
-            title="Предложить значения по публичным спискам поддерживаемого оборудования (в пустые поля, как «авто»)"
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
-          >
-            {busy === "autofill" ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
-            Автозаполнить по спискам
-          </button>
-          <button
-            onClick={() => setAdding((v) => !v)}
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
-          >
-            <Plus size={13} /> Добавить ПО
-          </button>
+          <ManagerLock locked={readOnly}>
+            <button
+              onClick={handleAutofill}
+              disabled={busy !== null}
+              title="Предложить значения по публичным спискам поддерживаемого оборудования (в пустые поля, как «авто»)"
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
+            >
+              {busy === "autofill" ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+              Автозаполнить по спискам
+            </button>
+            <button
+              onClick={() => setAdding((v) => !v)}
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
+            >
+              <Plus size={13} /> Добавить ПО
+            </button>
+          </ManagerLock>
         </div>
       </div>
 
@@ -428,21 +435,23 @@ export function SoftwareIntegrationsSection({ canDelete }: { canDelete: boolean 
                       }
                       detail={
                         isOpen && (
-                          <IntegrationEditor
-                            item={item}
-                            draft={draft}
-                            fieldMeta={fieldMeta}
-                            unsaved={unsaved}
-                            busy={busy}
-                            canDelete={canDelete}
-                            onChange={(next) => setDraft(item, next)}
-                            onSaveDraft={() => handleSaveDraft(item)}
-                            onReset={() => handleReset(item)}
-                            onDelete={() => handleDelete(item)}
-                            onReload={load}
-                            onError={setError}
-                            onNotice={setNotice}
-                          />
+                          <fieldset disabled={readOnly} className="contents">
+                            <IntegrationEditor
+                              item={item}
+                              draft={draft}
+                              fieldMeta={fieldMeta}
+                              unsaved={unsaved}
+                              busy={busy}
+                              canDelete={canDelete}
+                              onChange={(next) => setDraft(item, next)}
+                              onSaveDraft={() => handleSaveDraft(item)}
+                              onReset={() => handleReset(item)}
+                              onDelete={() => handleDelete(item)}
+                              onReload={load}
+                              onError={setError}
+                              onNotice={setNotice}
+                            />
+                          </fieldset>
                         )
                       }
                     />
@@ -467,22 +476,24 @@ export function SoftwareIntegrationsSection({ canDelete }: { canDelete: boolean 
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="Комментарий к сохранению (необязательно)"
-            className="w-64 rounded-lg border border-white/10 bg-transparent px-3 py-1.5 text-xs text-zinc-100 outline-none focus:border-indigo-500"
-          />
-          <button
-            onClick={handlePublish}
-            disabled={busy !== null}
-            className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
-          >
-            {busy === "publish" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            Сохранить
-          </button>
-        </div>
+        <ManagerLock locked={readOnly}>
+          <div className="flex items-center gap-2">
+            <input
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+              placeholder="Комментарий к сохранению (необязательно)"
+              className="w-64 rounded-lg border border-white/10 bg-transparent px-3 py-1.5 text-xs text-zinc-100 outline-none focus:border-indigo-500"
+            />
+            <button
+              onClick={handlePublish}
+              disabled={busy !== null}
+              className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-400 disabled:opacity-50"
+            >
+              {busy === "publish" ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              Сохранить
+            </button>
+          </div>
+        </ManagerLock>
       </div>
     </div>
   );

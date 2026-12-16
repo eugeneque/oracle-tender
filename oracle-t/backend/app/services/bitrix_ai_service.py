@@ -62,7 +62,7 @@ from app.models.tender import Tender, TenderStage, TenderStatus, TenderType
 from app.models.tender_card import TenderCard
 from app.models.tender_document import TenderDocument
 from app.models.tender_position import TenderPosition
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.services import qualification_service, tender_positions, tender_twins
 from app.services.audit import log_action
 from app.services.tender_key_facts import KeyFact, is_generic_norm, key_facts, priority, split_requirement
@@ -2171,7 +2171,19 @@ ELIGIBLE_STAGES = {
 }
 
 
-def _not_eligible_reason(tender: Tender) -> str | None:
+def _not_eligible_reason(
+    tender: Tender, *, db: Session | None = None, user: User | None = None
+) -> str | None:
+    # Менеджер (раздел 197) этапы не двигает, поэтому для него условие другое: закупка
+    # разобрана ИИ — пустую и неразобранную в Bitrix24 не выгружаем.
+    if user is not None and db is not None and user.role == UserRole.MANAGER.value:
+        if tender.stage == TenderStage.REJECTED.value:
+            return "Закупка отклонена — в Bitrix24 её не выгружаем."
+        from app.services import ai_profile_service, tender_twins
+
+        if ai_profile_service.get_current(db, tender_twins.subject(db, tender).id) is None:
+            return "Сначала разберите закупку ИИ — неразобранную в Bitrix24 не выгружаем."
+        return None
     if tender.stage in ELIGIBLE_STAGES:
         return None
     if tender.stage == TenderStage.REJECTED.value:
@@ -2179,7 +2191,7 @@ def _not_eligible_reason(tender: Tender) -> str | None:
     return "Сначала проверьте закупку: переведите её на этап «На проверке»."
 
 
-def tender_state(db: Session, tender: Tender) -> dict[str, Any]:
+def tender_state(db: Session, tender: Tender, user: User | None = None) -> dict[str, Any]:
     """Что показывать у кнопки: можно ли выгрузить, куда уже выгружено, чем кончилась
     последняя попытка."""
 
@@ -2195,7 +2207,7 @@ def tender_state(db: Session, tender: Tender) -> dict[str, Any]:
     if settings.ai_receiver_url:
         match = re.match(r"^(https://[^/]+)", settings.ai_receiver_url)
         portal = match.group(1) if match else None
-    reason = _not_eligible_reason(tender)
+    reason = _not_eligible_reason(tender, db=db, user=user)
     if reason is None and not (settings.ai_receiver_url and settings.ai_secret_encrypted):
         reason = "Bitrix24 не подключён — обратитесь к администратору."
     elif reason is None and not settings.ai_push_enabled:
@@ -2216,7 +2228,7 @@ def tender_state(db: Session, tender: Tender) -> dict[str, Any]:
 def upload_from_card(
     db: Session, tender: Tender, *, actor: User, transport: httpx.BaseTransport | None = None
 ) -> dict[str, Any]:
-    reason = _not_eligible_reason(tender)
+    reason = _not_eligible_reason(tender, db=db, user=actor)
     if reason:
         raise BitrixAiError(reason)
     # Полный снимок (23.10.2026): пакет содержит весь анализ, и строки прошлых выгрузок,
@@ -2224,4 +2236,4 @@ def upload_from_card(
     # неактуальные, а не держит рядом с новыми. Решения сотрудников портал хранит отдельно —
     # их снимок не трогает (`docs/AI_API.md` 1.4.1).
     send(db, tender, actor=actor, transport=transport, full_snapshot=True)
-    return tender_state(db, tender)
+    return tender_state(db, tender, actor)

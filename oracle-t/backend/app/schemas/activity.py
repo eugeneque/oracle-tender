@@ -17,7 +17,11 @@ class ActivityItem(BaseModel):
     """Строка центра уведомлений в шапке: процесс, его ход и итог.
 
     `scope`: `mine` — запущенное этим пользователем (по нему звучит сигнал об окончании),
-    `system` — общий процесс: плановый опрос, обход сайтов, чужой опрос площадок."""
+    `system` — общий процесс: плановый опрос, обход сайтов, чужой опрос площадок.
+
+    `kind = "answer_review"` (раздел 197) — не процесс, а решение администратора по ответу
+    менеджера: `status` success — принят, error — отклонён, cancelled — заменён; `answers_waiting` —
+    администратору: ответы менеджеров ждут проверки (status queued)."""
 
     id: str
     scope: Literal["mine", "system"]
@@ -39,6 +43,9 @@ class ActivityItem(BaseModel):
     detail: str | None = None
     step: str | None = None
     counters: list[ActivityCounter] = []
+    # Кто принял решение (раздел 197: ответ менеджера проверен) — аватар в строке уведомления.
+    actor_id: uuid.UUID | None = None
+    actor_has_avatar: bool = False
 
 
 class ActivityFeed(BaseModel):

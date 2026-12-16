@@ -1491,6 +1491,7 @@ def compute_profile_score(
         profile=profile,
         decision=(decision, decision_summary),
         conclusion=conclusion,
+        actor=actor,
     )
     outcome.score = record
     outcome.messages.extend(drain_fallback_notes())
@@ -1531,6 +1532,7 @@ def _store(
     profile: CompanyProfile,
     decision: tuple[bool | None, str | None] = (None, None),
     conclusion: dict | None = None,
+    actor: User | None = None,
 ) -> AiProfileScore:
     """Сохраняет новую текущую оценку, погасив предыдущую.
 
@@ -1571,6 +1573,7 @@ def _store(
         decision_summary=decision[1],
         conclusion=conclusion,
         company_profile_snapshot=company_profile_service.snapshot(profile),
+        calculated_by_id=actor.id if actor else None,
         is_current=True,
     )
     db.add(record)

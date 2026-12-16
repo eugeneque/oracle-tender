@@ -393,14 +393,14 @@ def retry_bitrix24_ai_package(
 def get_bitrix24_tender_state(
     tender_id: uuid.UUID,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> BitrixTenderState:
     """Состояние кнопки «Загрузить в Битрикс»: можно ли выгрузить и куда уже выгружено."""
 
     tender = db.get(Tender, tender_id)
     if tender is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Тендер не найден")
-    return BitrixTenderState(**bitrix_ai_service.tender_state(db, tender))
+    return BitrixTenderState(**bitrix_ai_service.tender_state(db, tender, user))
 
 
 @router.post("/bitrix24/tenders/{tender_id}", response_model=BitrixTenderState)

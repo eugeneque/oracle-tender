@@ -16,6 +16,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
@@ -37,6 +38,14 @@ def get_current_user(
     if user is None or not user.is_active:
         raise unauthorized
     _touch_last_seen(db, user)
+    # Менеджеру можно менять только перечисленное (раздел 197): проверка здесь, а не на
+    # роутерах, — её не забыть на новом эндпоинте.
+    if user.role == UserRole.MANAGER.value:
+        from app.services.role_access import manager_denial
+
+        denial = manager_denial(request.method, request.url.path)
+        if denial:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=denial)
     return user
 
 

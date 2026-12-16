@@ -36,7 +36,7 @@ import pydantic
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.ai_feedback import AiScoreFeedback, FeedbackKind, FeedbackStatus
+from app.models.ai_feedback import MODEL_VISIBLE, AiScoreFeedback, FeedbackKind, FeedbackStatus
 from app.models.analysis import (
     ComplianceMatrixEntry,
     ComplianceStatus,
@@ -913,7 +913,8 @@ def market_block(
 
 
 def feedback_block(db: Session, tender: Tender) -> str | None:
-    """Все несогласия специалистов по этой закупке — по порядку, последнее внизу."""
+    """Все несогласия специалистов по этой закупке — по порядку, последнее внизу. Ответ
+    менеджера попадает сюда только после проверки администратором."""
 
     rows = db.execute(
         select(AiScoreFeedback, User.full_name)
@@ -921,6 +922,9 @@ def feedback_block(db: Session, tender: Tender) -> str | None:
         .where(
             AiScoreFeedback.tender_id == tender.id,
             AiScoreFeedback.kind == FeedbackKind.DISAGREE.value,
+            # Ответ менеджера до проверки, отклонённый и заменённый — модели не видны
+            # (раздел 197): только явный список статусов.
+            AiScoreFeedback.status.in_(MODEL_VISIBLE),
         )
         .order_by(AiScoreFeedback.created_at)
     ).all()

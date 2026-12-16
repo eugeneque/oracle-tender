@@ -4,6 +4,7 @@ import {
   BarChart3,
   CheckCircle2,
   CloudDownload,
+  MessagesSquare,
   Boxes,
   BrainCircuit,
   Building2,
@@ -92,6 +93,16 @@ export const NAV_ITEMS: NavItem[] = [
     group: "tenders",
     parent: "/tenders",
   },
+  {
+    // 15.12.2026: ответы менеджеров на заключение ИИ — администратор проверяет, менеджер видит
+    // свои (раздел 197).
+    label: "Ответы",
+    to: "/tenders/answers",
+    icon: MessagesSquare,
+    hint: "Ответы менеджеров на заключение ИИ — проверка",
+    group: "tenders",
+    parent: "/tenders",
+  },
   { label: "Аналитика", to: "/analytics", icon: BarChart3, hint: "Динамика, победители, доли", group: "market" },
   { label: "Каталог продукции", to: "/catalog", icon: Boxes, hint: "Модели производителей и Госреестр", group: "market" },
   { label: "Моя компания", to: "/company", icon: Building2, hint: "Профиль, участия и реквизиты", group: "company" },
@@ -117,6 +128,9 @@ export function isNavItemActive(item: NavItem, pathname: string, search: string)
   const [path, query] = item.to.split("?");
   if (query) return pathname === path && search.includes(query);
   if (NAV_ITEMS.some((other) => other.to.startsWith(`${path}?`) && isNavItemActive(other, pathname, search)))
+    return false;
+  // Подстраница со своим адресом («Тендеры → Ответы») тоже забирает подсветку у родителя.
+  if (NAV_ITEMS.some((other) => other.to !== item.to && !other.to.includes("?") && other.to.startsWith(`${path}/`) && (pathname === other.to || pathname.startsWith(`${other.to}/`))))
     return false;
   return pathname === path || pathname.startsWith(`${path}/`);
 }

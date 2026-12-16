@@ -9,6 +9,8 @@ import { TenderDetailPanel } from "../components/TenderDetailPanel";
 import { BitrixUploadButton } from "../components/tender-detail/BitrixUploadButton";
 import { TenderMonitoringButton } from "../components/tender-detail/TenderMonitoringButton";
 import { TenderDetailSkeleton } from "../components/tender-views/TenderSplitView";
+import { useAuth } from "../context/useAuth";
+import { isManager } from "../utils/access";
 
 /**
  * Закупка на отдельной странице (замечание 17.09.2026): та же карточка, что справа в
@@ -21,6 +23,7 @@ import { TenderDetailSkeleton } from "../components/tender-views/TenderSplitView
 export function TenderFullPage() {
   const { tenderId } = useParams<{ tenderId: string }>();
   const [tender, setTender] = useState<Tender | null>(null);
+  const readOnly = isManager(useAuth().user);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,8 +65,17 @@ export function TenderFullPage() {
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {tender && <TenderMonitoringButton tenderId={tender.id} />}
-            {tender && <BitrixUploadButton tenderId={tender.id} stage={tender.stage} onTenderChanged={setTender} />}
+            {/* Наблюдение за изменениями включает тендерный специалист (менеджер — раздел 197). */}
+            {tender && !readOnly && <TenderMonitoringButton tenderId={tender.id} />}
+            {tender && (
+              <BitrixUploadButton
+                tenderId={tender.id}
+                stage={tender.stage}
+                onTenderChanged={setTender}
+                canChangeStage={!readOnly}
+                refreshKey={tender.ai_score}
+              />
+            )}
             <Link
               to="/tenders"
               className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5"

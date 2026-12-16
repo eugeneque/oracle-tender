@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0152_tender_document_checks`), докстринг миграции объясняет «зачем».
+  (последняя — `0153_manager_role`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -84,6 +84,11 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   `GosplanAdapter.eis_card`/`purchase_details`, ответы помнятся 5 мин): подписи полей как на сайте, источник в
   `payload["source"]`; отслеживание при смене источника карточки снимает слепок заново без событий
   (`tender_monitor_service._rebase_card`, срок подачи — при сдвиге ≥ 12 ч); раздел 196.
+- Роль «Менеджер» (15.12.2026): права — список разрешённых изменений `role_access.MANAGER_WRITES`, проверка в
+  `deps.get_current_user`; его ответы на заключение ждут проверки администратора (`awaiting_review`, модель видит
+  только `MODEL_VISIBLE`), страница «Тендеры → Ответы» (`pages/Answers.tsx`, `ai_feedback_service.accept/reject/replace`),
+  каталог/компания — под замочком (`board/ManagerLock.tsx`), вкладка «Информация» и просмотры
+  (`tender_info_service`, таблица `tender_views`), аватары BoardUI (`board/Avatar.tsx`); раздел 197.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

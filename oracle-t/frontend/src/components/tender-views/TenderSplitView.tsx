@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
-import { Clock, Sparkles, Star } from "lucide-react";
+import { Clock, Star } from "lucide-react";
 
 import type { Tender } from "../../api/types";
 import { DecisionMark } from "../DecisionMark";
 import { FoundInSources } from "../FoundInSources";
-import { RelevanceMark } from "../RelevanceMark";
 import { WinnerMark } from "../WinnerMark";
 import { useUnseenEvents } from "../../hooks/useUnseenEvents";
 import { newEventsDot } from "../tender-detail/TenderEventsJournal";
 import { TenderDetailPanel } from "../TenderDetailPanel";
 import { TagRow } from "../tags/TagChip";
 import { ScoreBadge } from "../ui/ScoreBadge";
+import { AvatarStack } from "../board/Avatar";
 import { Skeleton } from "../board/Skeleton";
 import {
   daysLeft,
@@ -107,22 +107,15 @@ function SplitListItem({
           </span>
         )}
         {showStage && <span className="truncate text-zinc-400">{stageLabel(tender.stage)}</span>}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          <RelevanceMark tender={tender} compact />
-          {/* «Наша тематика» — значком: модель признала предмет профильным. Это не
-              рекомендация участвовать — за неё отвечает знак решения слева от названия. */}
-          {tender.ai_relevant === true && (
-            <span
-              className="text-indigo-400"
-              title={
-                tender.ai_relevance_reason
-                  ? `Наша тематика: ${tender.ai_relevance_reason}`
-                  : "Наша тематика — модель признала предмет закупки профильным"
-              }
-            >
-              <Sparkles size={12} />
-            </span>
-          )}
+        {/* Кто работал с закупкой (15.12.2026, раздел 197) — аватары BoardUI. Значки «Релевантный»
+            (зелёная галочка) и «Наша тематика» (звёздочка ИИ) отсюда убраны по просьбе заказчика:
+            отметка специалиста видна в карточке и в разделах «Релевантные»/«Неактуальные». */}
+        <span className="ml-auto flex shrink-0 items-center">
+          <AvatarStack
+            people={tender.participants ?? []}
+            total={tender.participants_count}
+            describe={(person) => `${person.name ?? "Пользователь"} — работал(а) с закупкой`}
+          />
         </span>
       </div>
 

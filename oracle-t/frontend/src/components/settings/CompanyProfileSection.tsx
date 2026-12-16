@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { AdminOnly } from "../board/ManagerLock";
 
 import { ApiError, api } from "../../api/client";
 import type {
@@ -208,7 +209,7 @@ export function CompanyProfilesPanel({
           <p className="mt-1 text-sm text-zinc-500">
             Без профиля AI-оценка не считает «Задачу» и «Компетенции».
           </p>
-          {isAdmin && (
+          <AdminOnly>
             <button
               onClick={() => setEditing({ profile: null })}
               className={`${primaryButton} mx-auto mt-5`}
@@ -216,7 +217,7 @@ export function CompanyProfilesPanel({
               <Plus size={15} />
               Добавить компанию
             </button>
-          )}
+          </AdminOnly>
         </div>
       ) : (
         <>
@@ -236,7 +237,7 @@ export function CompanyProfilesPanel({
                     </span>
                   </Tooltip>
                 </div>
-                {isAdmin && (
+                <AdminOnly>
                   <button
                     onClick={() => setEditing({ profile: null })}
                     className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm text-zinc-400 transition-colors hover:bg-white/5 hover:text-zinc-100"
@@ -244,7 +245,7 @@ export function CompanyProfilesPanel({
                     <Plus size={15} />
                     Добавить
                   </button>
-                )}
+                </AdminOnly>
               </div>
               {others.length === 0 ? (
                 <p className="rounded-2xl border border-dashed border-white/[0.08] px-5 py-6 text-center text-sm text-zinc-600">
@@ -477,7 +478,7 @@ function CompanyCard({
             </button>
           </div>
         ) : (
-          isAdmin && (
+          <AdminOnly>
             <div className="flex shrink-0 items-center gap-1.5">
               {isBusy && !isPrimary && <Loader2 size={15} className="animate-spin text-zinc-500" />}
               {isPrimary && (
@@ -506,7 +507,7 @@ function CompanyCard({
                 />
               )}
             </div>
-          )
+          </AdminOnly>
         )}
       </header>
 

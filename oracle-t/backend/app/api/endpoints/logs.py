@@ -127,13 +127,22 @@ def get_jobs(
         db.execute(query.order_by(BackgroundJob.created_at.desc()).limit(limit)).scalars().all()
     )
     info = queue_info(db, list(rows))
+    owner_ids = {job.created_by_id for job in rows if job.created_by_id}
+    names = (
+        dict(db.execute(select(User.id, User.full_name).where(User.id.in_(owner_ids))).all())
+        if owner_ids
+        else {}
+    )
     return [
         BackgroundJobOut.model_validate(job, from_attributes=True).model_copy(
-            update=(
-                {"queue_reason": info[job.id][0], "queue_ahead": info[job.id][1]}
-                if job.id in info
-                else {}
-            )
+            update={
+                "created_by_name": names.get(job.created_by_id),
+                **(
+                    {"queue_reason": info[job.id][0], "queue_ahead": info[job.id][1]}
+                    if job.id in info
+                    else {}
+                ),
+            }
         )
         for job in rows
     ]

@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 
+import { useAuth } from "../../context/useAuth";
+import { HIDDEN_FROM_MODEL, LockedAnswer } from "../answers/ReviewLock";
 import type {
   AiConclusion,
   AiFeedback,
@@ -437,7 +439,10 @@ function PrecedentsNote({ items }: { items: NonNullable<AiConclusion["precedents
  * («Обновить»), модель отвечает на последнее замечание до расчёта — его и показываем.
  */
 function remarkFor(score: AiProfileScore, feedback: AiFeedback[] | null): AiFeedback | null {
-  const remarks = (feedback ?? []).filter((item) => item.kind === "disagree" && item.text);
+  // Ответ менеджера до проверки (и отклонённый) модель не видела — он не «замечание специалиста».
+  const remarks = (feedback ?? []).filter(
+    (item) => item.kind === "disagree" && item.text && !HIDDEN_FROM_MODEL.includes(item.status),
+  );
   const own = remarks.find((item) => item.after?.score_id === score.id);
   if (own) return own;
   if (!score.conclusion?.feedback_response) return null;
@@ -503,13 +508,18 @@ function FeedbackBar({
   onAgree: () => Promise<void>;
   onDisagree: (text: string) => Promise<void>;
 }) {
+  const { user } = useAuth();
+  const manager = user?.role === "manager";
   const [mode, setMode] = useState<"idle" | "disagree">("idle");
   const [text, setText] = useState("");
   const [isSending, setIsSending] = useState(false);
 
   const agreements = (feedback ?? []).filter(
-    (item) => item.kind === "agree" && item.before?.score_id === score.id,
+    (item) => item.kind === "agree" && item.before?.score_id === score.id && !HIDDEN_FROM_MODEL.includes(item.status),
   );
+  // Ответ менеджера на валидации (раздел 197): пока он не проверен, второй менеджер не отвечает —
+  // видит размытый ответ под замочком; автор видит свой.
+  const awaiting = (feedback ?? []).find((item) => item.status === "awaiting_review") ?? null;
   const lastError = (feedback ?? []).find((item) => item.kind === "disagree" && item.status === "error");
 
   const send = async (action: () => Promise<void>) => {
@@ -532,8 +542,38 @@ function FeedbackBar({
     );
   }
 
+  if (awaiting && (manager || awaiting.user_id === user?.id)) {
+    const own = awaiting.user_id === user?.id;
+    return (
+      <div className="space-y-1.5">
+        {own ? (
+          <div className="rounded-lg border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2 text-xs text-zinc-300">
+            <div className="mb-1 flex items-center gap-1.5 text-amber-300">
+              <Lock size={12} />
+              Ваш ответ на валидации у администратора — модели он передан не будет, пока его не примут
+            </div>
+            <span className="text-zinc-400">{awaiting.kind === "agree" ? "Согласен" : "Не согласен"}</span>
+            {awaiting.text ? `: ${awaiting.text}` : ""}
+          </div>
+        ) : (
+          <LockedAnswer item={awaiting} hint="Новый ответ можно будет дать после решения администратора" />
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2">
+      {awaiting && (
+        <LockedAnswer
+          item={awaiting}
+          hint={
+            user?.role === "admin"
+              ? "Проверьте его на странице «Тендеры → Ответы» — или ответьте сами, он будет заменён"
+              : undefined
+          }
+        />
+      )}
       {mode === "idle" ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-zinc-500">Согласны с заключением?</span>
@@ -561,7 +601,9 @@ function FeedbackBar({
       ) : (
         <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
           <label className="mb-1.5 block text-xs text-zinc-400">
-            Почему вы не согласны? ИИ пересмотрит заключение по вашему замечанию.
+            {manager
+              ? "Почему вы не согласны? Ответ уйдёт администратору на проверку — модели он передаётся только после неё."
+              : "Почему вы не согласны? ИИ пересмотрит заключение по вашему замечанию."}
           </label>
           <textarea
             value={text}
@@ -578,7 +620,7 @@ function FeedbackBar({
               className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-snow hover:bg-indigo-400 disabled:opacity-50"
             >
               {isSending ? <Loader2 size={13} className="animate-spin" /> : <MessageSquareReply size={13} />}
-              Отправить на пересмотр
+              {manager ? "Отправить на проверку" : "Отправить на пересмотр"}
             </button>
             <button
               onClick={() => setMode("idle")}

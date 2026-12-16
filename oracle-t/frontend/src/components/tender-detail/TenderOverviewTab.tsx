@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, Info, Loader2, Pencil, RefreshCw, Trophy, X } from "lucide-react";
+import { Check, ExternalLink, Info, Loader2, Lock, Pencil, RefreshCw, Trophy, X } from "lucide-react";
+import { useAuth } from "../../context/useAuth";
+import { MANAGER_LOCK_HINT, isManager } from "../../utils/access";
 
 import { ApiError, api } from "../../api/client";
 import type {
@@ -189,6 +191,8 @@ function isFinishedLike(tender: Tender): boolean {
  * итогового протокола. Проверяет планировщик раз в час порцией; кнопка — проверить сейчас.
  */
 export function WinnerBlock({ tender }: { tender: Tender }) {
+  // Проверка итога ходит на площадку и пишет результат — менеджеру только просмотр (раздел 197).
+  const readOnly = isManager(useAuth().user);
   const [winner, setWinner] = useState<TenderWinner | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -230,6 +234,7 @@ export function WinnerBlock({ tender }: { tender: Tender }) {
         <Trophy size={13} className={winner?.is_ours ? "text-emerald-400" : "text-amber-300"} />
         <span className="font-medium text-zinc-300">Итог закупки</span>
         {winner?.source_label && <span>по данным: {winner.source_label}</span>}
+        {!readOnly && (
         <button
           type="button"
           onClick={() => void refresh()}
@@ -240,6 +245,7 @@ export function WinnerBlock({ tender }: { tender: Tender }) {
           {busy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
           Проверить
         </button>
+        )}
       </div>
       {winner?.name ? (
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
@@ -437,9 +443,12 @@ function ClassificationForm({
 export function TenderOverviewTab({
   tender,
   onSave,
+  readOnly = false,
 }: {
   tender: Tender;
   onSave: (changes: TenderUpdate) => Promise<void>;
+  /** Менеджер (раздел 197): классификацию правит тендерный специалист. */
+  readOnly?: boolean;
 }) {
   const [regions, setRegions] = useState<Region[]>([]);
   const [districts, setDistricts] = useState<FederalDistrict[]>([]);
@@ -503,9 +512,11 @@ export function TenderOverviewTab({
       ) : (
         <button
           onClick={() => setIsEditing(true)}
-          className="mb-5 flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
+          disabled={readOnly}
+          title={readOnly ? `Классификацию исправляет тендерный специалист. ${MANAGER_LOCK_HINT}` : undefined}
+          className="mb-5 flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent"
         >
-          <Pencil size={13} />
+          {readOnly ? <Lock size={13} /> : <Pencil size={13} />}
           Исправить классификацию
         </button>
       )}

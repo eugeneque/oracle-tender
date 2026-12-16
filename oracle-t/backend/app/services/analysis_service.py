@@ -246,6 +246,11 @@ def attach_analysis_fields(
 
     ids = [tender.id for tender in tenders]
 
+    # Аватары участников в строке списка (раздел 197): кто работал с закупкой.
+    from app.services.tender_info_service import participants_for_list
+
+    participants = participants_for_list(db, tenders)
+
     # Избранное — личное, поэтому нужен пользователь; без него поле честно `False`.
     bookmarked: set[uuid.UUID] = set()
     if user_id is not None:
@@ -350,5 +355,6 @@ def attach_analysis_fields(
         data["is_bookmarked"] = tender.id in bookmarked
         data["tags"] = tags_by_tender.get(tender.id, [])
         data["winner"] = winners.get(analysed_id)
+        data.update(participants.get(tender.id, {}))
         enriched.append(data)
     return enriched

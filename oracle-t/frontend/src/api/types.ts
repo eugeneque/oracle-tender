@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "analyst" | "user";
+export type UserRole = "admin" | "analyst" | "user" | "manager";
 
 export interface User {
   id: string;
@@ -978,6 +978,9 @@ export interface Tender {
   ai_relevant: boolean | null;
   ai_relevance_reason: string | null;
   ai_relevance_confidence: number | null;
+  /** Кто работал с закупкой (раздел 197): до трёх последних участников — аватары в списке. */
+  participants?: PersonRef[];
+  participants_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -1171,6 +1174,9 @@ export interface BackgroundJob {
    * занят разборами других; `queue_ahead` — сколько их. */
   queue_reason?: "own" | "slot" | null;
   queue_ahead?: number | null;
+  /** Кто запустил (раздел 197): второй человек видит «Разбирает {имя}», а не запускает заново. */
+  created_by_id?: string | null;
+  created_by_name?: string | null;
 }
 
 /** Задача в очереди разборов — «Мои разборы» и страница «Логирование». */
@@ -1704,7 +1710,16 @@ export interface AiFeedback {
   kind: "agree" | "disagree";
   text: string | null;
   /** recorded — согласие; pending/processing — на пересмотре; applied — учтено; error. */
-  status: "recorded" | "pending" | "processing" | "applied" | "error";
+  status:
+    | "recorded"
+    | "pending"
+    | "processing"
+    | "applied"
+    | "error"
+    // Ответ менеджера (раздел 197): ждёт проверки, отклонён, заменён ответом администратора.
+    | "awaiting_review"
+    | "rejected"
+    | "replaced";
   error: string | null;
   before: ConclusionSnapshot | null;
   after: ConclusionSnapshot | null;
@@ -1713,6 +1728,77 @@ export interface AiFeedback {
   share_as_precedent: boolean;
   created_at: string;
   processed_at: string | null;
+  user_has_avatar?: boolean;
+  /** Ответ менеджера (раздел 197): ждёт проверки администратора и модели не передаётся. */
+  needs_review?: boolean;
+  review_outcome?: "accepted" | "edited" | "rejected" | "replaced" | null;
+  reviewed_by_id?: string | null;
+  reviewed_by_name?: string | null;
+  reviewed_by_has_avatar?: boolean;
+  reviewed_at?: string | null;
+  review_note?: string | null;
+  original_text?: string | null;
+}
+
+/** Карточка страницы «Тендеры → Ответы» (раздел 197). */
+export interface ManagerAnswer extends AiFeedback {
+  tender: {
+    id: string;
+    title: string;
+    number: string | null;
+    customer_name: string | null;
+    price: string | null;
+    currency: string | null;
+    application_end: string | null;
+    source_name: string | null;
+    finished: boolean;
+  } | null;
+  /** Текущее заключение — если закупку разобрали заново после ответа, оно отличается от `before`. */
+  current: ConclusionSnapshot | null;
+  conclusion_changed: boolean;
+}
+
+export type AnswersView = "awaiting" | "accepted" | "rejected" | "all";
+
+export interface ManagerAnswerPage {
+  items: ManagerAnswer[];
+  total: number;
+  counts: Record<AnswersView, number>;
+}
+
+/** Человек в списках «кто работал с закупкой»: аватар берётся по `user_id`, если `has_avatar`. */
+export interface PersonRef {
+  user_id: string | null;
+  name: string | null;
+  has_avatar: boolean;
+  avatar_updated_at?: string | null;
+  role?: UserRole | null;
+  last_at?: string;
+}
+
+/** Вкладка «Информация» карточки закупки (раздел 197). */
+export interface TenderInfo {
+  views: {
+    count: number;
+    viewers: (PersonRef & { count: number; last_viewed_at: string })[];
+  };
+  participants: (PersonRef & { last_at: string; actions: number })[];
+  analyses: {
+    id: string;
+    calculated_at: string;
+    is_current: boolean;
+    by: PersonRef | null;
+    ai_provider: string | null;
+    ai_model: string | null;
+    overall_score: string | null;
+    verdict: string | null;
+    decision: boolean | null;
+    fit_label: string | null;
+    headline: string | null;
+    rationale: string | null;
+  }[];
+  bitrix: { at: string; by: PersonRef; accepted: boolean; deal_id: number | null; error: string | null }[];
+  events: { at: string; by: PersonRef; action: string; label: string; kind: string }[];
 }
 
 export interface AiFeedbackCreated {
@@ -2416,6 +2502,9 @@ export interface ActivityItem {
   step?: string | null;
   /** Счётчики хода: сохранено / новых / обновлено. */
   counters?: { key: string; label: string; value: number }[];
+  /** Кто принял решение по ответу менеджера (`kind = "answer_review"`, раздел 197). */
+  actor_id?: string | null;
+  actor_has_avatar?: boolean;
 }
 
 export interface ActivityFeed {

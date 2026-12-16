@@ -8,6 +8,7 @@ import {
   FileText,
   History,
   Loader2,
+  Lock,
   Maximize2,
   MessageSquare,
   MoreHorizontal,
@@ -36,6 +37,7 @@ import type {
   Tender,
   TenderDocument,
   TenderHistoryEntry,
+  TenderInfo,
   TenderMonitoringState,
   TenderStage,
   TenderUpdate,
@@ -54,6 +56,10 @@ import { TenderUpperSoftwareBlock } from "./tender-detail/TenderUpperSoftwareBlo
 import { TenderRegistryBlock } from "./tender-detail/TenderRegistryBlock";
 import { TenderExtraTab } from "./tender-detail/TenderExtraTab";
 import { TenderHistoryTab } from "./tender-detail/TenderHistoryTab";
+import { TenderInfoTab } from "./tender-detail/TenderInfoTab";
+import { useAuth } from "../context/useAuth";
+import { ANSWERS_CHANGED } from "../hooks/useAwaitingAnswers";
+import { MANAGER_LOCK_HINT, isManager } from "../utils/access";
 import { TenderEventsJournal, newEventsDot } from "./tender-detail/TenderEventsJournal";
 import { TenderGuaranteesRegistry } from "./tender-detail/TenderGuaranteesRegistry";
 import { TenderOverviewTab, WinnerBlock } from "./tender-detail/TenderOverviewTab";
@@ -94,7 +100,12 @@ type TabKey =
   | "protocols"
   | "contracts"
   | "events"
-  | "history";
+  | "history"
+  | "info";
+
+// Просмотр засчитывается, когда карточка открыта 20 секунд (раздел 197): пролистывание списка
+// стрелками открывает карточки на мгновение, и такой счётчик ничего бы не значил.
+const VIEW_AFTER_MS = 20_000;
 
 // Как часто карточка спрашивает сервер о состоянии запущенной фоновой задачи.
 const JOB_POLL_MS = 2_000;
@@ -141,7 +152,8 @@ function DocumentRow({
   document: TenderDocument;
   onDownload: () => void;
   isDownloading: boolean;
-  onTogglePriority: () => void;
+  /** Нет — только просмотр (менеджер, раздел 197). */
+  onTogglePriority?: () => void;
 }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-white/[0.02] px-3 py-2">
@@ -150,12 +162,15 @@ function DocumentRow({
             под обрезку по длине контекста (раздел 5.6 ТЗ). */}
         <button
           onClick={onTogglePriority}
+          disabled={!onTogglePriority}
           title={
-            document.is_priority_source
-              ? "Снять отметку приоритетного источника"
-              : "Считать в первую очередь по этому файлу"
+            !onTogglePriority
+              ? `${document.is_priority_source ? "Приоритетный источник разбора" : "Обычный источник"}. ${MANAGER_LOCK_HINT}`
+              : document.is_priority_source
+                ? "Снять отметку приоритетного источника"
+                : "Считать в первую очередь по этому файлу"
           }
-          className={`shrink-0 ${
+          className={`shrink-0 disabled:cursor-not-allowed ${
             document.is_priority_source ? "text-amber-400" : "text-zinc-600 hover:text-zinc-400"
           }`}
         >
@@ -213,6 +228,13 @@ export function TenderDetailPanel({
   expandable?: boolean;
 }) {
   const [tender, setTender] = useState<Tender>(initialTender);
+  const { user } = useAuth();
+  // Менеджер (раздел 197): этапы, отметки «Релевантна/Неактуальна», правка закупки, файлы,
+  // наблюдение и матрица — только просмотр; разбор ИИ, ответ (на проверку), теги и Bitrix24 — можно.
+  const readOnly = isManager(user);
+  const [info, setInfo] = useState<TenderInfo | null>(null);
+  // Кто запустил идущий разбор, если не я: «Разбирает {имя}».
+  const [jobOwner, setJobOwner] = useState<string | null>(null);
   // Завершённая закупка открывается журналом событий: что с ней происходило — главное, когда
   // решать уже нечего (01.12.2026).
   const [activeTab, setActiveTab] = useState<TabKey>(
@@ -328,6 +350,8 @@ export function TenderDetailPanel({
     setAnalysisJob(undefined);
     setMatrix(null);
     setHistory(null);
+    setInfo(null);
+    setJobOwner(null);
     setCard(null);
     setScore(null);
     setFeedback(null);
@@ -467,6 +491,28 @@ export function TenderDetailPanel({
     setHistory(await api.get<TenderHistoryEntry[]>(`/tenders/${tender.id}/history`));
   }, [tender.id]);
 
+  const loadInfo = useCallback(async () => {
+    try {
+      setInfo(await api.get<TenderInfo>(`/tenders/${tender.id}/info`));
+    } catch {
+      setInfo({ views: { count: 0, viewers: [] }, participants: [], analyses: [], bitrix: [], events: [] });
+    }
+  }, [tender.id]);
+
+  // Просмотр — после 20 секунд в открытой карточке (раздел 197). Смена закупки или закрытие
+  // раньше — не просмотр. Открытая «Информация» получает свежий счётчик.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void api
+        .post<{ count: number; counted: boolean }>(`/tenders/${tender.id}/views`)
+        .then((result) => {
+          if (result.counted) setInfo((current) => (current ? null : current));
+        })
+        .catch(() => undefined);
+    }, VIEW_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [tender.id]);
+
   const loadExtra = useCallback(async () => {
     setIsExtraLoading(true);
     try {
@@ -493,6 +539,7 @@ export function TenderDetailPanel({
     // матрица пуста — «нечего сопоставлять» или «расчёт ещё не запускали».
     if (activeTab === "compliance" && requirements === null) void loadRequirements();
     if (activeTab === "history" && history === null) void loadHistory();
+    if (activeTab === "info" && info === null) void loadInfo();
     if (activeTab === "extra" && extra === null) void loadExtra();
     if (activeTab === "calculation" && niche === null) void loadNiche();
   }, [
@@ -502,11 +549,13 @@ export function TenderDetailPanel({
     loadAnalysisJob,
     matrix,
     history,
+    info,
     extra,
     niche,
     loadRequirements,
     loadMatrix,
     loadHistory,
+    loadInfo,
     loadExtra,
     loadNiche,
   ]);
@@ -602,6 +651,8 @@ export function TenderDetailPanel({
         setRunningAction(JOB_KIND_KEYS[job.kind] ?? kind);
         setJobProgress(jobProgressText(job));
         setJobId(job.id);
+        // Разбор уже шёл по чужому запуску — сервер вернул ту же задачу (раздел 197).
+        setJobOwner(job.created_by_id && job.created_by_id !== user?.id ? (job.created_by_name ?? "коллега") : null);
       } catch (err) {
         const message = err instanceof ApiError ? err.message : "Не удалось запустить операцию";
         // Незаполненный профиль компании — причина отказа именно расчёта оценки, и текст
@@ -611,7 +662,7 @@ export function TenderDetailPanel({
         setRunningAction(null);
       }
     },
-    [tender.id, finished],
+    [tender.id, finished, user?.id],
   );
 
   useEffect(() => {
@@ -641,6 +692,9 @@ export function TenderDetailPanel({
         setRunningAction(runningKind);
         setJobId(running.id);
         setJobProgress(jobProgressText(running));
+        setJobOwner(
+          running.created_by_id && running.created_by_id !== user?.id ? (running.created_by_name ?? "коллега") : null,
+        );
         return;
       }
 
@@ -679,6 +733,8 @@ export function TenderDetailPanel({
       setRunningAction(null);
       setJobId(null);
       setJobProgress(null);
+      setJobOwner(null);
+      setInfo(null); // новая версия разбора — во вкладке «Информация»
       if (job.status === "cancelled" && job.message?.startsWith(CANCELLED_BY_USER)) {
         // Отменил сам пользователь (здесь или в «Моих разборах») — это не ошибка.
         setActionMessage(job.message);
@@ -841,8 +897,11 @@ export function TenderDetailPanel({
     try {
       await api.post<AiFeedbackCreated>(`/tenders/${tender.id}/ai-score/feedback`, { kind: "agree" });
       await loadFeedback();
+      window.dispatchEvent(new Event(ANSWERS_CHANGED));
     } catch (err) {
       setScoreError(err instanceof ApiError ? err.message : "Не удалось сохранить ответ");
+      // 409 — ответ другого менеджера уже на валидации: показать его под замочком.
+      if (err instanceof ApiError && err.status === 409) await loadFeedback();
     }
   };
 
@@ -859,8 +918,12 @@ export function TenderDetailPanel({
         setRunningAction("ai-feedback");
         setJobId(created.job.id);
       }
+      // Ответ администратора заменяет ответы менеджеров на валидации — перечитать их статус.
+      if (user?.role === "admin") await loadFeedback();
+      window.dispatchEvent(new Event(ANSWERS_CHANGED));
     } catch (err) {
       setScoreError(err instanceof ApiError ? err.message : "Не удалось отправить замечание");
+      if (err instanceof ApiError && err.status === 409) await loadFeedback();
       throw err;
     }
   };
@@ -919,6 +982,8 @@ export function TenderDetailPanel({
     },
     { key: "compliance", label: "Конкуренция" },
     { key: "calculation", label: "Расчёт" },
+    // Кто и когда работал с закупкой, версии разбора, просмотры (раздел 197) — последней.
+    { key: "info", label: "Информация" },
   ];
   const tableTabs: { key: TabKey; label: string; dot?: boolean }[] = [
     { key: "lots", label: "Лоты" },
@@ -988,6 +1053,16 @@ export function TenderDetailPanel({
             {/* Релевантность — двумя иконками без рамки и подписи (редизайн 20.10.2026):
                 выбранная подсвечена цветом, а словами состояние названо в строке свойств под
                 заголовком — в ряду действий надпись «Неактуальна» дублировала этап. */}
+            {readOnly ? (
+              // Отметки «Релевантна/Неактуальна» ставит тендерный специалист (раздел 197).
+              <span
+                title={`Отметку «Релевантна / Неактуальна» ставит тендерный специалист. ${MANAGER_LOCK_HINT}`}
+                className="flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-lg text-zinc-600"
+              >
+                <Lock size={14} />
+              </span>
+            ) : (
+              <>
             <button
               onClick={() => void setRelevance("confirmed")}
               disabled={tender.relevance_status === "confirmed"}
@@ -1022,6 +1097,8 @@ export function TenderDetailPanel({
             >
               <Ban size={15} />
             </button>
+              </>
+            )}
             {/* «Комментарии» — ответы специалистов на заключение ИИ (28.09.2026): не основной
                 блок, поэтому за иконкой; число — сколько ответов уже есть. */}
             <button
@@ -1055,7 +1132,16 @@ export function TenderDetailPanel({
             {/* «Загрузить в Битрикс» иконкой (20.10.2026): раньше выгрузка была только на
                 отдельной странице, и её не находили. Там кнопка в шапке страницы, здесь не
                 дублируется. */}
-            {expandable && <BitrixUploadButton tenderId={tender.id} stage={tender.stage} compact onTenderChanged={applyTender} />}
+            {expandable && (
+              <BitrixUploadButton
+                tenderId={tender.id}
+                stage={tender.stage}
+                compact
+                onTenderChanged={applyTender}
+                canChangeStage={!readOnly}
+                refreshKey={tender.ai_score}
+              />
+            )}
             {/* Черта отделяет действия над закупкой от управления самой панелью. */}
             <span className="mx-1 h-4 w-px bg-white/[0.08]" />
             {/* Полная карточка открывается в новой вкладке (24.10.2026): список с фильтрами
@@ -1097,9 +1183,11 @@ export function TenderDetailPanel({
                 {
                   key: "upload",
                   label: "Приложить файл",
-                  icon: <Upload size={14} />,
-                  hint: "Проект договора, ТЗ или спецификация, присланные заказчиком",
-                  disabled: isUploading,
+                  icon: readOnly ? <Lock size={14} /> : <Upload size={14} />,
+                  hint: readOnly
+                    ? `Документы прикладывает тендерный специалист. ${MANAGER_LOCK_HINT}`
+                    : "Проект договора, ТЗ или спецификация, присланные заказчиком",
+                  disabled: isUploading || readOnly,
                   onSelect: () => uploadInputRef.current?.click(),
                 },
                 {
@@ -1170,6 +1258,15 @@ export function TenderDetailPanel({
             </>
           )}
           <span className="text-zinc-700">·</span>
+          {readOnly ? (
+            <span
+              className="inline-flex cursor-not-allowed items-center gap-1 text-zinc-300"
+              title={`Этап меняет тендерный специалист. ${MANAGER_LOCK_HINT}`}
+            >
+              {STAGE_LABELS[tender.stage as TenderStage] ?? tender.stage}
+              <Lock size={10} className="text-zinc-600" />
+            </span>
+          ) : (
           <select
             value={tender.stage}
             onChange={(e) => void changeStage(e.target.value as TenderStage)}
@@ -1182,6 +1279,7 @@ export function TenderDetailPanel({
               </option>
             ))}
           </select>
+          )}
           {tender.relevance_status === "confirmed" && (
             <>
               <span className="text-zinc-700">·</span>
@@ -1336,7 +1434,7 @@ export function TenderDetailPanel({
                   {parseStep(jobProgress)?.label ?? jobProgress?.replace(/…$/, "") ?? "Ставлю в очередь…"}
                 </div>
               </div>
-              {jobId && (
+              {jobId && !readOnly && (
                 <button
                   type="button"
                   onClick={() => void cancelRunningJob()}
@@ -1351,6 +1449,15 @@ export function TenderDetailPanel({
             </div>
             <StepProgress text={jobProgress} className="mt-3" />
             <p className="mt-2 text-[11px] text-zinc-500">Можно перейти к другой закупке — работа продолжится.</p>
+          </div>
+        )}
+
+        {/* Разбор уже запущен другим человеком (раздел 197): карточка следит за его задачей —
+            второй разбор поверх первого не запускается. */}
+        {runningAction !== null && jobOwner && (
+          <div className="mb-4 flex items-center gap-2 rounded-lg border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2 text-xs text-amber-200">
+            <Loader2 size={13} className="shrink-0 animate-spin" />
+            Закупку уже разбирает {jobOwner} — дождитесь результата, он появится здесь сам.
           </div>
         )}
 
@@ -1385,7 +1492,7 @@ export function TenderDetailPanel({
                 void startJob(score || tender.requirements_count > 0 ? "ai-score" : "review")
               }
               locked={finished ? FINISHED_LOCK : null}
-              onCancel={jobId ? () => void cancelRunningJob() : undefined}
+              onCancel={jobId && !readOnly ? () => void cancelRunningJob() : undefined}
               isCancelling={isCancellingJob}
               error={scoreError}
               feedback={feedback}
@@ -1393,7 +1500,7 @@ export function TenderDetailPanel({
               onDisagree={disagreeWithScore}
               onOpenComments={() => setIsCommentsOpen(true)}
             />
-            <TenderOverviewTab tender={tender} onSave={saveChanges} />
+            <TenderOverviewTab tender={tender} onSave={saveChanges} readOnly={readOnly} />
           </div>
         )}
 
@@ -1434,7 +1541,7 @@ export function TenderDetailPanel({
         {/* Завершённая закупка открывается здесь — итог (кто победил) первым. */}
         {activeTab === "events" && finished && <WinnerBlock tender={tender} />}
         {activeTab === "events" && <TenderEventsJournal state={monitoring} />}
-        {activeTab === "events" && <TenderGuaranteesRegistry tenderId={tender.id} />}
+        {activeTab === "events" && <TenderGuaranteesRegistry tenderId={tender.id} readOnly={readOnly} />}
 
         {(activeTab === "lots" ||
           activeTab === "changes" ||
@@ -1458,12 +1565,18 @@ export function TenderDetailPanel({
               </span>
               <button
                 onClick={() => uploadInputRef.current?.click()}
-                disabled={isUploading}
-                title="Приложить файл, присланный заказчиком: проект договора, ТЗ, спецификацию"
+                disabled={isUploading || readOnly}
+                title={
+                  readOnly
+                    ? `Документы прикладывает тендерный специалист. ${MANAGER_LOCK_HINT}`
+                    : "Приложить файл, присланный заказчиком: проект договора, ТЗ, спецификацию"
+                }
                 className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
               >
                 {isUploading ? (
                   <Loader2 size={13} className="animate-spin" />
+                ) : readOnly ? (
+                  <Lock size={13} />
                 ) : (
                   <Upload size={13} />
                 )}
@@ -1487,7 +1600,7 @@ export function TenderDetailPanel({
                     document={document}
                     onDownload={() => void handleDownload(document)}
                     isDownloading={downloadingId === document.id}
-                    onTogglePriority={() => void togglePriority(document)}
+                    onTogglePriority={readOnly ? undefined : () => void togglePriority(document)}
                   />
                 ))}
               </div>
@@ -1544,8 +1657,10 @@ export function TenderDetailPanel({
           ))}
 
         {activeTab === "history" && (
-          <TenderHistoryTab entries={history} onComment={addComment} />
+          <TenderHistoryTab entries={history} onComment={readOnly ? undefined : addComment} />
         )}
+
+        {activeTab === "info" && <TenderInfoTab info={info} onRefresh={() => void loadInfo()} />}
       </div>
     </div>
   );

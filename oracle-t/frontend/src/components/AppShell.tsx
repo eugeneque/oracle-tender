@@ -16,6 +16,7 @@ import { CommandPalette } from "./nav/CommandPalette";
 import { SectionTitle } from "./nav/SectionTitle";
 import { SidebarNavLink } from "./nav/SidebarNavLink";
 import { UpdateProgress } from "./nav/UpdateProgress";
+import { useAwaitingAnswers } from "../hooks/useAwaitingAnswers";
 import { useUpdatePulse } from "./nav/updatePulse";
 import { WhatsNewPill } from "./nav/WhatsNew";
 import { NAV_GROUPS, isNavItemActive, visibleNavItems } from "./nav/navConfig";
@@ -172,6 +173,7 @@ function Sidebar() {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   // Точка у «Обновления»: на GitHub есть новая версия (приходит только администратору).
   const updateAvailable = !!useUpdatePulse().pulse?.update_available;
+  const awaitingAnswers = useAwaitingAnswers(user);
 
   const toggle = () => {
     setIsCollapsed((prev) => {
@@ -274,6 +276,16 @@ function Sidebar() {
                     isActive={isNavItemActive(child, pathname, search)}
                     collapsed={false}
                     nested
+                    trailing={
+                      child.to === "/tenders/answers" && awaitingAnswers > 0 ? (
+                        <span
+                          title={`На валидации: ${awaitingAnswers}`}
+                          className="min-w-[18px] rounded-full bg-indigo-500/25 px-1.5 text-center text-[11px] font-semibold tabular-nums leading-[18px] text-indigo-200"
+                        >
+                          {awaitingAnswers}
+                        </span>
+                      ) : undefined
+                    }
                   />
                 ))}
               </div>

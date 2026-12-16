@@ -39,11 +39,17 @@ export function BitrixUploadButton({
   stage,
   compact = false,
   onTenderChanged,
+  canChangeStage = true,
+  refreshKey,
 }: {
   tenderId: string;
   stage: TenderStage;
   compact?: boolean;
   onTenderChanged?: (tender: Tender) => void;
+  /** Менеджер этапы не двигает (раздел 197) — «Взять на проверку и отправить» ему не предлагается. */
+  canChangeStage?: boolean;
+  /** Меняется после разбора: менеджеру выгрузка открывается, когда закупка разобрана ИИ. */
+  refreshKey?: unknown;
 }) {
   const [state, setState] = useState<BitrixTenderState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +72,7 @@ export function BitrixUploadButton({
 
   useEffect(() => {
     void load();
-  }, [load, stage]);
+  }, [load, stage, refreshKey]);
 
   if (!state) return null;
 
@@ -106,7 +112,8 @@ export function BitrixUploadButton({
 
   // Мешает только этап: новую закупку можно взять на проверку прямо из попапа. Отклонённую —
   // нет: «Отклонён» ставит человек, и молча отменять его решение кнопкой выгрузки нельзя.
-  const onlyStageBlocks = stage === "ai_selected" && (state.reason ?? "").includes("«На проверке»");
+  const onlyStageBlocks =
+    canChangeStage && stage === "ai_selected" && (state.reason ?? "").includes("«На проверке»");
 
   const takeAndSend = async () => {
     setIsBusy(true);

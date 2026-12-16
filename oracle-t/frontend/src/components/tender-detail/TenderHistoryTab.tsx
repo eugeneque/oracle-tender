@@ -19,13 +19,14 @@ export function TenderHistoryTab({
   onComment,
 }: {
   entries: TenderHistoryEntry[] | null;
-  onComment: (text: string) => Promise<void>;
+  /** Нет — комментировать нельзя (менеджер, раздел 197): лента только для чтения. */
+  onComment?: (text: string) => Promise<void>;
 }) {
   const [text, setText] = useState("");
   const [isSending, setIsSending] = useState(false);
 
   const submit = async () => {
-    if (!text.trim()) return;
+    if (!text.trim() || !onComment) return;
     setIsSending(true);
     try {
       await onComment(text.trim());
@@ -37,6 +38,7 @@ export function TenderHistoryTab({
 
   return (
     <div>
+      {onComment && (
       <div className="mb-4 flex items-start gap-2">
         <textarea
           value={text}
@@ -54,6 +56,7 @@ export function TenderHistoryTab({
           Добавить
         </button>
       </div>
+      )}
 
       {entries === null ? (
         <SkeletonList rows={5} />

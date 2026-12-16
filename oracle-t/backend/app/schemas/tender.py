@@ -110,6 +110,10 @@ class TenderOut(BaseModel):
     ai_relevant: bool | None = None
     ai_relevance_reason: str | None = None
     ai_relevance_confidence: int | None = None
+    # Кто работал с закупкой (раздел 197): до трёх последних участников для аватаров в списке
+    # и сколько их всего (`tender_info_service.participants_for_list`).
+    participants: list[dict] = Field(default_factory=list)
+    participants_count: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -736,6 +740,60 @@ class AiFeedbackOut(BaseModel):
     share_as_precedent: bool = True
     created_at: datetime
     processed_at: datetime | None
+    user_has_avatar: bool = False
+    # Проверка ответа менеджера (раздел 197): awaiting_review — ждёт администратора и модели не
+    # передан; rejected/replaced — отклонён или заменён ответом администратора.
+    needs_review: bool = False
+    review_outcome: str | None = None
+    reviewed_by_id: uuid.UUID | None = None
+    reviewed_by_name: str | None = None
+    reviewed_by_has_avatar: bool = False
+    reviewed_at: datetime | None = None
+    review_note: str | None = None
+    original_text: str | None = None
+
+
+class AnswerTenderOut(BaseModel):
+    id: uuid.UUID
+    title: str
+    number: str | None = None
+    customer_name: str | None = None
+    price: Decimal | None = None
+    currency: str | None = None
+    application_end: datetime | None = None
+    source_name: str | None = None
+    finished: bool = False
+
+
+class AnswerOut(AiFeedbackOut):
+    """Карточка страницы «Тендеры → Ответы»: ответ менеджера, закупка и текущее заключение."""
+
+    tender: AnswerTenderOut | None = None
+    current: dict | None = None
+    conclusion_changed: bool = False
+
+
+class AnswerPage(BaseModel):
+    items: list[AnswerOut]
+    total: int
+    counts: dict[str, int]
+
+
+class AnswerAccept(BaseModel):
+    # Поправленный текст ответа; пусто — принять как есть.
+    text: str | None = None
+    share_as_precedent: bool = True
+    note: str | None = None
+
+
+class AnswerReject(BaseModel):
+    note: str | None = None
+
+
+class AnswerReplace(BaseModel):
+    kind: str
+    text: str | None = None
+    share_as_precedent: bool = True
 
 
 class AiFeedbackPrecedentUpdate(BaseModel):
@@ -751,3 +809,19 @@ class AiFeedbackCreated(BaseModel):
 class AiFeedbackPage(BaseModel):
     items: list[AiFeedbackOut]
     total: int
+
+
+class TenderViewCounted(BaseModel):
+    count: int
+    counted: bool
+
+
+class TenderInfoOut(BaseModel):
+    """Вкладка «Информация» (раздел 197): просмотры, участники, версии разбора, выгрузки в
+    Bitrix24 и лента действий."""
+
+    views: dict
+    participants: list[dict]
+    analyses: list[dict]
+    bitrix: list[dict]
+    events: list[dict]

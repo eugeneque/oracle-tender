@@ -2,6 +2,7 @@ import { Check, Pencil, Plus, Tag as TagIcon, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ApiError, api } from "../../api/client";
+import { useAuth } from "../../context/useAuth";
 import type { TagColor, TenderTag } from "../../api/types";
 import { TAG_COLORS } from "../../api/types";
 import { tagColorClasses } from "../../utils/tagColors";
@@ -29,6 +30,9 @@ export function TagPicker({
    * выбирают, а не ведут справочник. */
   allowManage?: boolean;
 }) {
+  // Менеджер ставит и заводит теги, но не переименовывает и не удаляет общие (раздел 197).
+  const role = useAuth().user?.role;
+  const canEditExisting = allowManage && role !== "manager";
   const [tags, setTags] = useState<TenderTag[] | null>(null);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -241,7 +245,7 @@ export function TagPicker({
                   <span className={`h-2 w-2 shrink-0 rounded-full ${colors.dot}`} />
                   <span className="truncate text-xs text-zinc-200">{tag.name}</span>
                 </button>
-                {allowManage && (
+                {canEditExisting && (
                   <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                     <button
                       type="button"

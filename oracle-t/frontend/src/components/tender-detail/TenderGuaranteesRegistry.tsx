@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { Lock, RefreshCw, Trash2 } from "lucide-react";
 import { ApiError, api } from "../../api/client";
 import { formatDateTime } from "../../utils/format";
 
@@ -46,7 +46,7 @@ function ruDate(value: string | null | undefined): string {
   return value.length === 10 ? new Date(value).toLocaleDateString("ru-RU") : formatDateTime(value) ?? value;
 }
 
-export function TenderGuaranteesRegistry({ tenderId }: { tenderId: string }) {
+export function TenderGuaranteesRegistry({ tenderId, readOnly = false }: { tenderId: string; readOnly?: boolean }) {
   const [guarantees, setGuarantees] = useState<Guarantee[]>([]);
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [form, setForm] = useState({ kind: "APPLICATION", number: "", bank: "", amount: "", valid_until: "" });
@@ -116,13 +116,22 @@ export function TenderGuaranteesRegistry({ tenderId }: { tenderId: string }) {
                     {g.basis}
                   </div>
                 </div>
-                <button type="button" aria-label="Удалить" onClick={() => void remove(g.id)} className="p-1 text-zinc-500 hover:text-red-400">
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {!readOnly && (
+                  <button type="button" aria-label="Удалить" onClick={() => void remove(g.id)} className="p-1 text-zinc-500 hover:text-red-400">
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </li>
             ))}
           </ul>
         )}
+        {readOnly ? (
+          // Менеджеру — только просмотр (раздел 197).
+          <div className="flex items-center gap-1.5 text-xs text-zinc-500">
+            <Lock className="h-3.5 w-3.5" />
+            Гарантии заносит тендерный специалист
+          </div>
+        ) : (
         <div className="flex flex-wrap items-center gap-2">
           <select className={input} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
             {KINDS.map((k) => (
@@ -150,6 +159,7 @@ export function TenderGuaranteesRegistry({ tenderId }: { tenderId: string }) {
             Добавить
           </button>
         </div>
+        )}
       </section>
 
       <section>
@@ -158,7 +168,7 @@ export function TenderGuaranteesRegistry({ tenderId }: { tenderId: string }) {
           <button
             type="button"
             onClick={() => void refresh()}
-            disabled={refreshing}
+            disabled={refreshing || readOnly}
             className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />

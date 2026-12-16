@@ -19,6 +19,7 @@ const page = <K extends string>(load: () => Promise<Record<K, ComponentType>>, n
   lazy(() => load().then((module) => ({ default: module[name] })));
 
 const AccountPage = page(() => import("./pages/Account"), "AccountPage");
+const AnswersPage = page(() => import("./pages/Answers"), "AnswersPage");
 const AiSettingsPage = page(() => import("./pages/AiSettings"), "AiSettingsPage");
 const AnalyticsPage = page(() => import("./pages/Analytics"), "AnalyticsPage");
 const CatalogPage = page(() => import("./pages/Catalog"), "CatalogPage");
@@ -60,6 +61,11 @@ export default function App() {
           <Route path="/" element={<Navigate to="/tenders" replace />} />
           <Route path={WHATS_NEW_PATH} element={<HomePage />} />
           <Route path="/tenders" element={<TendersPage />} />
+          {/* Ответы менеджеров (раздел 197) — статичный адрес главнее `/tenders/:tenderId`. */}
+          <Route
+            path="/tenders/answers"
+            element={<ProtectedRoute section="/tenders/answers"><AnswersPage /></ProtectedRoute>}
+          />
           <Route path="/tenders/:tenderId" element={<TenderFullPage />} />
           <Route path="/account" element={<AccountPage />} />
           <Route path="/analytics" element={<ProtectedRoute section="/analytics"><AnalyticsPage /></ProtectedRoute>} />
@@ -101,8 +107,8 @@ export default function App() {
             }
           />
           <Route path="/integrations" element={<LegacyIntegrationsRedirect />} />
-          <Route path="/logs" element={<LogsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/logs" element={<ProtectedRoute section="/logs"><LogsPage /></ProtectedRoute>} />
+          <Route path="/settings" element={<ProtectedRoute section="/settings"><SettingsPage /></ProtectedRoute>} />
           <Route path="/changelog" element={<ChangelogPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/tenders" replace />} />

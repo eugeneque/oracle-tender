@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { ChevronDown, ExternalLink, Loader2, Upload } from "lucide-react";
+import { AdminOnly } from "../board/ManagerLock";
 
 import { ApiError, api, uploadFile } from "../../api/client";
 import type {
@@ -196,25 +197,27 @@ export function DataSourcesPanel({
                   </div>
                   <p className="mt-0.5 pl-3.5 text-[12px] leading-snug text-zinc-500">{source.detail}</p>
                 </div>
-                {isAdmin && source.actions.length > 0 && (
-                  <div className="flex shrink-0 flex-wrap gap-1.5 pl-3.5 sm:pl-0">
-                    {source.actions.map((action) => {
-                      const key = `${source.key}/${action.key}`;
-                      const upload = action.key === "upload_manual" || action.key === "upload_registry";
-                      return (
-                        <Tooltip key={action.key} content={action.ai ? AI_COST_NOTE : null}>
-                          <button
-                            onClick={() => click(source, action)}
-                            disabled={busy !== null || source.state === "running"}
-                            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
-                          >
-                            {busy === key ? <Loader2 size={12} className="animate-spin" /> : upload && <Upload size={12} />}
-                            {action.label}
-                          </button>
-                        </Tooltip>
-                      );
-                    })}
-                  </div>
+                {source.actions.length > 0 && (
+                  <AdminOnly>
+                    <div className="flex shrink-0 flex-wrap gap-1.5 pl-3.5 sm:pl-0">
+                      {source.actions.map((action) => {
+                        const key = `${source.key}/${action.key}`;
+                        const upload = action.key === "upload_manual" || action.key === "upload_registry";
+                        return (
+                          <Tooltip key={action.key} content={action.ai ? AI_COST_NOTE : null}>
+                            <button
+                              onClick={() => click(source, action)}
+                              disabled={busy !== null || source.state === "running"}
+                              className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
+                            >
+                              {busy === key ? <Loader2 size={12} className="animate-spin" /> : upload && <Upload size={12} />}
+                              {action.label}
+                            </button>
+                          </Tooltip>
+                        );
+                      })}
+                    </div>
+                  </AdminOnly>
                 )}
               </li>
             );

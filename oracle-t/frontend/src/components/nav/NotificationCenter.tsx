@@ -1,4 +1,16 @@
-import { AlertCircle, AlertTriangle, ArrowRight, Bell, CheckCircle2, Clock, Loader2, Volume2, VolumeX, X } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  MessagesSquare,
+  Volume2,
+  VolumeX,
+  X,
+} from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -10,6 +22,7 @@ import type { ActivityFeed, ActivityItem } from "../../api/types";
 import { dropdownVariants } from "../../utils/motion";
 import { Mira, moodFromProgress } from "../mira/Mira";
 import type { MiraMood } from "../mira/Mira";
+import { PersonAvatar } from "../board/Avatar";
 import { Chip } from "../board/Chip";
 import { ProgressBar } from "../board/Progress";
 import { StatCard } from "../board/Surface";
@@ -28,7 +41,10 @@ const STORAGE_MUTED = "oraclet.activity.muted";
 
 const SOUNDS = { success: "/sounds/success.mp3", error: "/sounds/error.mp3" } as const;
 
-const isActive = (item: ActivityItem) => item.status === "queued" || item.status === "running";
+// Ответы менеджеров (раздел 197) — не процессы: «ждут проверки» у администратора приходит со
+// статусом queued, но это не идущая задача (ни крутилки на колокольчике, ни частого опроса).
+const isAnswer = (item: ActivityItem) => item.kind === "answer_review" || item.kind === "answers_waiting";
+const isActive = (item: ActivityItem) => !isAnswer(item) && (item.status === "queued" || item.status === "running");
 
 function readStorage(key: string): string | null {
   try {
@@ -117,7 +133,8 @@ export function NotificationCenter() {
 
   const notify = useCallback((item: ActivityItem) => {
     if (!markNotified(item.id)) return;
-    playSound(item.status === "success" ? "success" : "error");
+    // Решение по ответу «администратор ответил сам» (cancelled) — не сбой: звук успеха.
+    playSound(item.status === "success" || (isAnswer(item) && item.status === "cancelled") ? "success" : "error");
     setToasts((list) => [item, ...list.filter((t) => t.id !== item.id)].slice(0, 3));
     setTimeout(() => setToasts((list) => list.filter((t) => t.id !== item.id)), TOAST_MS);
   }, []);
@@ -132,7 +149,8 @@ export function NotificationCenter() {
     }
     if (next) {
       for (const item of next) {
-        if (item.scope !== "mine" || isActive(item) || item.status === "cancelled") continue;
+        if (item.scope !== "mine" || isActive(item) || item.kind === "answers_waiting") continue;
+        if (item.status === "cancelled" && item.kind !== "answer_review") continue;
         const before = known.current.get(item.id);
         const finishedLater =
           before === undefined &&
@@ -199,7 +217,8 @@ export function NotificationCenter() {
   };
 
   const active = items.filter(isActive);
-  const finished = items.filter((item) => !isActive(item));
+  const waiting = items.filter((item) => item.kind === "answers_waiting");
+  const finished = items.filter((item) => !isActive(item) && item.kind !== "answers_waiting");
   const unread = finished.filter(
     (item) => item.scope === "mine" && item.finished_at && new Date(item.finished_at).getTime() > seenAt,
   ).length;
@@ -283,15 +302,19 @@ export function NotificationCenter() {
                   ))}
                 </div>
               )}
-              {finished.length > 0 && <SectionTitle>За сутки</SectionTitle>}
-              {finished.map((item) => (
-                <ActivityRow
-                  key={item.id}
-                  item={item}
-                  isNew={item.scope === "mine" && !!item.finished_at && new Date(item.finished_at).getTime() > seenAt}
-                  onOpen={() => setIsOpen(false)}
-                />
+              {waiting.length > 0 && <SectionTitle>Ждут решения</SectionTitle>}
+              {waiting.map((item) => (
+                <AnswerRow key={item.id} item={item} isNew={false} onOpen={() => setIsOpen(false)} />
               ))}
+              {finished.length > 0 && <SectionTitle>За сутки</SectionTitle>}
+              {finished.map((item) => {
+                const isNew = item.scope === "mine" && !!item.finished_at && new Date(item.finished_at).getTime() > seenAt;
+                return isAnswer(item) ? (
+                  <AnswerRow key={item.id} item={item} isNew={isNew} onOpen={() => setIsOpen(false)} />
+                ) : (
+                  <ActivityRow key={item.id} item={item} isNew={isNew} onOpen={() => setIsOpen(false)} />
+                );
+              })}
             </div>
           </motion.div>
         )}
@@ -309,6 +332,65 @@ export function NotificationCenter() {
           document.body,
         )}
     </div>
+  );
+}
+
+/**
+ * Ответ менеджера проверен (раздел 197): кто решил — аватаром, что решил — заголовком и значком
+ * у аватара, причина отклонения — строкой ниже. Администратору — «ответы ждут проверки».
+ */
+function AnswerRow({ item, isNew, onOpen }: { item: ActivityItem; isNew: boolean; onOpen: () => void }) {
+  const waiting = item.kind === "answers_waiting";
+  const badge = {
+    success: { icon: <CheckCircle2 size={10} />, cls: "bg-emerald-500 text-white" },
+    error: { icon: <X size={10} />, cls: "bg-red-500 text-white" },
+    cancelled: { icon: <MessagesSquare size={9} />, cls: "bg-zinc-600 text-white" },
+  }[item.status as "success" | "error" | "cancelled"];
+  const meta = waiting
+    ? item.subtitle
+    : [item.owner_name ? `решение: ${item.owner_name}` : null, timeText(item.finished_at ?? item.started_at)]
+        .filter(Boolean)
+        .join(" · ");
+  return (
+    <Link
+      to={item.link ?? "/tenders/answers"}
+      onClick={onOpen}
+      className="flex min-w-0 items-start gap-3 rounded-2xl px-2.5 py-2.5 text-left transition-[background-color,transform] duration-200 hover:bg-white/[0.05] active:scale-[0.99]"
+    >
+      {waiting || !item.owner_name ? (
+        <span className="nav-well flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-amber-300">
+          <MessagesSquare size={15} />
+        </span>
+      ) : (
+        <span className="relative flex h-9 w-9 shrink-0 items-center justify-center">
+          <PersonAvatar
+            size="md"
+            person={{ user_id: item.actor_id ?? null, name: item.owner_name, has_avatar: Boolean(item.actor_has_avatar) }}
+          />
+          {badge && (
+            <span
+              className={`absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full ring-2 ring-zinc-900 ${badge.cls}`}
+            >
+              {badge.icon}
+            </span>
+          )}
+        </span>
+      )}
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-[13px] font-medium text-zinc-100">{item.title}</span>
+          {isNew && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />}
+        </span>
+        {meta && <span className="block truncate text-[11px] text-zinc-500">{meta}</span>}
+        {!waiting && item.subtitle && <span className="mt-0.5 line-clamp-2 text-[11px] text-zinc-400">{item.subtitle}</span>}
+        {item.message && (
+          <span className={`mt-0.5 line-clamp-2 text-[11px] ${item.status === "error" ? "text-red-300/90" : "text-zinc-400"}`}>
+            {item.status === "error" ? "Причина: " : "Комментарий: "}
+            {item.message}
+          </span>
+        )}
+      </span>
+    </Link>
   );
 }
 
@@ -568,11 +650,14 @@ function Toast({ item, onClose }: { item: ActivityItem; onClose: () => void }) {
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-xs font-medium text-zinc-100">
-          {resultText(item)}: {item.subtitle && item.subtitle !== item.title ? item.subtitle : item.title}
+          {isAnswer(item)
+            ? `${item.title}${item.owner_name ? ` — ${item.owner_name}` : ""}`
+            : `${resultText(item)}: ${item.subtitle && item.subtitle !== item.title ? item.subtitle : item.title}`}
         </span>
-        {item.subtitle && item.subtitle !== item.title && (
+        {!isAnswer(item) && item.subtitle && item.subtitle !== item.title && (
           <span className="block truncate text-[11px] text-zinc-400">{item.title}</span>
         )}
+        {isAnswer(item) && item.subtitle && <span className="block truncate text-[11px] text-zinc-400">{item.subtitle}</span>}
         {item.message && <span className="mt-0.5 line-clamp-2 text-[11px] text-zinc-500">{item.message}</span>}
       </span>
     </>

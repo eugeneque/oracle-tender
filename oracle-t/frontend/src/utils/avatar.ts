@@ -12,6 +12,21 @@ export function initials(fullName: string | undefined): string {
     .join("");
 }
 
+// Одна загрузка на человека и версию аватара за сессию (15.12.2026, раздел 197): в списке закупок
+// аватары одних и тех же людей стоят в каждой строке, и без общего кэша каждая строка тянула бы
+// картинку заново. Object URL не отзываются — людей в системе десятки, картинки по 256 px.
+const avatarCache = new Map<string, Promise<string | null>>();
+
+export function loadAvatarUrl(userId: string, version: string): Promise<string | null> {
+  const key = `${userId}:${version}`;
+  let pending = avatarCache.get(key);
+  if (!pending) {
+    pending = fetchImageUrl(`/users/${userId}/avatar`).catch(() => null);
+    avatarCache.set(key, pending);
+  }
+  return pending;
+}
+
 /**
  * Object URL аватара пользователя (замечание 17.09.2026). Байты закрыты токеном, поэтому
  * картинка забирается fetch-ом, а не `<img src="/api/...">`. Ключ перечитывания —
@@ -28,18 +43,11 @@ export function useAvatarUrl(user: Pick<User, "id" | "avatar_updated_at"> | null
       return;
     }
     let cancelled = false;
-    let objectUrl: string | null = null;
-    void fetchImageUrl(`/users/${userId}/avatar`).then((loaded) => {
-      if (cancelled) {
-        if (loaded) URL.revokeObjectURL(loaded);
-        return;
-      }
-      objectUrl = loaded;
-      setUrl(loaded);
+    void loadAvatarUrl(userId, version).then((loaded) => {
+      if (!cancelled) setUrl(loaded);
     });
     return () => {
       cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [userId, version]);
 

@@ -51,6 +51,8 @@ from app.schemas.tender import (
     TenderPageOut,
     TenderStatsOut,
     TenderUpdate,
+    TenderInfoOut,
+    TenderViewCounted,
 )
 from app.services.tender_edit_service import (
     FIELD_LABELS,
@@ -977,6 +979,34 @@ def compute_ai_score(
     return BackgroundJobOut.model_validate(job, from_attributes=True)
 
 
+@router.post("/{tender_id}/views", response_model=TenderViewCounted)
+def record_tender_view(
+    tender_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> TenderViewCounted:
+    """Просмотр карточки (раздел 197): интерфейс шлёт его, когда карточка открыта 20 секунд."""
+
+    from app.services import tender_info_service
+
+    subject = _get_subject_or_404(db, tender_id)
+    return TenderViewCounted(**tender_info_service.record_view(db, subject, user))
+
+
+@router.get("/{tender_id}/info", response_model=TenderInfoOut)
+def get_tender_info(
+    tender_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> TenderInfoOut:
+    """Вкладка «Информация»: кто и когда работал с закупкой, версии разбора, просмотры."""
+
+    from app.services import tender_info_service
+
+    subject = _get_subject_or_404(db, tender_id)
+    return TenderInfoOut(**tender_info_service.info(db, subject))
+
+
 @router.get("/{tender_id}/ai-score/feedback", response_model=list[AiFeedbackOut])
 def get_ai_feedback(
     tender_id: uuid.UUID,
@@ -1014,10 +1044,19 @@ def create_ai_feedback(
         )
     except ai_feedback_service.FeedbackError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+            status_code=(
+                status.HTTP_409_CONFLICT
+                if isinstance(exc, ai_feedback_service.FeedbackConflict)
+                else status.HTTP_422_UNPROCESSABLE_ENTITY
+            ),
+            detail=str(exc),
         ) from exc
     return AiFeedbackCreated(
-        feedback=AiFeedbackOut(**ai_feedback_service.serialize(feedback, user.full_name, tender)),
+        feedback=AiFeedbackOut(
+            **ai_feedback_service.serialize(
+                feedback, user.full_name, tender, names=ai_feedback_service.people_names(db, [feedback])
+            )
+        ),
         job=BackgroundJobOut.model_validate(job, from_attributes=True) if job else None,
     )
 

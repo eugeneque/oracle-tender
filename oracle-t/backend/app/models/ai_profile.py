@@ -159,6 +159,12 @@ class AiProfileScore(Base):
     ai_provider: Mapped[str | None] = mapped_column(String(20), nullable=True)
     ai_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
 
+    # Кто запустил разбор (15.12.2026, раздел 197): версии заключения хранятся все, и вкладка
+    # «Информация» показывает их с автором. Задача в `background_jobs` для этого не годится —
+    # её убирает ночная уборка. `null` — разбор старше правки или запущен без человека.
+    calculated_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     is_current: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     calculated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

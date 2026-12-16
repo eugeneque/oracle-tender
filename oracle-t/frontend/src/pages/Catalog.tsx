@@ -31,6 +31,7 @@ import { CatalogDocumentsSection } from "../components/catalog/CatalogDocumentsS
 import { CatalogRepairDialog } from "../components/catalog/CatalogRepairDialog";
 import { ProductDrawer } from "../components/catalog/ProductDrawer";
 import { ProductMatrix } from "../components/catalog/ProductMatrix";
+import { AdminOnly } from "../components/board/ManagerLock";
 import { SkeletonBlocks, SkeletonList, SkeletonTable } from "../components/board/Skeleton";
 import { RegistryLearningSection } from "../components/catalog/RegistryLearningSection";
 import { SiteSyncProgress } from "../components/catalog/SiteSyncProgress";
@@ -499,7 +500,7 @@ export function CatalogPage() {
           <aside className="self-start rounded-xl border border-white/[0.08] lg:sticky lg:top-6">
             <div className="flex items-center justify-between px-4 py-3">
               <h2 className="text-sm font-semibold text-zinc-100">Производители</h2>
-              {isAdmin && (
+              <AdminOnly>
                 <>
                   <input
                     ref={fileInputRef}
@@ -543,7 +544,7 @@ export function CatalogPage() {
                     ]}
                   />
                 </>
-              )}
+              </AdminOnly>
             </div>
             {editingId && (
               <div className="space-y-1.5 border-t border-white/[0.08] px-4 py-3">
@@ -667,7 +668,7 @@ export function CatalogPage() {
                     </div>
                     {/* Действия с производителем — кнопками на виду, а не в «…» (14.10.2026): в меню
                         их не находили, а «Обновить данные» / «Обойти только сайт» не объясняли разницу. */}
-                    {isAdmin && (
+                    <AdminOnly block>
                       <div className="mt-3 flex flex-wrap items-center gap-2">
                         <Tooltip
                           content={selectedAutofill ? `${autofillTitle(selectedAutofill)}\n\n${AUTOFILL_HINT}` : AUTOFILL_HINT}
@@ -704,7 +705,7 @@ export function CatalogPage() {
                           Название и сайт
                         </button>
                       </div>
-                    )}
+                    </AdminOnly>
                     {selectedSite && (
                       <SiteSyncProgress
                         adapterKey={selectedSite.adapter_key}
@@ -768,7 +769,7 @@ export function CatalogPage() {
                 {/* Коды СИ */}
                 {step === "si" && (
                   <div className="space-y-3">
-                    {isAdmin && (
+                    <AdminOnly block>
                       <div className="flex flex-wrap gap-2">
                         <ToolbarButton onClick={handleSearchSiTypes} disabled={busy === "si-search"} busy={busy === "si-search"} icon={<Search size={13} />}>
                           Найти в ФГИС
@@ -779,7 +780,7 @@ export function CatalogPage() {
                           </ToolbarButton>
                         </Tooltip>
                       </div>
-                    )}
+                    </AdminOnly>
                     {/* Пока едут данные другого производителя — заглушки, а не коды прежнего. */}
                     {busy === "manufacturer" ? (
                       <SkeletonBlocks rows={3} blockClassName="h-10" />
@@ -815,8 +816,8 @@ export function CatalogPage() {
                       ) : (
                         <span />
                       )}
-                      {isAdmin &&
-                        (addingModel ? (
+                      <AdminOnly>
+                        {addingModel ? (
                           <div className="flex gap-2">
                             <input
                               autoFocus
@@ -842,7 +843,8 @@ export function CatalogPage() {
                           <ToolbarButton onClick={() => setAddingModel(true)} icon={<Plus size={13} />}>
                             Модель
                           </ToolbarButton>
-                        ))}
+                        )}
+                      </AdminOnly>
                     </div>
                     {busy === "manufacturer" ? (
                       <SkeletonTable rows={6} columns={5} />
@@ -862,13 +864,12 @@ export function CatalogPage() {
                 {step === "learning" && (
                   <RegistryLearningSection
                     manufacturerId={selectedId}
-                    isAdmin={isAdmin}
                     onChanged={() => (selectedId ? loadManufacturerData(selectedId) : Promise.resolve())}
                   />
                 )}
 
                 {/* Документы */}
-                {step === "documents" && <CatalogDocumentsSection manufacturerId={selectedId} isAdmin={isAdmin} />}
+                {step === "documents" && <CatalogDocumentsSection manufacturerId={selectedId} />}
 
                 {/* ПО верхнего уровня */}
                 {step === "software" && (

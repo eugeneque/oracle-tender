@@ -6,6 +6,7 @@ import { api, ApiError } from "../../api/client";
 import type { AiFeedback, ConclusionSnapshot } from "../../api/types";
 import { useAuth } from "../../context/useAuth";
 import { formatDateTime, verdictLabel } from "../../utils/format";
+import { HIDDEN_FROM_MODEL, LockedAnswer, ReviewVerdict } from "../answers/ReviewLock";
 
 /**
  * Ответ специалиста на заключение ИИ (28.09.2026): кто, когда, что написал, каким было
@@ -19,6 +20,9 @@ const STATUS_TEXT: Record<AiFeedback["status"], string> = {
   processing: "ИИ пересматривает",
   applied: "учтено",
   error: "пересмотр не удался",
+  awaiting_review: "на валидации",
+  rejected: "отклонён",
+  replaced: "заменён",
 };
 
 function Snapshot({ title, value }: { title: string; value: ConclusionSnapshot | null }) {
@@ -51,7 +55,9 @@ function PrecedentToggle({ item }: { item: AiFeedback }) {
   const [shared, setShared] = useState(item.share_as_precedent);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const canEdit = user?.role === "admin" || (item.user_id !== null && item.user_id === user?.id);
+  // Менеджер прецедент не включает: это решает администратор, принимая ответ (раздел 197).
+  const canEdit =
+    user?.role === "admin" || (user?.role !== "manager" && item.user_id !== null && item.user_id === user?.id);
 
   const toggle = async () => {
     setIsBusy(true);
@@ -99,8 +105,12 @@ function PrecedentToggle({ item }: { item: AiFeedback }) {
 }
 
 export function AiFeedbackCard({ item, showTender = false }: { item: AiFeedback; showTender?: boolean }) {
+  const { user } = useAuth();
   const disagree = item.kind === "disagree";
   const status = STATUS_TEXT[item.status];
+  // Ответ менеджера на валидации: автору — свой текст, остальным — размыто под замочком.
+  const locked = item.status === "awaiting_review" && item.user_id !== user?.id;
+  const silent = HIDDEN_FROM_MODEL.includes(item.status);
   return (
     <article className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
       {showTender && (
@@ -143,9 +153,19 @@ export function AiFeedbackCard({ item, showTender = false }: { item: AiFeedback;
         )}
       </div>
 
-      {item.text && <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-zinc-200">{item.text}</p>}
+      {locked ? (
+        <div className="mt-2">
+          <LockedAnswer
+            item={item}
+            hint={user?.role === "admin" ? "Проверьте его на странице «Тендеры → Ответы»" : undefined}
+          />
+        </div>
+      ) : (
+        item.text && <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-zinc-200">{item.text}</p>
+      )}
+      <ReviewVerdict item={item} />
 
-      {disagree ? (
+      {disagree && !silent ? (
         <>
           <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-stretch">
             <Snapshot title="Было" value={item.before} />

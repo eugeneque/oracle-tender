@@ -4,7 +4,12 @@ import { confirmAction, toast } from "../board/Feedback";
 
 /** Общее для «Пользователей» и страницы пользователя (10.12.2026, раздел 181). */
 
-export const ROLE_CHIP: Record<UserRole, "purple" | "blue" | "neutral"> = { admin: "purple", analyst: "blue", user: "neutral" };
+export const ROLE_CHIP: Record<UserRole, "purple" | "blue" | "neutral" | "green"> = {
+  admin: "purple",
+  analyst: "blue",
+  user: "neutral",
+  manager: "green",
+};
 
 export const errorText = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 
