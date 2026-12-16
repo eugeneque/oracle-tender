@@ -205,7 +205,9 @@ def _protocol_missing(
 OPEN_DATA_LAG = timedelta(days=1)
 
 # Блоки слепка, взятые из карточки ЕИС: при смене источника карточки они не сравниваются.
-_CARD_BLOCKS = ("stage", "journal", "card_protocols", "card_contracts", "card_changes", "protocol_missing")
+_CARD_BLOCKS = (
+    "stage", "journal", "card_protocols", "card_contracts", "card_changes", "protocol_missing", "protocol_files",
+)
 _CARD_DATES = ("auction_date", "rebid_date", "result_date")
 # Перенос срока подачи при смене источника — событие, только если сдвиг не меньше полусуток:
 # ошибка пояса даёт сдвиг на целые часы (до 9), а настоящий перенос — обычно на дни.
@@ -286,6 +288,9 @@ def build_snapshot(db: Session, tender: Tender) -> dict[str, Any]:
         "stage": eis_card_tables.official_stage(card_payload),
         "journal": eis_card_tables.notable_journal(card_payload),
         "card_protocols": eis_card_tables.documents_map(card_payload, "protocols"),
+        # Чьи это файлы (раздел 199): ссылка → название протокола из таблицы «Протоколы». Есть у
+        # карточки из открытых данных ЕИС; по ней файл протокола не даёт второго события.
+        "protocol_files": eis_card_tables.file_owners(card_payload, "protocols"),
         "card_contracts": eis_card_tables.documents_map(card_payload, "contracts"),
         "card_changes": eis_card_tables.documents_map(card_payload, "changes"),
         "positions": positions,
@@ -523,6 +528,7 @@ def _document_event(url: str, doc: dict[str, Any], old_docs: dict[str, Any]) -> 
 def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
     """Изменения между двумя слепками. Чистая функция: без базы и сети."""
 
+    rebased = old.get("card_source") != new.get("card_source")
     old = _rebase_card(old, new)
     changes: list[dict[str, Any]] = []
     of, nf = old.get("fields") or {}, new.get("fields") or {}
@@ -613,11 +619,19 @@ def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, A
         )
 
     old_docs, new_docs = old.get("documents") or {}, new.get("documents") or {}
+    # Файл протокола из таблицы «Протоколы» карточки (раздел 199) — не отдельное событие: о новом
+    # протоколе и его редакции сообщает карточка (`_card_changes`, со ссылкой на этот файл), а файл
+    # протокола, который карточка уже знала, — не новость. Так бывает, когда перечень файлов
+    # пополнился позже карточки: с 16.12.2026 в документы 44-ФЗ попадают печатные формы протоколов,
+    # и без этого каждая закупка под наблюдением получила бы «Опубликован протокол» по всем своим
+    # старым протоколам. Только если карточку есть с чем сравнить (или источник сменился — тогда
+    # блоки карточки снимаются заново, `_rebase_card`); иначе о протоколе сообщит файл, как раньше.
+    owners = (new.get("protocol_files") or {}) if ("card_protocols" in old or rebased) else {}
     # Исходный слепок выгруженной в Bitrix24 закупки снимается из базы (12.11.2026); если её
     # документы ещё не скачивались (`documents_pending`), первая загрузка — не изменение, иначе
     # проверка выдала бы «Добавлен документ» на каждый файл.
     for url, doc in (() if old.get("documents_pending") else new_docs.items()):
-        if url not in old_docs:
+        if url not in old_docs and url not in owners:
             changes.append(_document_event(url, doc, old_docs))
     # `DOCUMENT_REMOVED` намеренно не формируем: Bitrix24 просит передавать его только при
     # подтверждённом удалении, а пропажа файла из выдачи площадки чаще означает сбой страницы.
@@ -724,8 +738,16 @@ def _card_changes(old: dict[str, Any], new: dict[str, Any], found: list[dict[str
     # остаётся по тому же адресу, и по составу документов это не видно.
     if "card_protocols" in old:
         before_all = old.get("card_protocols") or {}
+        # Новый файл протокола (раздел 199) — ссылка события: с ней в Bitrix24 уходит и строка
+        # документа (`tender_event_service.event_document_rows`), как у события по файлу.
+        old_docs, new_docs = old.get("documents") or {}, new.get("documents") or {}
+        fresh: dict[str, str] = {}
+        for url, owner in (new.get("protocol_files") or {}).items():
+            if url in new_docs and url not in old_docs and not old.get("documents_pending"):
+                fresh.setdefault(owner, url)
         for name, doc in (new.get("card_protocols") or {}).items():
             prev = before_all.get(name)
+            file_link = {"source_url": fresh[name]} if name in fresh else {}
             if prev is None:
                 # Протокол может появиться только во вкладке ЕИС, без нового файла у адаптера.
                 # Раньше такая запись пропускалась, а `protocol_missing` уже снимался — закупка
@@ -734,14 +756,14 @@ def _card_changes(old: dict[str, Any], new: dict[str, Any], found: list[dict[str
                     "PROTOCOL_PUBLISHED", f"card-protocol:{name}"[:300], f"Опубликован протокол: {name}",
                     None, name, source_document=name, source_version=doc.get("revision"), effective_at=doc.get("placed"),
                     data={"protocol_kind": name, "is_final": True if "итог" in name.lower() else None},
-                    note="Новый протокол из карточки ЕИС; итоги перечитываются из его текста."))
+                    note="Новый протокол из карточки ЕИС; итоги перечитываются из его текста.", **file_link))
             elif doc.get("revision") and doc.get("revision") != prev.get("revision"):
                 out.append(_change(
                     "PROTOCOL_PUBLISHED", f"card-protocol:{name}"[:300], f"Новая редакция протокола: {name}",
                     f"Редакция {prev.get('revision') or '—'}", f"Редакция {doc['revision']}",
                     source_document=name, source_version=doc["revision"], effective_at=doc.get("placed"),
                     data={"protocol_kind": name, "is_final": True if "итог" in name.lower() else None, "is_revision": True},
-                    note="Редакция протокола из карточки ЕИС; итоги перечитываются из нового текста."))
+                    note="Редакция протокола из карточки ЕИС; итоги перечитываются из нового текста.", **file_link))
             elif (doc.get("status") or "") != (prev.get("status") or "") and "недейств" in (doc.get("status") or "").lower():
                 out.append(_change(
                     "PROTOCOL_PUBLISHED", f"card-protocol:{name}"[:300], f"Протокол признан недействующим: {name}",

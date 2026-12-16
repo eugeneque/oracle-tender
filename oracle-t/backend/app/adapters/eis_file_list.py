@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 
 from app.adapters.base import DocumentRef
+from app.models.tender_document import DocumentClass
 
 # Ссылки на файлы ЕИС в данных Госплана. Печатные формы и подписи — не документация.
 _EIS_FILE_URL = re.compile(r"^https?://([a-z0-9.-]+\.)?zakupki\.gov\.ru/.*(filestore|download)", re.IGNORECASE)
@@ -49,11 +50,13 @@ def _clean_name(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
-def _add(refs: list[DocumentRef], seen: set[str], name: str, url: str) -> None:
+def _add(
+    refs: list[DocumentRef], seen: set[str], name: str, url: str, document_class: str | None = None
+) -> None:
     if not url or url in seen:
         return
     seen.add(url)
-    refs.append(DocumentRef(file_name=name or "Документ", url=url))
+    refs.append(DocumentRef(file_name=name or "Документ", url=url, document_class=document_class))
 
 
 def gosplan_44_attachments(notification: dict) -> list[DocumentRef]:
@@ -77,7 +80,7 @@ def gosplan_44_attachments(notification: dict) -> list[DocumentRef]:
     return refs
 
 
-def _files_in(node, refs: list[DocumentRef], seen: set[str]) -> None:
+def _files_in(node, refs: list[DocumentRef], seen: set[str], document_class: str | None = None) -> None:
     """Все файлы ЕИС внутри документа 223-ФЗ: у извещения, у лотов, у протоколов — вложенность
     у видов документов разная, общий признак — `fileName` рядом со ссылкой на хранилище."""
 
@@ -85,13 +88,76 @@ def _files_in(node, refs: list[DocumentRef], seen: set[str]) -> None:
         url = str(node.get("url") or "").strip()
         name = _clean_name(node.get("fileName"))
         if name and _EIS_FILE_URL.match(url):
-            _add(refs, seen, name, url)
+            _add(refs, seen, name, url, document_class)
         for value in node.values():
             if isinstance(value, (dict, list)):
-                _files_in(value, refs, seen)
+                _files_in(value, refs, seen, document_class)
     elif isinstance(node, list):
         for value in node:
-            _files_in(value, refs, seen)
+            _files_in(value, refs, seen, document_class)
+
+
+def is_protocol_223(doc: dict) -> bool:
+    return str(doc.get("doc_type") or "").startswith("purchaseProtocol")
+
+
+def protocol_files_223(doc: dict) -> list[DocumentRef]:
+    """Файлы одного протокола 223-ФЗ (`docs[]` ответа о закупке) — с классом «Протокол»: имя файла
+    протокола бывает любым («0089-КР-26-1_32616122042_общие ч.doc», «0200-ИА-26-3 -
+    итоговый.docx» — 32616122042, 32616208058), и по имени он протоколом не опознаётся, а разбор
+    итогов (`protocol_results_service`) читает только протоколы (раздел 199)."""
+
+    refs: list[DocumentRef] = []
+    _files_in(doc.get("source"), refs, set(), DocumentClass.PROTOCOL.value)
+    return refs
+
+
+def is_protocol_44(doc: dict) -> bool:
+    return "protocol" in str(doc.get("doc_type") or "").lower()
+
+
+def protocol_files_44(doc: dict, name: str) -> list[DocumentRef]:
+    """Файлы одного протокола 44-ФЗ (`ep…Protocol…` в `docs[]` ответа о закупке, раздел 199):
+    печатная форма протокола (`extPrintFormInfo` — файл в хранилище ЕИС, обычно docx, его
+    размещает площадка) и приложения (`attachmentsInfo`). Имени у печатной формы в данных нет —
+    оно составляется из названия протокола, как в карточке (`name`): «Протокол подведения итогов
+    определения поставщика (подрядчика, исполнителя) №ИЭОК1.docx».
+
+    Печатная форма, которую строит сама ЕИС (`printFormInfo`, страница `printForm/view.html`), —
+    не файл, а страница сайта, закрытая проверкой браузера (раздел 195): её не берём."""
+
+    source = doc.get("source") or {}
+    refs: list[DocumentRef] = []
+    seen: set[str] = set()
+    printed = source.get("extPrintFormInfo") or {}
+    url = str(printed.get("url") or "").strip() if isinstance(printed, dict) else ""
+    if _EIS_FILE_URL.match(url):
+        kind = re.sub(r"[^0-9a-z]", "", str(printed.get("fileType") or "").lower())[:8]
+        _add(refs, seen, f"{name}.{kind}" if kind else name, url, DocumentClass.PROTOCOL.value)
+    for info in _as_list((source.get("attachmentsInfo") or {}).get("attachmentInfo")):
+        if not isinstance(info, dict):
+            continue
+        link = str(info.get("url") or "").strip()
+        if not link and info.get("publishedContentId"):
+            link = _FILESTORE_44.format(uid=info["publishedContentId"])
+        file_name = _clean_name(info.get("fileName") or info.get("docDescription"))
+        _add(refs, seen, file_name, link, DocumentClass.PROTOCOL.value)
+    return refs
+
+
+def gosplan_44_protocols(purchase: dict | None) -> list[DocumentRef]:
+    """Файлы всех протоколов закупки 44-ФЗ из ответа `/fz44/purchases/{номер}` (поле `docs`), в
+    порядке размещения, все редакции — как на вкладке «Документы» ЕИС."""
+
+    from app.adapters.eis_open_data import protocol_name_44
+
+    docs = [doc for doc in _as_list((purchase or {}).get("docs")) if isinstance(doc, dict) and is_protocol_44(doc)]
+    refs: list[DocumentRef] = []
+    seen: set[str] = set()
+    for doc in sorted(docs, key=lambda d: str(d.get("published_at") or "")):
+        for ref in protocol_files_44(doc, protocol_name_44(doc)):
+            _add(refs, seen, ref.file_name, ref.url, ref.document_class)
+    return refs
 
 
 def _version_key(doc: dict) -> tuple:
@@ -127,7 +193,8 @@ def gosplan_223_attachments(purchase: dict) -> list[DocumentRef]:
             for doc in sorted(notices, key=_version_key, reverse=True):
                 _files_in(doc.get("source"), refs, seen)
     for doc in others:
-        _files_in(doc.get("source"), refs, seen)
+        # Файлы протокола — с классом «Протокол» (раздел 199), остальные — по имени файла.
+        _files_in(doc.get("source"), refs, seen, DocumentClass.PROTOCOL.value if is_protocol_223(doc) else None)
     return refs
 
 

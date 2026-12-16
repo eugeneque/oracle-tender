@@ -6,9 +6,11 @@
 Откуда победитель — по убыванию надёжности:
 
 1. **Договор в реестре ЕИС** — поставщик, ИНН и цена договора. Это факт: с ним подписали.
-   44-ФЗ ищется по номеру закупки, 223-ФЗ — по номерам договоров со вкладки «Сведения о
-   договорах» карточки закупки (`eis_registries.fetch_winner_contract`). Если договоры уже
-   забирал мониторинг (`tender_eis_registry.contracts`), ЕИС второй раз не спрашиваем.
+   С 16.12.2026 (раздел 199) — из открытых данных ЕИС через Госплан (`GosplanAdapter.
+   winner_contract`): страницы реестра договоров закрыты проверкой браузера (раздел 195). Сайт
+   ЕИС (`eis_registries.fetch_winner_contract`: 44-ФЗ — по номеру закупки, 223-ФЗ — по номерам
+   договоров из карточки) спрашивается, только если Госплан не ответил. Если договоры уже
+   забирал мониторинг (`tender_eis_registry.contracts`), второй раз не спрашиваем.
 2. **Итоговый протокол** — победитель лота из разбора протоколов (`protocol_results_service`,
    раздел 96). Он появляется раньше договора, но договор с победителем могут и не заключить,
    поэтому после него проверка продолжается, пока не найдётся договор.
@@ -254,7 +256,35 @@ def _cached_contract(db: Session, tender: Tender) -> dict[str, Any] | None:
     return None
 
 
+def open_data_contract(db: Session, number: str) -> dict[str, Any] | None:
+    """Договор с поставщиком из открытых данных ЕИС (раздел 199). Исключение — Госплан не
+    ответил; None — договора с поставщиком там нет."""
+
+    from app.adapters.gosplan import GosplanAdapter
+    from app.services import protocol_results_service
+
+    return GosplanAdapter.with_stored_key().winner_contract(number, protocol_results_service.our_inns(db))
+
+
 def _fetched_contract(db: Session, tender: Tender, number: str) -> dict[str, Any] | None:
+    """Договор с поставщиком: открытые данные ЕИС, а если Госплан не ответил — сайт ЕИС.
+
+    Ответ Госплана «договора нет» — окончательный на эту проверку: сайт ЕИС закрыт проверкой
+    браузера, и его ошибка превращала бы обычное «договор ещё не заключён» в сбой проверки с
+    повтором через сутки. Не ответили оба — исключение с обеими причинами."""
+
+    try:
+        entry = open_data_contract(db, number)
+    except Exception as exc:  # noqa: BLE001 - запасной путь — сайт ЕИС
+        logger.info(f"Договор закупки {number} из открытых данных не получен ({exc}) — спрашиваем сайт ЕИС")
+        try:
+            return _site_contract(db, tender, number)
+        except Exception as site_exc:  # noqa: BLE001 - причина — у вызывающего
+            raise RuntimeError(f"Госплан: {exc}; сайт ЕИС: {site_exc}") from site_exc
+    return _from_contract(entry) if entry else None
+
+
+def _site_contract(db: Session, tender: Tender, number: str) -> dict[str, Any] | None:
     from app.adapters import eis_registries
     from app.services import eis_registry_service, tender_card_service
     from app.services.bitrix_extra_rows import law_of

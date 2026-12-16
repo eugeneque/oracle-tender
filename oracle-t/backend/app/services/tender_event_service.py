@@ -144,13 +144,20 @@ def event_document_rows(db: Session, tender: Tender, events: list[TenderEvent]) 
     публикация протокола сопровождается строкой документа во вкладке «Документы». Строки
     обновляются по постоянному ключу, прежние редакции не пропадают (`full_snapshot: false`)."""
 
-    urls = {e.field_key[4:] for e in events if e.field_key.startswith("doc:")}
-    if not urls:
+    published = {e.field_key[4:]: e.effective_at for e in events if e.field_key.startswith("doc:")}
+    # Протокол из карточки ЕИС со ссылкой на свой файл (16.12.2026, раздел 199): событие о файле
+    # протокола не создаётся, его строка документа уходит с событием карточки. Ссылка события
+    # без файла (адрес закупки) среди документов не найдётся и строки не даст.
+    for e in events:
+        if e.field_key.startswith("card-protocol:") and e.source_url:
+            published.setdefault(e.source_url, e.effective_at)
+    if not published:
         return []
     docs = db.scalars(
-        select(TenderDocument).where(TenderDocument.tender_id == tender.id, TenderDocument.source_url.in_(urls))
+        select(TenderDocument).where(
+            TenderDocument.tender_id == tender.id, TenderDocument.source_url.in_(list(published))
+        )
     )
-    published = {e.field_key[4:]: e.effective_at for e in events if e.field_key.startswith("doc:")}
     return [bitrix.document_row(tender, doc, published.get(doc.source_url)) for doc in docs]
 
 

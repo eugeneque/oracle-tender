@@ -81,12 +81,19 @@ def _no_open_data_card(monkeypatch):
     Госплан (раздел 196) — живой сервис; тесты разбора вызывают `eis_open_data` напрямую."""
 
     from app.adapters import gosplan
-    from app.services import tender_card_service, tender_monitor_service
+    from app.services import tender_card_service, tender_monitor_service, tender_winner_service
 
     # Ответы Госплана помнятся пять минут (`gosplan._CACHE`) — тесты не должны видеть чужие.
     gosplan._CACHE.clear()
     monkeypatch.setattr(tender_card_service, "open_data_card", lambda number: None)
     monkeypatch.setattr(tender_monitor_service, "_open_data_details", lambda tender: None)
+
+    # Договор победителя (раздел 199): «Госплан не ответил» — тесты раздела «Завершённые» идут
+    # запасным путём через подменённый реестр ЕИС; открытые данные проверяются отдельно.
+    def _no_gosplan(db, number):
+        raise RuntimeError("Госплан в тестах не спрашивается")
+
+    monkeypatch.setattr(tender_winner_service, "open_data_contract", _no_gosplan)
 
 
 @pytest.fixture()

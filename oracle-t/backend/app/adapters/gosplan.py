@@ -106,8 +106,13 @@ _LAST_REQUEST_AT = [0.0]
 # бесплатном контуре каждый запрос стоит семь секунд. Пять минут — меньше, чем шаг опроса и
 # отслеживания, поэтому устаревших данных проверка не получит.
 _CACHE_TTL = 300.0
-_CACHE_LIMIT = 256
+# Ответ о закупке 44-ФЗ с сотней объектов весит до двух мегабайт: памяти — не больше 64 ответов,
+# и устаревшие выбрасываются при каждой записи, а не только когда место кончилось (16.12.2026).
+_CACHE_LIMIT = 64
 _CACHE: dict[tuple[str, str], tuple[float, dict | None]] = {}
+
+# Сколько карточек договоров смотреть в поисках поставщика (раздел 199).
+_WINNER_CARDS = 3
 
 _EIS_SEARCH_URL = "https://zakupki.gov.ru/epz/order/extendedsearch/results.html?searchString={number}"
 _EIS_223_URL = "https://zakupki.gov.ru/epz/order/notice/notice223/common-info.html?regNumber={number}"
@@ -401,10 +406,13 @@ class GosplanAdapter(SourceAdapter):
             return cached[1]
         data = self._fetch_object(client, path, expect=expect)
         with _PACE_LOCK:
+            moment = time.monotonic()
+            for stale in [k for k, (at, _) in _CACHE.items() if moment - at >= _CACHE_TTL]:
+                _CACHE.pop(stale, None)
             if len(_CACHE) >= _CACHE_LIMIT:
                 for stale in sorted(_CACHE, key=lambda k: _CACHE[k][0])[: _CACHE_LIMIT // 4]:
                     _CACHE.pop(stale, None)
-            _CACHE[key] = (time.monotonic(), data)
+            _CACHE[key] = (moment, data)
         return data
 
     def _fetch_object(self, client: httpx.Client, path: str, *, expect: type = dict):
@@ -424,7 +432,7 @@ class GosplanAdapter(SourceAdapter):
         """Перечень файлов закупки ЕИС со ссылками на хранилище ЕИС (раздел 195). `None` —
         закупки в Госплане нет (новая, ещё не выкачана)."""
 
-        from app.adapters.eis_file_list import gosplan_223_attachments, gosplan_44_attachments
+        from app.adapters.eis_file_list import gosplan_223_attachments, gosplan_44_attachments, gosplan_44_protocols
         from app.adapters.eis_open_data import latest_notice_44
 
         with self._client() as client:
@@ -439,7 +447,11 @@ class GosplanAdapter(SourceAdapter):
             data = latest_notice_44(summary) if summary else None
             if data is None:
                 data = self._get_object(client, f"/fz44/purchases/{number}/notification")
-            return gosplan_44_attachments(data) if data and data.get("source") else None
+            if not data or not data.get("source"):
+                return None
+            # Файлы протоколов — печатные формы площадки в хранилище ЕИС (16.12.2026, раздел 199):
+            # их читает разбор итогов, а вкладка «Документы» ЕИС показывала их и раньше.
+            return [*gosplan_44_attachments(data), *gosplan_44_protocols(summary)]
 
     def eis_card(self, number: str):
         """Карточка закупки ЕИС из открытых данных (раздел 196, `eis_open_data`). `None` —
@@ -485,6 +497,38 @@ class GosplanAdapter(SourceAdapter):
                 else None
             )
             return eis_open_data.card_44(summary, notification, None, clarifications, contracts)
+
+    def winner_contract(self, number: str, ours: frozenset[str] | set[str] = frozenset()) -> dict | None:
+        """Договор с поставщиком по закупке ЕИС — для раздела «Завершённые» (16.12.2026, раздел
+        199): реестр договоров ЕИС закрыт проверкой браузера, а в открытых данных договоры есть.
+
+        Договоров несколько (лоты, рамочные) — берётся наш, если мы среди поставщиков (у 44-ФЗ
+        ИНН поставщиков есть уже в списке), иначе первый по времени размещения, у которого
+        поставщик указан; карточек — не больше `_WINNER_CARDS` (у 44-ФЗ карточка весит мегабайты).
+        У 223-ФЗ поставщика в открытых данных не нашлось ни у одного из 13 сверенных договоров
+        (16.12.2026) — смотрится одна карточка: лимит запросов дороже почти верного «нет».
+        `None` — договора с поставщиком нет (ещё не заключён или поставщик скрыт)."""
+
+        from app.adapters import eis_open_data
+
+        number = str(number or "").strip()
+        if not number.isdigit() or len(number) not in (11, 19):
+            return None
+        law = "223" if len(number) == 11 else "44"
+        with self._client() as client:
+            items = eis_open_data.live_contracts(
+                self._get(client, f"/fz{law}/contracts", {"purchase_number": number, "limit": PAGE_SIZE})
+            )
+            items = [item for item in items if str(item.get("purchase_number") or number) == number]
+            mine = [item for item in items if set(map(str, item.get("suppliers") or [])) & set(ours)]
+            limit = _WINNER_CARDS if law == "44" else 1
+            for item in [*mine, *(item for item in items if item not in mine)][:limit]:
+                # Без `_CACHE`: карточку договора больше никто не спросит, а весит она мегабайты.
+                card = self._fetch_object(client, f"/fz{law}/contracts/{item['reg_num']}")
+                found = eis_open_data.contract_winner(item, card, law=law)
+                if found is not None:
+                    return found
+        return None
 
     def download_documents(
         self, external_id: str, source_url: str | None = None

@@ -1,0 +1,354 @@
+{
+ "currency_code": "RUB",
+ "customer": "2308077190",
+ "delivery_places": [],
+ "doc_created_at": "2026-07-13T16:10:42.383000",
+ "doc_updated_at": "2026-12-11T14:18:24.149000",
+ "elact_at": null,
+ "exe_start": "2026-07-13",
+ "exe_end": "2027-08-13",
+ "ktru": [],
+ "medical_product": false,
+ "okpd2": [
+  "42.11.20.300"
+ ],
+ "plan_number": "202601182000015001",
+ "position_number": "202601182000015001000067",
+ "price": 351250519.54,
+ "published_at": "2026-07-13T13:05:21.127000",
+ "purchase_number": "0818500000826003930",
+ "reg_num": "2230807719026000052",
+ "region": 23,
+ "stage": "E",
+ "subject": "Содержание автомобильных дорог регионального или межмуниципального значения Краснодарского края и сооружений на них в 2026-2027 годах в Брюховецком муниципальном районе Краснодарского края",
+ "suppliers": [
+  "2334019678"
+ ],
+ "updated_at": "2026-12-11T11:59:11.558000",
+ "docs": [
+  {
+   "doc_type": "contractAvailableForElAct",
+   "published_at": "2026-07-13T16:05:58",
+   "source": {
+    "id": "64079901",
+    "regNum": "2230807719026000052",
+    "isAvailable": "true",
+    "availableDT": "2026-07-13T16:05:58",
+    "@schemeVersion": "16.2"
+   }
+  },
+  {
+   "doc_type": "contract",
+   "published_at": "2026-12-11T11:59:11.558000",
+   "source": {
+    "id": "113982797",
+    "placementDate": "2026-07-13T16:05:48",
+    "publishDate": "2026-12-11T14:59:11.558+03:00",
+    "versionNumber": "2",
+    "conclusionContractSt95Ch17.1": "false",
+    "protocolDate": "2026-06-30",
+    "documentBase": "Письмо Министерства экономики Краснодарского края № 208-06-05-4616/26 от 10.07.2026 О согласовании заключения контракта с единственным поставщиком (подрядчиком, исполнителем) Протокол №0818500000826003930-ЭК-Д  от 30.06.2026 Протокол подведения итогов определения поставщика (подрядчика, исполнителя) № ИЭОК1 от 30.06.2026 00:00:00",
+    "documentCode": "110131",
+    "signDate": "2026-07-13",
+    "regNum": "2230807719026000052",
+    "number": "107",
+    "contractSubject": "Содержание автомобильных дорог регионального или межмуниципального значения Краснодарского края и сооружений на них в 2026-2027 годах в Брюховецком муниципальном районе Краснодарского края",
+    "isOptimyStart": "true",
+    "contractLifeCycle": "false",
+    "isResidentialPremisesPurchase": "false",
+    "priceInfo": {
+     "price": "351250519.54",
+     "priceType": "MP",
+     "currency": {
+      "code": "RUB",
+      "name": "РОССИЙСКИЙ РУБЛЬ"
+     },
+     "isWithHoldingUnfulfilledClaimsPenalties": "true"
+    },
+    "subContractorsSum": {
+     "sumInPercents": "10.0"
+    },
+    "quantityContractStages": "1",
+    "isSt14NationalTreatment": "false",
+    "suppliersInfo": {
+     "supplierInfo": {
+      "legalEntityRF": {
+       "EGRULInfo": {
+        "fullName": "НЕПУБЛИЧНОЕ АКЦИОНЕРНОЕ ОБЩЕСТВО \"КАНЕВСКОЕ ДОРОЖНОЕ РЕМОНТНО-СТРОИТЕЛЬНОЕ УПРАВЛЕНИЕ\"",
+        "shortName": "НАО \"КАНЕВСКОЕ ДРСУ\"",
+        "INN": "2334019678",
+        "KPP": "233401001",
+        "address": "353731, КРАСНОДАРСКИЙ КРАЙ, Р-Н КАНЕВСКОЙ, СТ-ЦА КАНЕВСКАЯ, УЛ. ГОРЬКОГО, Д. 203"
+       },
+       "otherInfo": {
+        "statusInfo": {
+         "code": "50",
+         "name": "поставщик (подрядчик, исполнитель), который в соответствии с контрактом обязан привлечь к исполнению контракта субподрядчиков, соисполнителей из числа субъектов малого предпринимательства, социально ориентированных некоммерческих организаций"
+        },
+        "postAdressInfo": {
+         "mailingAdress": "353731 Российская Федерация, Краснодарский край, Каневской район, ст. Каневская, ул.Горького,203"
+        },
+        "contactEMail": "supplier@example.ru",
+        "contactPhone": "7 0000000000"
+       }
+      },
+      "contractorRegistryNum": "19005134"
+     }
+    },
+    "href": "https://zakupki.gov.ru/epz/contract/contractCard/common-info.html?reestrNumber=2230807719026000052",
+    "printForm": {
+     "url": "https://zakupki.gov.ru/epz/contract/printForm/view.html?contractInfoId=113982797",
+     "docRegNumber": "22308077190260000520048"
+    },
+    "scanDocuments": {
+     "CPEPAttachment": [
+      {
+       "publishedContentId": "A973AF6E613A44C4A2BE9A96139CA959",
+       "fileName": "Печатная форма электронного контракта.html",
+       "docDescription": "Печатная форма электронного контракта.html",
+       "docRegNumber": "22308077190260000520064",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=A973AF6E613A44C4A2BE9A96139CA959"
+      },
+      {
+       "publishedContentId": "019F230E767A7D3082958B182E5A6614",
+       "fileName": "Электронный контракт.xml",
+       "docDescription": "Электронный контракт.xml",
+       "docRegNumber": "22308077190260000520065",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=019F230E767A7D3082958B182E5A6614"
+      }
+     ]
+    },
+    "singleSupplierP25Part1St93Documents": {
+     "attachment": [
+      {
+       "publishedContentId": "019F5B907BBE72ADB226F93CDE7CB4AF",
+       "fileName": "3930-прил.pdf",
+       "docDescription": "3930-прил",
+       "docRegNumber": "22308077190260000520062",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=019F5B907BBE72ADB226F93CDE7CB4AF"
+      },
+      {
+       "publishedContentId": "019F5B9004B57018AC73832F6D81F3E0",
+       "fileName": "3930.pdf",
+       "docDescription": "3930",
+       "docRegNumber": "22308077190260000520063",
+       "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=019F5B9004B57018AC73832F6D81F3E0"
+      }
+     ]
+    },
+    "modification": {
+     "contractChange": {
+      "numberAdd": "081850000082600393000010002",
+      "reason": {
+       "code": "900",
+       "name": "Иные случаи внесения изменений в условия контракта"
+      },
+      "document": {
+       "code": "9001",
+       "name": "Дополнительное соглашение к контракту",
+       "base": "№ 2 от 11.12.2026",
+       "documentDate": "2026-12-11"
+      }
+     },
+     "attachments": {
+      "attachment": [
+       {
+        "publishedContentId": "01A260680985751CB5EEA9E05E53BBE1",
+        "fileName": "ДС 2 ГК 107.PDF",
+        "docDescription": "ДС 2 ГК 107",
+        "docRegNumber": "22308077190260000520049",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A260680985751CB5EEA9E05E53BBE1"
+       },
+       {
+        "publishedContentId": "01A2606808F77812B115A49F03B4B4B1",
+        "fileName": "Контракт с учетом доп. соглашений 1, 2.xml",
+        "docDescription": "Контракт с учетом доп. соглашений 1, 2",
+        "docRegNumber": "22308077190260000520050",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A2606808F77812B115A49F03B4B4B1"
+       },
+       {
+        "publishedContentId": "01A264712E5D7521BF4C45543C224EA5",
+        "fileName": "Печатная форма доп. соглашения 2.html",
+        "docDescription": "Печатная форма электронного дополнительного соглашения к контракту",
+        "docRegNumber": "22308077190260000520051",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A264712E5D7521BF4C45543C224EA5"
+       },
+       {
+        "publishedContentId": "01A26068089B71898FE33F148D6C7B59",
+        "fileName": "Доп. соглашение 2.xml",
+        "docDescription": "Доп. соглашение 2",
+        "docRegNumber": "22308077190260000520052",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A26068089B71898FE33F148D6C7B59"
+       },
+       {
+        "publishedContentId": "01A264712AEA73F1B8FFBD94B0AFF8DF",
+        "fileName": "Печатная форма контракта с учетом доп. соглашений 1, 2.html",
+        "docDescription": "Печатная форма контракта с учетом доп. соглашений 1, 2",
+        "docRegNumber": "22308077190260000520053",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A264712AEA73F1B8FFBD94B0AFF8DF"
+       },
+       {
+        "publishedContentId": "01A260680940704A9AD51575195C02F5",
+        "fileName": "ГК _ 107 НАО Каневское ДРСУ.zip",
+        "docDescription": "ГК _ 107 НАО Каневское ДРСУ",
+        "docRegNumber": "22308077190260000520054",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A260680940704A9AD51575195C02F5"
+       },
+       {
+        "publishedContentId": "01A26068095E7246B4424E791D338A05",
+        "fileName": "ДС 1 ГК 107.pdf",
+        "docDescription": "ДС 1 ГК 107",
+        "docRegNumber": "22308077190260000520055",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A26068095E7246B4424E791D338A05"
+       },
+       {
+        "publishedContentId": "01A07FEB4F7C7315B6862416867336D1",
+        "fileName": "Контракт с учетом доп. соглашений 1.xml",
+        "docDescription": "Контракт с учетом доп. соглашений 1",
+        "docRegNumber": "22308077190260000520056",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A07FEB4F7C7315B6862416867336D1"
+       },
+       {
+        "publishedContentId": "019F2307569B7D3BAE8A802836DCE117",
+        "fileName": "ГК _ 107 НАО Каневское ДРСУ.zip",
+        "docDescription": "ГК _ 107 НАО Каневское ДРСУ",
+        "docRegNumber": "22308077190260000520057",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=019F2307569B7D3BAE8A802836DCE117"
+       },
+       {
+        "publishedContentId": "01A07FE7DCFB75E9A4FC7AF6F5C38050",
+        "fileName": "ДС 1 ГК 107.pdf",
+        "docDescription": "ДС 1 ГК 107",
+        "docRegNumber": "22308077190260000520058",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A07FE7DCFB75E9A4FC7AF6F5C38050"
+       },
+       {
+        "publishedContentId": "0516A659980043D59447A6AA84CF1B40",
+        "fileName": "Печатная форма контракта с учетом доп. соглашений 1.html",
+        "docDescription": "Печатная форма контракта с учетом доп. соглашений 1",
+        "docRegNumber": "22308077190260000520059",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=0516A659980043D59447A6AA84CF1B40"
+       },
+       {
+        "publishedContentId": "01A07FEB4F207440B55CFC0B8A779CE0",
+        "fileName": "Доп. соглашение 1.xml",
+        "docDescription": "Доп. соглашение 1",
+        "docRegNumber": "22308077190260000520060",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=01A07FEB4F207440B55CFC0B8A779CE0"
+       },
+       {
+        "publishedContentId": "5DC4651452B6425B85E921F065B8F55C",
+        "fileName": "Печатная форма доп. соглашения 1.html",
+        "docDescription": "Печатная форма электронного дополнительного соглашения к контракту",
+        "docRegNumber": "22308077190260000520061",
+        "url": "https://zakupki.gov.ru/44fz/filestore/public/1.0/download/rgk2/file.html?uid=5DC4651452B6425B85E921F065B8F55C"
+       }
+      ]
+     }
+    },
+    "addInformationFromClassifiers": {
+     "OKEI": [
+      {
+       "code": "9501",
+       "nationalCode": "ваг (маш) ч",
+       "trueNationalCode": "ВАГ (МАШ) Ч",
+       "fullName": "Вагоно (машино)-час",
+       "nationalName": "ваг (маш) ч"
+      },
+      {
+       "code": "362",
+       "nationalCode": "МЕС",
+       "trueNationalCode": "МЕС",
+       "fullName": "Месяц",
+       "nationalName": "МЕС"
+      },
+      {
+       "code": "055",
+       "nationalCode": "М2",
+       "trueNationalCode": "М2",
+       "fullName": "Квадратный метр",
+       "nationalName": "М2"
+      },
+      {
+       "code": "166",
+       "nationalCode": "КГ",
+       "trueNationalCode": "КГ",
+       "fullName": "Килограмм",
+       "nationalName": "КГ"
+      },
+      {
+       "code": "112",
+       "nationalCode": "Л; ДМ3",
+       "trueNationalCode": "Л;ДМ3",
+       "fullName": "Литр; кубический дециметр",
+       "nationalName": "Л; ДМ3"
+      },
+      {
+       "code": "113",
+       "nationalCode": "М3",
+       "trueNationalCode": "М3",
+       "fullName": "Кубический метр",
+       "nationalName": "М3"
+      },
+      {
+       "code": "168",
+       "nationalCode": "Т",
+       "trueNationalCode": "Т",
+       "fullName": "Тонна; метрическая тонна (1000 кг)",
+       "nationalName": "Т"
+      },
+      {
+       "code": "796",
+       "nationalCode": "ШТ",
+       "trueNationalCode": "ШТ",
+       "fullName": "Штука",
+       "nationalName": "ШТ"
+      },
+      {
+       "code": "356",
+       "nationalCode": "Ч",
+       "trueNationalCode": "Ч",
+       "fullName": "Час",
+       "nationalName": "Ч"
+      },
+      {
+       "code": "006",
+       "nationalCode": "М",
+       "trueNationalCode": "М",
+       "fullName": "Метр",
+       "nationalName": "М"
+      },
+      {
+       "code": "008",
+       "nationalCode": "КМ; ТЫС М",
+       "trueNationalCode": "КМ;^ТЫС М",
+       "fullName": "Километр; тысяча метров",
+       "nationalName": "КМ; ТЫС М"
+      },
+      {
+       "code": "449",
+       "nationalCode": "т.км",
+       "trueNationalCode": "Т.КМ",
+       "fullName": "Тонно-километр",
+       "nationalName": "т.км"
+      },
+      {
+       "code": "839",
+       "nationalCode": "компл",
+       "trueNationalCode": "КОМПЛ",
+       "fullName": "Комплект",
+       "nationalName": "компл"
+      }
+     ]
+    },
+    "currentContractStage": "E",
+    "okpd2okved2": "true",
+    "isUnilateralRefusal": "true",
+    "isIncludeKOKS": "false",
+    "useProgramRights": "false",
+    "purchaseFromDate": "2026-06-11",
+    "@schemeVersion": "16.3"
+   }
+  }
+ ]
+}

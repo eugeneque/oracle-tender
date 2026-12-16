@@ -729,7 +729,8 @@ def _claim_documents(
             file_name=ref.file_name,
             file_type=_guess_extension(ref.file_name, ref.url),
             source_url=ref.url,
-            document_class=classify_document(ref.file_name),
+            # Класс от источника (файл протокола в открытых данных ЕИС, раздел 199) точнее имени.
+            document_class=ref.document_class or classify_document(ref.file_name),
             parse_status=ParseStatus.PENDING.value,
         )
         try:
@@ -824,6 +825,25 @@ def _download_failed(doc: TenderDocument) -> bool:
     )
 
 
+def _adopt_source_classes(documents: list[TenderDocument], refs: list[DocumentRef]) -> int:
+    """Класс уже сохранённых файлов — по источнику, если тот его знает (16.12.2026, раздел 199).
+
+    Файлы протоколов 223-ФЗ с именами вроде «0089-КР-26-3_32616122042_итоговый.docx» раньше
+    сохранялись как «Прочее» (класс — по имени файла), и разбор итогов (`protocol_results_service`)
+    их не читал; «Протокол рассмотрения заявок по проекту контракта» становился договором. Открытые
+    данные ЕИС знают, что это файл протокола. Отслеживание смену класса событием не считает: оно
+    сравнивает состав файлов по ссылкам. Коммит — у вызывающего (`_store_new_documents`)."""
+
+    hinted = {ref.url: ref.document_class for ref in refs if ref.document_class}
+    changed = 0
+    for doc in documents:
+        klass = hinted.get(doc.source_url)
+        if klass and doc.document_class != klass:
+            doc.document_class = klass
+            changed += 1
+    return changed
+
+
 def refresh_tender_documents(db: Session, tender: Tender, *, force: bool = False) -> str | None:
     """Сверяет сохранённый комплект документов с площадкой (раздел 194): докачивает файлы,
     которые в прошлый раз не скачались, и дописывает новые. Уже скачанные не трогает.
@@ -858,6 +878,7 @@ def refresh_tender_documents(db: Session, tender: Tender, *, force: bool = False
         error = _failure_text(exc)
         refs = []
     if refs:
+        _adopt_source_classes(existing, refs)
         added, _ = _store_new_documents(db, tender, refs, known_urls)
     existing = list_tender_documents(db, tender.id)
     added += _eis_instead_of_gated(db, tender, existing)

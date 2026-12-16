@@ -64,6 +64,10 @@ class DocumentRef:
     file_name: str
     url: str
     file_type: str | None = None
+    # Класс документа, если источник его знает точно (16.12.2026, раздел 199): файл протокола в
+    # открытых данных ЕИС привязан к протоколу, а имя у него бывает любым («0200-ИА-26-3 -
+    # итоговый.docx»), и по имени (`classify_document`) он протоколом не опознаётся.
+    document_class: str | None = None
 
 
 @dataclass

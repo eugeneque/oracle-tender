@@ -34,7 +34,13 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app.adapters.eis_card import BASE_URL, MAX_TABLE_ROWS, CardSection, CardTable, TenderCard
-from app.adapters.eis_file_list import _as_list, _version_key
+from app.adapters.eis_file_list import (
+    _as_list,
+    _version_key,
+    is_protocol_223,
+    protocol_files_223,
+    protocol_files_44,
+)
 
 SOURCE = "gosplan"
 
@@ -414,6 +420,11 @@ def card_223(purchase: dict, contracts: list[dict] | None = None) -> TenderCard 
         card.tables["lots"] = lots_table
     card.tables["changes"] = _changes_223(docs, notices, number, stamp)
     card.tables["protocols"] = _protocols_223(docs, stamp)
+    files = _files_by_name(
+        (_protocol_name_223(doc), protocol_files_223(doc)) for doc in docs if is_protocol_223(doc)
+    )
+    if files:
+        card.files["protocols"] = files
     if contracts is not None:
         card.tables["contracts"] = contracts_table(contracts)
 
@@ -469,6 +480,11 @@ def protocol_name(type_name: Any, number: Any) -> str:
     return f"{kind} №{_text(number)}" if _text(number) else kind
 
 
+def _protocol_name_223(doc: dict) -> str:
+    source = doc.get("source") or {}
+    return protocol_name(source.get("typeName"), source.get("registrationNumber"))
+
+
 def _protocols_223(docs: list[dict], stamp) -> CardTable:
     """«Протоколы»: каждая редакция строкой; прежние редакции того же протокола — «Недействующая»
     (в открытых данных у них остаётся статус «размещён»)."""
@@ -487,7 +503,7 @@ def _protocols_223(docs: list[dict], stamp) -> CardTable:
         status = _status(source.get("status")) if _version_key(doc) == latest.get(key) else "Недействующая"
         table.rows.append([
             "",
-            protocol_name(source.get("typeName"), source.get("registrationNumber")),
+            _protocol_name_223(doc),
             _text(source.get("version")) or "1",
             status,
             stamp(source.get("publicationDateTime") or doc.get("published_at")) or "",
@@ -535,6 +551,104 @@ def contracts_table(
         ])
     table.rows = table.rows[:MAX_TABLE_ROWS]
     return table
+
+
+# --- победитель по договору (16.12.2026, раздел 199) ------------------------------------------------
+
+# Этап контракта в Госплане: E — исполнение, EC — исполнение завершено, ET — прекращено,
+# IN — аннулирован. Аннулированный — не итог закупки (как и раньше с реестром ЕИС).
+_ANNULLED_STAGE = "IN"
+_CONTRACT_CARD_44 = f"{BASE_URL}/epz/contract/contractCard/common-info.html?reestrNumber={{number}}"
+_CONTRACT_CARD_223 = f"{BASE_URL}/epz/contractfz223/card/contract-info.html?reestrNumber={{number}}"
+
+
+def live_contracts(contracts: Any) -> list[dict]:
+    """Договоры по закупке без аннулированных, по времени размещения."""
+
+    items = [c for c in _as_list(contracts) if isinstance(c, dict) and _text(c.get("reg_num"))]
+    items = [c for c in items if _text(c.get("stage")).upper() != _ANNULLED_STAGE]
+    return sorted(items, key=lambda c: str(c.get("published_at") or ""))
+
+
+def _person_name(node: dict) -> str:
+    parts = [_text(node.get(key)) for key in ("lastName", "firstName", "middleName")]
+    return " ".join(part for part in parts if part)
+
+
+def _supplier(node: Any) -> tuple[str, str] | None:
+    """Первый поставщик внутри сведений о договоре: наименование и ИНН. Вид поставщика у ЕИС
+    разный (`legalEntityRF.EGRULInfo`, `individualPersonRF`, иностранные), общий признак — ИНН
+    рядом с наименованием или ФИО."""
+
+    if isinstance(node, list):
+        for item in node:
+            if found := _supplier(item):
+                return found
+        return None
+    if not isinstance(node, dict):
+        return None
+    inn = re.sub(r"\D", "", _text(node.get("INN") or node.get("inn")))
+    name = _text(node.get("fullName")) or _text(node.get("shortName")) or _person_name(node)
+    if name and len(inn) in (10, 12):
+        return name, inn
+    for value in node.values():
+        if isinstance(value, (dict, list)) and (found := _supplier(value)):
+            return found
+    return None
+
+
+def _latest_contract_source(card: dict | None) -> dict:
+    editions = [
+        doc for doc in _as_list((card or {}).get("docs"))
+        if isinstance(doc, dict) and doc.get("doc_type") == "contract" and isinstance(doc.get("source"), dict)
+    ]
+    if not editions:
+        return {}
+
+    def edition(doc: dict) -> tuple:
+        source = doc["source"]
+        try:
+            number = int(_text(source.get("versionNumber") or source.get("version")) or 0)
+        except ValueError:
+            number = 0
+        return number, str(doc.get("published_at") or "")
+
+    return max(editions, key=edition)["source"]
+
+
+def contract_winner(item: dict, card: dict | None, *, law: str) -> dict[str, Any] | None:
+    """Поставщик по договору — в том виде, в каком его давал реестр договоров ЕИС
+    (`eis_registries.fetch_winner_contract`): `number`, `supplier`, `supplier_inn`, `price`,
+    `concluded` («дд.мм.гггг»), `url`, `law`. `item` — элемент списка договоров Госплана, `card` —
+    ответ `/fz44/contracts/{номер}` или `/fz223/contracts/{номер}`.
+
+    Поставщика нет — None. У договоров 223-ФЗ его в открытых данных нет (сверено 16.12.2026: в
+    списках договоров пяти закупок — 13 договоров, ИНН поставщика ни у одного; в карточках трёх из
+    них — ни наименования, ни ИНН), тогда победителя даёт итоговый протокол
+    (`tender_winner_service._from_protocols`)."""
+
+    number = _text(item.get("reg_num"))
+    source = _latest_contract_source(card)
+    supplier = _supplier(source.get("suppliersInfo") or source.get("supplierInfo") or source.get("suppliers")
+                         or source.get("supplier"))
+    if supplier is None:
+        return None
+    price_info = source.get("priceInfo") or {}
+    price = _decimal(price_info.get("price") if isinstance(price_info, dict) else None)
+    if price is None:
+        price = _decimal(source.get("price")) or _decimal(item.get("price"))
+    concluded = _date_only(source.get("signDate") or source.get("contractDate"))
+    template = _CONTRACT_CARD_44 if law == "44" else _CONTRACT_CARD_223
+    return {
+        "number": number,
+        "supplier": supplier[0],
+        "supplier_inn": supplier[1],
+        "price": float(price) if price is not None else None,
+        "concluded": concluded,
+        "url": template.format(number=number),
+        "law": law,
+        "status": "Действующая",
+    }
 
 
 def _utc_stamp(value: Any) -> str | None:
@@ -854,6 +968,11 @@ def card_44(
         card.tables["objects"] = objects
     card.tables["changes"] = _changes_44(docs, source, number, clarifications)
     card.tables["protocols"] = _protocols_44(docs, protocols)
+    files = _files_by_name(
+        (protocol_name_44(doc), protocol_files_44(doc, protocol_name_44(doc))) for doc in _protocol_docs_44(docs, protocols)
+    )
+    if files:
+        card.files["protocols"] = files
     if contracts is not None:
         card.tables["contracts"] = contracts_table(contracts, kind="Контракт", title="Сведения о контрактах", count_editions=False)
 
@@ -906,23 +1025,15 @@ def _protocols_44(docs: list[dict], protocols: Any) -> CardTable:
     из ответа `/protocols`, если он передан. Прежние редакции протокола — «Недействующая»."""
 
     table = CardTable(title="Протоколы", headers=["", *_DOC_HEADERS])
-    found: dict[str, dict] = {}
-    extra = protocols.get("docs") if isinstance(protocols, dict) and "docs" in protocols else protocols
-    for doc in [*docs, *_as_list(extra)]:
-        if not isinstance(doc, dict) or not _is_protocol_44(str(doc.get("doc_type") or "")):
-            continue
-        source = doc.get("source") or {}
-        key = f"{_text(source.get('id'))}|{_text(source.get('versionNumber'))}|{doc.get('doc_type')}"
-        found.setdefault(key, doc)
-    rows = sorted(found.values(), key=lambda d: str(d.get("published_at") or ""))
+    rows = _protocol_docs_44(docs, protocols)
     latest: dict[str, tuple] = {}
     for doc in rows:
-        name = _protocol_name_44(doc)
+        name = protocol_name_44(doc)
         latest[name] = max(latest.get(name, (0, "")), _version_44(doc))
     for doc in rows:
         source = doc.get("source") or {}
         common = source.get("commonInfo") or {}
-        name = _protocol_name_44(doc)
+        name = protocol_name_44(doc)
         table.rows.append([
             "",
             name,
@@ -934,7 +1045,33 @@ def _protocols_44(docs: list[dict], protocols: Any) -> CardTable:
     return table
 
 
-def _protocol_name_44(doc: dict) -> str:
+def _protocol_docs_44(docs: list[dict], protocols: Any) -> list[dict]:
+    """Протоколы закупки 44-ФЗ без повторов (каждая редакция — отдельно), по времени размещения."""
+
+    found: dict[str, dict] = {}
+    extra = protocols.get("docs") if isinstance(protocols, dict) and "docs" in protocols else protocols
+    for doc in [*docs, *_as_list(extra)]:
+        if not isinstance(doc, dict) or not _is_protocol_44(str(doc.get("doc_type") or "")):
+            continue
+        source = doc.get("source") or {}
+        key = f"{_text(source.get('id'))}|{_text(source.get('versionNumber'))}|{doc.get('doc_type')}"
+        found.setdefault(key, doc)
+    return sorted(found.values(), key=lambda d: str(d.get("published_at") or ""))
+
+
+def _files_by_name(items) -> dict[str, list[str]]:
+    """Название протокола (как в таблице «Протоколы») → ссылки на его файлы, всех редакций (16.12.2026,
+    раздел 199). По ним отслеживание узнаёт файл уже известного протокола и не сообщает о нём как о
+    новом протоколе второй раз (`tender_monitor_service._protocol_file_urls`)."""
+
+    out: dict[str, list[str]] = {}
+    for name, refs in items:
+        urls = out.setdefault(name, [])
+        urls.extend(ref.url for ref in refs if ref.url not in urls)
+    return {name: urls for name, urls in out.items() if urls}
+
+
+def protocol_name_44(doc: dict) -> str:
     source = doc.get("source") or {}
     number = _text((source.get("commonInfo") or {}).get("docNumber"))
     kind = protocol_kind_44(str(doc.get("doc_type") or ""))
@@ -948,7 +1085,10 @@ __all__ = [
     "card_223",
     "card_44",
     "latest_notice_44",
+    "protocol_name_44",
+    "contract_winner",
     "contracts_table",
+    "live_contracts",
     "local_stamp",
     "protocol_name",
     "zoned_stamp",

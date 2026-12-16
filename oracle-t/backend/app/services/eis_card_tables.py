@@ -204,3 +204,19 @@ def lots(payload: dict | None) -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+def file_owners(payload: dict | None, key: str) -> dict[str, str]:
+    """Ссылка на файл → название строки таблицы, к которой файл относится (16.12.2026, раздел
+    199). Есть только у карточки из открытых данных ЕИС (`payload["files"]`, сейчас — протоколы):
+    по ней отслеживание узнаёт, что новый файл — это файл протокола из таблицы «Протоколы»."""
+
+    files = ((payload or {}).get("files") or {}).get(key) or {}
+    if not isinstance(files, dict):
+        return {}
+    out: dict[str, str] = {}
+    for name, urls in files.items():
+        for url in urls if isinstance(urls, list) else []:
+            if isinstance(url, str) and url:
+                out.setdefault(url, _clean(name))
+    return out

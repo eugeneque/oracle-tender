@@ -44,6 +44,7 @@ def _payload(card: TenderCard) -> dict:
         "tables": {k: asdict(t) for k, t in card.tables.items()},
         "tab_urls": card.tab_urls,
         "source": card.source,
+        **({"files": card.files} if card.files else {}),
     }, ensure_ascii=False))
 
 

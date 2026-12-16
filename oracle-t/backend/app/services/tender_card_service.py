@@ -416,6 +416,9 @@ def sync_card(
         "tab_urls": card.tab_urls,
         "source": card.source,
     }
+    if card.files:
+        # Файлы протоколов (раздел 199) — для отслеживания, в интерфейсе не показываются.
+        payload["files"] = card.files
     _keep_generated(existing, payload)
 
     record = existing or TenderCard(tender_id=tender.id)
