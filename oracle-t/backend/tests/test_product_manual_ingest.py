@@ -67,7 +67,7 @@ def no_network(monkeypatch):
 
     monkeypatch.setattr(RobotsGate, "_load", lambda self, origin: None)
     monkeypatch.setattr(
-        ingest_module, "_download_text", lambda client, url: "Класс точности 1,0"
+        ingest_module, "_download_text", lambda client, url: ("Класс точности 1,0", None)
     )
 
 
@@ -170,7 +170,7 @@ def test_missing_robots_file_does_not_block_download(db_session, admin_user: Use
     monkeypatch.setattr(
         ingest_module.httpx, "get", lambda *args, **kwargs: _FakeResponse("", status_code=404)
     )
-    monkeypatch.setattr(ingest_module, "_download_text", lambda client, url: "текст")
+    monkeypatch.setattr(ingest_module, "_download_text", lambda client, url: ("текст", None))
 
     outcome = ingest_manuals(db_session, manufacturer, actor=admin_user, limit=5, use_ai=False)
 

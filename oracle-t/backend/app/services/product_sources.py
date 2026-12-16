@@ -134,7 +134,7 @@ def _fgis(db: Session, product: Product) -> DataSource:
             "fgis",
             label,
             STATE_OK,
-            f"Прочитано ИИ{version}: {_values(read)}. По рангу ниже сайта и руководства — "
+            f"Прочитано ИИ{version}: {_values_count(read)}. По рангу ниже сайта и руководства — "
             "заполняет только то, чего в них нет.",
             url,
             [SourceAction(ACTION_EXTRACT_FGIS, "Перечитать", ai=True)],
@@ -151,7 +151,7 @@ def _fgis(db: Session, product: Product) -> DataSource:
     )
 
 
-def _values(count: int) -> str:
+def _values_count(count: int) -> str:
     """«1 значение», «3 значения», «33 значения», «25 значений»."""
 
     tail = count % 100
@@ -175,7 +175,7 @@ def _manual(db: Session, product: Product, values: dict) -> DataSource:
             "manual",
             label,
             STATE_OK,
-            f"Прочитано ИИ: {_values(read)}."
+            f"Прочитано ИИ: {_values_count(read)}."
             + (" Это значения из прежней ссылки — новое руководство будет прочитано при обучении каталога." if relinked else ""),
             url,
             [SourceAction(ACTION_READ_MANUAL, "Перечитать", ai=True), upload] if url else [upload],

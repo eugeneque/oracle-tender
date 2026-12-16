@@ -122,7 +122,8 @@ def test_nartis_r1_card_shows_cabinet_dimensions(db_session):
         "в щитке, в вводно-распределительном устройстве (ВРУ), трансформаторной подстанции (ТП)",
     )
     field = _dimensions_row(db_session, product)
-    assert field.shown_value == "длина — 130 мм, ширина — 90 мм, глубина — 72 мм"
+    # С 16.12.2026 подписанные измерения показываются обычным значением «Ш×Д×В мм» (раздел 204).
+    assert field.shown_value == "90×130×72 мм"
     assert not field.vague
 
 

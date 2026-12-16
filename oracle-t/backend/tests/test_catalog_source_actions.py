@@ -186,7 +186,7 @@ def test_read_manual_reports_when_ai_did_not_answer(client, admin_token, monkeyp
 
     monkeypatch.setattr(characteristic_extraction, "read_characteristics", failed_read)
     monkeypatch.setattr(product_manual_ingest.RobotsGate, "allows", lambda self, url: True)
-    monkeypatch.setattr(product_manual_ingest, "_download_text", lambda client, url: "текст руководства")
+    monkeypatch.setattr(product_manual_ingest, "_download_text", lambda client, url: ("текст руководства", None))
     _, (product_id,) = _catalog(models=["ПРВ-351"], manual_url="https://example.invalid/open.pdf")
     resp = client.post(f"/products/{product_id}/read-manual", headers=_auth(admin_token))
     assert resp.status_code == 422

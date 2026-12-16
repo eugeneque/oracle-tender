@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0155_mir_function_counts`), докстринг миграции объясняет «зачем».
+  (последняя — `0156_heat_point_exclusions`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -113,6 +113,13 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Ссылка на закупку (16.12.2026): кнопка в шапке карточки `tender-detail/ShareTenderButton.tsx` + «с названием» в «⋯»,
   копирование с запасным путём для http (`utils/share.copyText`); ведёт на `/tenders/<id>` — `GET /tenders/{id}` без
   фильтров и профилей; вход возвращает по `/login?next=…` (`ProtectedRoute`, `safeNextPath`); раздел 202.
+- Замечания тендерного специалиста по каталогу и закупкам (16.12.2026): руководство прибора — по рангу
+  (`manual_documents.manual_rank`, «Руководство оператора»/конфигуратор/описание типа — не руководство, разовая уборка
+  `product_manual_ingest.repair_wrong_manual_links`), класс точности и габариты — обычными значениями
+  (`characteristic_values.shown_value`), включение по обозначению исполнения (`meter_kind.connection_from_designation`),
+  автозапись реестра после формы без правок — `registry_polling.is_auto_record`, матрица каталога — группы корпусов и
+  строка ВПУ (`ProductMatrix.tsx`), `?m=&p=` в адресе каталога; отбор «ё» = «е», исключения тепловых узлов/ИТП/посетителей
+  (миграция 0156), точные копии одной площадки в «Всех», эталон ТЗ с противоречием каталога — «частично»; раздел 204.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка
