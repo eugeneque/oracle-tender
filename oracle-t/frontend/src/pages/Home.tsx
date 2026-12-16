@@ -10,6 +10,7 @@ import { SegmentedControl } from "../components/ui/SegmentedControl";
 import { ONBOARDING, WHATS_NEW } from "../content/homeSlides";
 import { useAuth } from "../context/useAuth";
 import { canOpen, isTenderAdmin } from "../utils/access";
+import { plural } from "../utils/format";
 
 // Страница «Что нового?» (28.09.2026 заменила дашборд): нововведения мозаикой в духе итогов
 // Apple-кейноута и гайд для нового пользователя на том же месте. С того же дня первой
@@ -27,16 +28,38 @@ const TAB_KEY = "home.tab";
 // Каждый `id` из homeSlides должен встретиться здесь ровно одной прямоугольной областью.
 // С 24.10.2026 у нововведений центральной плитки нет: главное — Мира, большим блоком над
 // мозаикой (`MiraSpotlight`), поэтому её `id` в раскладке не встречается.
+// 16.12.2026 (итоги ноября и декабря): каждая плитка — в пределах одной строки, а плитки
+// разделов, открытых не всем (Аналитика, Пользователи, Обновление), — в своих строках: скрытая
+// плитка уступает место соседке по строке, строка без плиток убирается (`fitAreas`).
 const NEWS_AREAS = [
-  "meter-code-dictionary meter-code-dictionary meter-code-dictionary meter-code-dictionary",
-  "meter-device-catalog meter-device-catalog meter-device-catalog meter-device-catalog",
-  "tender-list tender-list sidebar palette",
-  "bitrix-deal bitrix-deal apps ai-models",
-  "positions verdicts matrix matrix",
-  "pp1875 qwen activity activity",
-  "catalog-sources catalog-sources deadline search",
-  "selection selection roseltorg sberbank",
+  "finished finished share-link roles",
+  "eis-docs eis-docs monitoring monitoring",
+  "bitrix-deal bitrix-deal matrix-positions price-vat",
+  "tenders-ui tenders-ui speed all-sources",
+  "search-inn search-inn catalog-matrix catalog-matrix",
+  "ai-checks wiki wiki wiki",
+  "meter-market meter-market market-preview market-preview",
+  "meter-code-dictionary meter-code-dictionary meter-device-catalog meter-device-catalog",
+  "users-activity users-activity system-update system-update",
 ];
+
+/** Раскладка под видимые плитки: место скрытой занимает соседка слева (или справа) в той же
+ *  строке, пустая строка убирается — без дыр в сетке. Плитка не выходит за свою строку, так что
+ *  область остаётся прямоугольной. */
+function fitAreas(areas: string[], visible: Set<string>): string[] {
+  return areas.flatMap((row) => {
+    const cells = row.split(" ");
+    if (!cells.some((id) => visible.has(id))) return [];
+    const filled = cells.map((id) => (visible.has(id) ? id : null));
+    for (let pass = 0; pass < cells.length; pass += 1) {
+      filled.forEach((id, n) => {
+        if (id) return;
+        filled[n] = filled[n - 1] ?? filled[n + 1] ?? null;
+      });
+    }
+    return [filled.join(" ")];
+  });
+}
 const SPOTLIGHT_ID = "mira";
 
 const GUIDE_AREAS = [
@@ -82,16 +105,18 @@ export function HomePage() {
     }
   };
 
-  // Плитки «для администратора» тендерному специалисту — только о разделах, которые ему открыты (раздел 203).
+  // Плитка о разделе, закрытом роли (Аналитика, Пользователи, Обновление, «Ответы»), не показывается
+  // (16.12.2026; раньше — только плитки «для администратора», раздел 203).
   const news = useMemo(
     () =>
       WHATS_NEW.filter(
-        (slide) => !slide.adminOnly || (isTenderAdmin(user) && (!slide.link || canOpen(user, slide.link.to))),
+        (slide) => (!slide.adminOnly || isTenderAdmin(user)) && (!slide.link || canOpen(user, slide.link.to)),
       ),
     [user],
   );
   const spotlight = news.find((slide) => slide.id === SPOTLIGHT_ID);
-  const tiles = news.filter((slide) => slide.id !== SPOTLIGHT_ID);
+  const tiles = useMemo(() => news.filter((slide) => slide.id !== SPOTLIGHT_ID), [news]);
+  const newsAreas = useMemo(() => fitAreas(NEWS_AREAS, new Set(tiles.map((slide) => slide.id))), [tiles]);
   const [welcome, ...guide] = ONBOARDING;
 
   const firstName = user?.full_name?.split(" ")[0];
@@ -103,7 +128,7 @@ export function HomePage() {
           <div>
             <div className="text-sm text-zinc-500">
               {tab === "news"
-                ? `Октябрь 2026 · ${news.length} нововведений`
+                ? `Ноябрь — декабрь 2026 · ${news.length} ${plural(news.length, "нововведение", "нововведения", "нововведений")}`
                 : firstName
                   ? `${firstName}, добро пожаловать в Sova`
                   : "Sova"}
@@ -130,7 +155,7 @@ export function HomePage() {
         ) : tab === "news" ? (
           <>
             {spotlight && <MiraSpotlight slide={spotlight} />}
-            <BentoRecap key="news" slides={tiles} areas={NEWS_AREAS} />
+            <BentoRecap key="news" slides={tiles} areas={newsAreas} />
           </>
         ) : (
           <BentoRecap
