@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 from loguru import logger
 from sqlalchemy import or_ as sa_or, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -44,6 +45,23 @@ MAX_DOCUMENT_BYTES = 50 * 1024 * 1024  # 50 МБ — защитный преде
 RECHECK_INTERVAL = timedelta(hours=6)
 # Начало текста ошибки скачивания — по нему недокачанный файл отличается от неразобранного.
 DOWNLOAD_ERROR_PREFIX = "Не удалось скачать"
+# Файл «скачивается» дольше этого — тот, кто его скачивал, не закончил (перезапуск сервера,
+# упавший процесс): сверка комплекта скачивает его заново (16.12.2026, раздел 198).
+PENDING_STALE = timedelta(minutes=15)
+# Повторная сверка с `force` (наблюдение за изменениями) не раньше: две одновременные сверки
+# одной закупки качали бы одни и те же новые файлы.
+FORCED_REFRESH_LEASE = timedelta(minutes=2)
+# Сколько разбор ждёт файлы, которые скачивает другой запрос (открытая карточка).
+PENDING_WAIT_SECONDS = 300.0
+PENDING_POLL_SECONDS = 2.0
+# Перечень файлов запрашивает один запрос: Госплан с двумя паузами по 48 с после 429 — около
+# двух минут. Отметка старше — запрос не дожил до конца, перечень можно запросить снова.
+LIST_LEASE = timedelta(minutes=3)
+# Сколько другое открытие карточки ждёт чужой перечень файлов (соединение между проверками
+# отдаётся в пул). Не дождались — «перечень ещё запрашивается», а не «документов нет».
+LIST_WAIT_SECONDS = 150.0
+LIST_POLL_SECONDS = 1.0
+LIST_IN_PROGRESS = "перечень файлов ещё запрашивается у площадки — откройте вкладку через минуту"
 
 
 class DocumentTooLargeError(ValueError):
@@ -144,39 +162,98 @@ def is_html_stub(content: bytes, file_type: str | None) -> bool:
     return False
 
 
-def _process_document(doc: TenderDocument, tender_dir: Path, attempts: int | None = None) -> None:
+def _release(db: Session) -> None:
+    """Завершает транзакцию и возвращает соединение в пул, не сбрасывая загруженные объекты.
+
+    Скачивание файлов и запросы к площадкам идут минутами (повторы, 429 Госплана, медленный
+    zakupki.gov.ru). Раньше всё это шло внутри открытой транзакции, где уже была вставлена
+    строка документа: соседний запрос за той же закупкой ждал блокировку уникального ключа,
+    каждый такой запрос держал соединение, пул (5 + 10) кончался — и вставал весь API, вплоть
+    до `/health` (16.12.2026, раздел 198). Теперь перед сетью транзакция закрывается.
+    `expire_on_commit` выключается на этот коммит, чтобы чтение уже загруженных полей не
+    открывало новую транзакцию посреди скачивания."""
+
+    previous = db.expire_on_commit
+    db.expire_on_commit = False
     try:
-        content = _download_bytes(doc.source_url, attempts) if attempts else _download_bytes(doc.source_url)
+        db.commit()
+    finally:
+        db.expire_on_commit = previous
+
+
+def _fetch_document(
+    url: str,
+    file_name: str,
+    file_type: str | None,
+    target: Path,
+    attempts: int | None = None,
+) -> dict:
+    """Скачивает файл, сохраняет на диск и извлекает текст — без базы данных. Возвращает
+    значения полей документа; записывает их `_apply` в короткой транзакции.
+
+    `target` — путь без расширения (`<папка закупки>/<id документа>`)."""
+
+    try:
+        content = _download_bytes(url, attempts) if attempts else _download_bytes(url)
     except Exception as exc:  # noqa: BLE001 - ошибка одного документа не должна прервать остальные
-        doc.parse_status = ParseStatus.ERROR.value
-        doc.parse_error = f"{DOWNLOAD_ERROR_PREFIX}: {exc}"
-        return
-    doc.parse_error = None
-    if is_html_stub(content, doc.file_type or _guess_extension(doc.file_name, doc.source_url)):
-        doc.parse_status = ParseStatus.ERROR.value
-        doc.parse_error = LOGIN_PAGE_ERROR
-        return
+        return {"parse_status": ParseStatus.ERROR.value, "parse_error": f"{DOWNLOAD_ERROR_PREFIX}: {exc}"}
+    if is_html_stub(content, file_type or _guess_extension(file_name, url)):
+        return {"parse_status": ParseStatus.ERROR.value, "parse_error": LOGIN_PAGE_ERROR}
 
     # Тип определяем по имени/ссылке, а если там ничего не сказано — по содержимому файла:
     # часть площадок отдаёт документ по ссылке вида `/file/get/id/12345`, без расширения,
     # и такой документ раньше сохранялся безымянным и оставался без текста.
-    doc.file_type = (
-        doc.file_type
-        or _guess_extension(doc.file_name, doc.source_url)
-        or sniff_extension(content)
-    )
-    file_path = tender_dir / f"{doc.id}{doc.file_type or ''}"
+    file_type = file_type or _guess_extension(file_name, url) or sniff_extension(content)
+    file_path = target.with_name(f"{target.name}{file_type or ''}")
     file_path.write_bytes(content)
-    doc.storage_path = str(file_path.relative_to(get_storage_root()))
-    doc.downloaded_at = datetime.now(timezone.utc)
-
+    fields: dict = {
+        "parse_error": None,
+        "file_type": file_type,
+        "storage_path": str(file_path.relative_to(get_storage_root())),
+        "downloaded_at": datetime.now(timezone.utc),
+    }
     try:
-        doc.extracted_text = extract_text(doc.file_type, content)
-        doc.parse_status = ParseStatus.SUCCESS.value
-        doc.extraction_version = EXTRACTION_VERSION
+        fields["extracted_text"] = extract_text(file_type, content)
+        fields["parse_status"] = ParseStatus.SUCCESS.value
+        fields["extraction_version"] = EXTRACTION_VERSION
     except Exception as exc:  # noqa: BLE001 - файл уже скачан и сохранён, ошибка — только в разборе текста
-        doc.parse_status = ParseStatus.ERROR.value
-        doc.parse_error = f"Файл скачан, но текст не извлечён: {exc}"
+        fields["parse_status"] = ParseStatus.ERROR.value
+        fields["parse_error"] = f"Файл скачан, но текст не извлечён: {exc}"
+    return fields
+
+
+def _apply(doc: TenderDocument, fields: dict) -> None:
+    for name, value in fields.items():
+        setattr(doc, name, value)
+
+
+def _process_document(doc: TenderDocument, tender_dir: Path, attempts: int | None = None) -> None:
+    """Скачать и разобрать один документ «на месте» — для вызовов, которым не нужна
+    короткая транзакция (документ ещё не виден другим запросам)."""
+
+    _apply(doc, _fetch_document(doc.source_url, doc.file_name, doc.file_type, tender_dir / str(doc.id), attempts))
+
+
+def _download_claimed(
+    db: Session, tender_dir: Path, claimed: list[tuple], attempts: int | None = None
+) -> int:
+    """Скачивает документы, строки которых уже сохранены и закоммичены (`claimed`: id, ссылка,
+    имя, тип). Сеть и разбор — вне транзакции, запись итога — короткой транзакцией на каждый
+    файл: открытая карточка видит готовые файлы по мере скачивания. Возвращает число ошибок."""
+
+    errors = 0
+    for index, (doc_id, url, file_name, file_type) in enumerate(claimed):
+        if index:
+            time.sleep(DELAY_BETWEEN_DOCUMENTS_SECONDS)
+        fields = _fetch_document(url, file_name, file_type, tender_dir / str(doc_id), attempts)
+        doc = db.get(TenderDocument, doc_id)
+        if doc is None:
+            continue  # документ удалили, пока он скачивался
+        _apply(doc, fields)
+        _release(db)
+        if fields["parse_status"] == ParseStatus.ERROR.value:
+            errors += 1
+    return errors
 
 
 def reextract_stale_documents(db: Session, tender: Tender) -> int:
@@ -327,8 +404,42 @@ def sync_tender_documents(db: Session, tender: Tender) -> list[TenderDocument]:
     return documents
 
 
+def _pending(doc: TenderDocument) -> bool:
+    """Файл сейчас скачивает другой запрос (строка есть, итога ещё нет)."""
+
+    return doc.parse_status == ParseStatus.PENDING.value and not doc.storage_path and not _stale(doc)
+
+
+def _stale(doc: TenderDocument) -> bool:
+    created = doc.created_at
+    return created is not None and datetime.now(timezone.utc) - created > PENDING_STALE
+
+
+def wait_for_downloads(
+    db: Session, tender_id: uuid.UUID, timeout: float = PENDING_WAIT_SECONDS
+) -> list[TenderDocument]:
+    """Ждёт файлы, которые скачивает другой запрос (раздел 198): разбор не должен идти по
+    комплекту, у которого половина файлов ещё «скачивается». Между проверками соединение
+    отдаётся в пул. Не дождались — возвращает как есть."""
+
+    deadline = time.monotonic() + timeout
+    while True:
+        documents = list(
+            db.scalars(
+                select(TenderDocument)
+                .where(TenderDocument.tender_id == tender_id)
+                .order_by(TenderDocument.created_at)
+                .execution_options(populate_existing=True)
+            )
+        )
+        _release(db)
+        if not any(_pending(doc) for doc in documents) or time.monotonic() >= deadline:
+            return documents
+        time.sleep(PENDING_POLL_SECONDS)
+
+
 def sync_tender_documents_with_status(
-    db: Session, tender: Tender
+    db: Session, tender: Tender, *, wait: bool = False, defer=None
 ) -> tuple[list[TenderDocument], str | None]:
     """То же, что `sync_tender_documents`, но вторым значением — почему перечня документов
     нет, если его не удалось получить с площадки (или из ЕИС как запасного источника).
@@ -337,13 +448,25 @@ def sync_tender_documents_with_status(
     одинаково, а означают разное: в первом случае документов у закупки нет, во втором они
     есть, но zakupki.gov.ru не ответил (так бывает с иностранных адресов, из-под VPN).
     Анализ документов обязан различать эти случаи в отчёте — иначе человек читает
-    «требований не найдено» и идёт искать в закупке ТЗ, которого система не видела."""
+    «требований не найдено» и идёт искать в закупке ТЗ, которого система не видела.
+
+    `defer` (эндпоинт карточки — `BackgroundTasks.add_task`): файлы скачиваются после ответа, а
+    карточка сразу получает строки «скачивается» (раздел 198)."""
 
     existing = list_tender_documents(db, tender.id)
     existing = _drop_login_stubs(db, existing)
     if existing:
+        # `wait` — разбор и выгрузки: им нужен готовый комплект. Карточка не ждёт: файлы
+        # «скачиваются» и показываются, когда готовы (раздел 198).
+        if wait and any(_pending(doc) for doc in existing):
+            return wait_for_downloads(db, tender.id), None
         return existing, None
 
+    # Перечень файлов — запросы к площадке и ЕИС, до минуты с повторами: его запрашивает один
+    # запрос, без открытой транзакции (раздел 198). Связь с площадкой загружается до коммита.
+    _ = tender.source
+    if not _claim_listing(db, tender):
+        return _wait_for_listing(db, tender.id, wait=wait)
     try:
         doc_refs = list_document_refs(tender)
     except Exception as exc:  # noqa: BLE001 - изоляция сбоя одного тендера от остальных (раздел 5.1, 5.9 ТЗ)
@@ -361,7 +484,30 @@ def sync_tender_documents_with_status(
         db.commit()
         return [], reason
 
-    results, errors = _store_new_documents(db, tender, doc_refs, set())
+    claimed, taken = _claim_documents(db, tender, doc_refs, set())
+    if defer is not None and claimed:
+        # Карточка не ждёт скачивания (раньше человек смотрел на заглушку до десяти минут, если
+        # ссылка площадки не отвечала): строки «скачивается» — сразу, файлы — после ответа.
+        defer(finish_download_in_background, tender.id, claimed, taken)
+        return [doc for doc_id in _ids(claimed, taken) if (doc := db.get(TenderDocument, doc_id))], None
+    results, _ = _finish_download(db, tender, claimed, taken)
+    return results, None
+
+
+def _ids(claimed: list[tuple], taken: list[uuid.UUID]) -> list[uuid.UUID]:
+    return [item[0] for item in claimed] + list(taken)
+
+
+def _finish_download(
+    db: Session, tender: Tender, claimed: list[tuple], taken: list[uuid.UUID]
+) -> tuple[list[TenderDocument], int]:
+    """Скачивает занятые первым открытием файлы, при закрытых входом — берёт комплект из ЕИС,
+    отмечает сверку и пишет журнал."""
+
+    tender_dir = get_storage_root() / str(tender.id)
+    tender_dir.mkdir(parents=True, exist_ok=True)
+    errors = _download_claimed(db, tender_dir, claimed)
+    results = [doc for doc_id in _ids(claimed, taken) if (doc := db.get(TenderDocument, doc_id))]
     results += _eis_instead_of_gated(db, tender, results)
     _mark_checked(db, tender, None)
     log_action(
@@ -375,7 +521,82 @@ def sync_tender_documents_with_status(
     db.commit()
     for doc in results:
         db.refresh(doc)
-    return results, None
+    return results, errors
+
+
+def finish_download_in_background(
+    tender_id: uuid.UUID, claimed: list[tuple], taken: list[uuid.UUID]
+) -> None:
+    """Скачивание после ответа на открытие карточки (раздел 198): карточка уже показала файлы
+    «скачивается» и перечитывает список, пока они не будут готовы."""
+
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        tender = db.get(Tender, tender_id)
+        if tender is None:
+            return
+        try:
+            _finish_download(db, tender, claimed, taken)
+        except Exception as exc:  # noqa: BLE001 - фоновое скачивание не должно шуметь
+            db.rollback()
+            # Строки останутся «скачивается»; через `PENDING_STALE` их докачает сверка.
+            logger.warning(f"Скачивание документов закупки {tender_id} не удалось: {exc}")
+
+
+def _claim_listing(db: Session, tender: Tender) -> bool:
+    """Занимает запрос перечня файлов закупки (раздел 198) одним условным запросом: можно, если
+    никто не запрашивает или отметка устарела (`LIST_LEASE`)."""
+
+    now = datetime.now(timezone.utc)
+    statement = (
+        pg_insert(TenderDocumentCheck)
+        .values(tender_id=tender.id, checked_at=now, listing_since=now)
+        .on_conflict_do_update(
+            index_elements=[TenderDocumentCheck.tender_id],
+            # `checked_at` — тоже: сверка (раздел 194) не должна тут же запросить перечень второй раз.
+            set_={"listing_since": now, "checked_at": now},
+            where=sa_or(
+                TenderDocumentCheck.listing_since.is_(None),
+                TenderDocumentCheck.listing_since < now - LIST_LEASE,
+            ),
+        )
+        .returning(TenderDocumentCheck.tender_id)
+    )
+    claimed = db.execute(statement).first() is not None
+    _release(db)
+    return claimed
+
+
+def _wait_for_listing(
+    db: Session, tender_id: uuid.UUID, *, wait: bool, timeout: float | None = None
+) -> tuple[list[TenderDocument], str | None]:
+    """Перечень файлов этой закупки запрашивает другой запрос — ждём его итога, не обращаясь к
+    площадке сами. Соединение между проверками отдаётся в пул."""
+
+    deadline = time.monotonic() + (LIST_WAIT_SECONDS if timeout is None else timeout)
+    while True:
+        documents = list(
+            db.scalars(
+                select(TenderDocument)
+                .where(TenderDocument.tender_id == tender_id)
+                .order_by(TenderDocument.created_at)
+                .execution_options(populate_existing=True)
+            )
+        )
+        check = db.scalar(
+            select(TenderDocumentCheck)
+            .where(TenderDocumentCheck.tender_id == tender_id)
+            .execution_options(populate_existing=True)
+        )
+        _release(db)
+        if documents:
+            return (wait_for_downloads(db, tender_id) if wait else documents), None
+        if check is None or check.listing_since is None:
+            return [], check.error if check is not None else None
+        if time.monotonic() >= deadline:
+            return [], LIST_IN_PROGRESS
+        time.sleep(LIST_POLL_SECONDS)
 
 
 # Адаптеры, у которых перечень файлов и так берётся из ЕИС по номеру: второй заход в ЕИС за
@@ -449,12 +670,14 @@ def _eis_instead_of_gated(
     number = eis_number_of(tender.external_id, tender.registry_number, tender.source_url)
     if number is None:
         return []
+    known = {doc.source_url for doc in documents}
+    _release(db)
     try:
         refs = fetch_eis_documents(number)
     except Exception as exc:  # noqa: BLE001 - остаются файлы площадки с их причиной
         logger.warning(f"Файлы закупки {number} закрыты на площадке, а из ЕИС не получены: {exc}")
         return []
-    added, _ = _store_new_documents(db, tender, refs, {doc.source_url for doc in documents})
+    added, _ = _store_new_documents(db, tender, refs, known)
     return added
 
 
@@ -473,13 +696,28 @@ def _store_new_documents(
     db: Session, tender: Tender, doc_refs: list[DocumentRef], known_urls: set[str]
 ) -> tuple[list[TenderDocument], int]:
     """Сохраняет и скачивает файлы, которых у закупки ещё нет. Возвращает новые документы и
-    число тех из них, что не скачались или не разобрались."""
+    число тех из них, что не скачались или не разобрались.
 
+    Сначала строки документов «скачивается» вставляются и коммитятся — короткой транзакцией,
+    потом файлы качаются без транзакции (раздел 198). Другой запрос за той же закупкой (вторая
+    вкладка, второй человек, разбор) видит эти строки сразу и не ждёт блокировку; файл качает
+    только тот, кто вставил его строку."""
+
+    claimed, taken = _claim_documents(db, tender, doc_refs, known_urls)
     tender_dir = get_storage_root() / str(tender.id)
     tender_dir.mkdir(parents=True, exist_ok=True)
+    errors = _download_claimed(db, tender_dir, claimed)
+    return [doc for doc_id in _ids(claimed, taken) if (doc := db.get(TenderDocument, doc_id))], errors
 
-    results: list[TenderDocument] = []
-    errors = 0
+
+def _claim_documents(
+    db: Session, tender: Tender, doc_refs: list[DocumentRef], known_urls: set[str]
+) -> tuple[list[tuple], list[uuid.UUID]]:
+    """Вставляет строки «скачивается» для новых файлов и коммитит их. Возвращает занятые этим
+    запросом (id, ссылка, имя, тип) и id строк, которые успел вставить соседний запрос."""
+
+    claimed: list[tuple] = []
+    taken: list[uuid.UUID] = []
     seen_urls = set(known_urls)
     for ref in doc_refs:
         if ref.url in seen_urls:
@@ -492,44 +730,68 @@ def _store_new_documents(
             file_type=_guess_extension(ref.file_name, ref.url),
             source_url=ref.url,
             document_class=classify_document(ref.file_name),
+            parse_status=ParseStatus.PENDING.value,
         )
         try:
-            # Savepoint, а не обычный flush: конкурентный запрос за той же карточкой тендера
-            # (двойной вызов эффекта в React StrictMode при разработке, два пользователя открыли
-            # одну карточку одновременно и т.п.) мог успеть создать документ с этим же URL первым
-            # — без savepoint конфликт уникального ограничения испортил бы всю транзакцию целиком,
-            # а не только эту одну вставку.
+            # Savepoint: строку с этой ссылкой мог успеть вставить соседний запрос — конфликт
+            # уникального ключа портит только эту вставку, а не всю транзакцию.
             with db.begin_nested():
                 db.add(doc)
                 db.flush()
         except IntegrityError:
-            existing_doc = db.scalar(
-                select(TenderDocument).where(
+            existing_id = db.scalar(
+                select(TenderDocument.id).where(
                     TenderDocument.tender_id == tender.id, TenderDocument.source_url == ref.url
                 )
             )
-            if existing_doc and ref.url not in known_urls:
-                results.append(existing_doc)
+            if existing_id and ref.url not in known_urls:
+                taken.append(existing_id)
             continue
+        claimed.append((doc.id, ref.url, ref.file_name, doc.file_type))
+    _release(db)
+    return claimed, taken
 
-        if results:
-            time.sleep(DELAY_BETWEEN_DOCUMENTS_SECONDS)
 
-        _process_document(doc, tender_dir)
-        if doc.parse_status == ParseStatus.ERROR.value:
-            errors += 1
-        results.append(doc)
-    return results, errors
+def _claim_refresh(db: Session, tender: Tender, *, force: bool) -> bool:
+    """Занимает сверку комплекта закупки (раздел 198): отметка времени сверки ставится до
+    обращения к площадке, одним условным запросом. Открытия карточки подряд, фоновая сверка и
+    разбор больше не сверяют одну закупку одновременно — второй видит отметку и выходит."""
+
+    now = datetime.now(timezone.utc)
+    window = FORCED_REFRESH_LEASE if force else RECHECK_INTERVAL
+    statement = (
+        pg_insert(TenderDocumentCheck)
+        .values(tender_id=tender.id, checked_at=now)
+        .on_conflict_do_update(
+            index_elements=[TenderDocumentCheck.tender_id],
+            set_={"checked_at": now},
+            where=TenderDocumentCheck.checked_at < now - window,
+        )
+        .returning(TenderDocumentCheck.tender_id)
+    )
+    claimed = db.execute(statement).first() is not None
+    _release(db)
+    return claimed
 
 
 def _mark_checked(db: Session, tender: Tender, error: str | None) -> None:
+    """Итог сверки. Upsert, а не «прочитать и вставить»: два первых открытия одной закупки
+    вставляли строку одновременно, и второе падало на первичном ключе (раздел 198). Снимает
+    отметку «перечень запрашивается»."""
+
+    now = datetime.now(timezone.utc)
+    error = error[:2000] if error else None
+    db.execute(
+        pg_insert(TenderDocumentCheck)
+        .values(tender_id=tender.id, checked_at=now, error=error, listing_since=None)
+        .on_conflict_do_update(
+            index_elements=[TenderDocumentCheck.tender_id],
+            set_={"checked_at": now, "error": error, "listing_since": None},
+        )
+    )
     check = db.get(TenderDocumentCheck, tender.id)
-    if check is None:
-        check = TenderDocumentCheck(tender_id=tender.id, checked_at=datetime.now(timezone.utc))
-        db.add(check)
-    check.checked_at = datetime.now(timezone.utc)
-    check.error = error[:2000] if error else None
-    db.flush()
+    if check is not None:
+        db.refresh(check)
 
 
 def last_check(db: Session, tender: Tender) -> TenderDocumentCheck | None:
@@ -552,10 +814,13 @@ def needs_recheck(db: Session, tender: Tender, documents: list[TenderDocument]) 
 
 
 def _download_failed(doc: TenderDocument) -> bool:
-    return (
-        doc.parse_status == ParseStatus.ERROR.value
-        and not doc.storage_path
-        and (doc.parse_error or "").startswith(DOWNLOAD_ERROR_PREFIX)
+    if doc.storage_path:
+        return False
+    if doc.parse_status == ParseStatus.PENDING.value:
+        # «Скачивается» дольше `PENDING_STALE` — скачивание оборвалось вместе с процессом.
+        return _stale(doc)
+    return doc.parse_status == ParseStatus.ERROR.value and (doc.parse_error or "").startswith(
+        DOWNLOAD_ERROR_PREFIX
     )
 
 
@@ -572,16 +837,18 @@ def refresh_tender_documents(db: Session, tender: Tender, *, force: bool = False
         return error
     if not force and not needs_recheck(db, tender, existing):
         return None
+    failed = [(doc.id, doc.source_url, doc.file_name, doc.file_type) for doc in existing if _download_failed(doc)]
+    known_urls = {doc.source_url for doc in existing}
+    _ = tender.source
+    if not _claim_refresh(db, tender, force=force):
+        return None  # закупку уже сверяет другой запрос
 
     tender_dir = get_storage_root() / str(tender.id)
     tender_dir.mkdir(parents=True, exist_ok=True)
-    retried = 0
-    for doc in existing:
-        if _download_failed(doc):
-            # Одна-две попытки, а не пять: файл уже не скачался однажды, и сверка не должна
-            # висеть минутами на одном мёртвом адресе.
-            _process_document(doc, tender_dir, attempts=2)
-            retried += 1
+    # Одна-две попытки, а не пять: файл уже не скачался однажды, и сверка не должна висеть
+    # минутами на одном мёртвом адресе.
+    _download_claimed(db, tender_dir, failed, attempts=2)
+    retried = len(failed)
 
     error: str | None = None
     added: list[TenderDocument] = []
@@ -591,8 +858,9 @@ def refresh_tender_documents(db: Session, tender: Tender, *, force: bool = False
         error = _failure_text(exc)
         refs = []
     if refs:
-        added, _ = _store_new_documents(db, tender, refs, {doc.source_url for doc in existing})
-    added += _eis_instead_of_gated(db, tender, existing + added)
+        added, _ = _store_new_documents(db, tender, refs, known_urls)
+    existing = list_tender_documents(db, tender.id)
+    added += _eis_instead_of_gated(db, tender, existing)
 
     _mark_checked(db, tender, error)
     if added or retried:

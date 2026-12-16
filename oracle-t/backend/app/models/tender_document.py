@@ -114,3 +114,6 @@ class TenderDocumentCheck(Base):
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Причина, по которой перечень файлов не получен при последней сверке; NULL — получен.
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Перечень файлов сейчас запрашивает один запрос (16.12.2026, раздел 198): остальные
+    # открытия карточки ждут его итога, а не идут к площадке сами. NULL — никто не запрашивает.
+    listing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

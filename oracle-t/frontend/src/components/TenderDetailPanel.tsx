@@ -103,6 +103,8 @@ type TabKey =
   | "history"
   | "info";
 
+// Как часто перечитывать документы, пока часть файлов ещё скачивается (раздел 198).
+const DOCS_POLL_MS = 4000;
 // Просмотр засчитывается, когда карточка открыта 20 секунд (раздел 197): пролистывание списка
 // стрелками открывает карточки на мгновение, и такой счётчик ничего бы не значил.
 const VIEW_AFTER_MS = 20_000;
@@ -190,10 +192,18 @@ function DocumentRow({
             <AlertTriangle size={13} className="shrink-0 text-amber-400" />
           </span>
         )}
+        {/* Файл качает другой запрос (вторая вкладка, коллега, разбор) — раздел 198: карточка
+            не ждёт его, а показывает и перечитывает список, пока файл не готов. */}
+        {document.parse_status === "pending" && !document.has_text && (
+          <span className="flex shrink-0 items-center gap-1 text-[11px] text-zinc-500">
+            <Loader2 size={12} className="animate-spin" />
+            Скачивается…
+          </span>
+        )}
       </div>
       <button
         onClick={onDownload}
-        disabled={isDownloading}
+        disabled={isDownloading || document.parse_status === "pending"}
         className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
       >
         <Download size={13} />
@@ -394,19 +404,28 @@ export function TenderDetailPanel({
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setDocsError(null);
-    api
-      .get<TenderDocument[]>(`/tenders/${tender.id}/documents`)
-      .then((docs) => {
-        if (!cancelled) setDocuments(docs);
-      })
-      .catch((err) => {
-        if (!cancelled) {
+    const load = () =>
+      api
+        .get<TenderDocument[]>(`/tenders/${tender.id}/documents`)
+        .then((docs) => {
+          if (cancelled) return;
+          setDocsError(null);
+          setDocuments(docs);
+          // Файлы ещё скачиваются (раздел 198) — перечитать, пока не будут готовы.
+          if (docs.some((doc) => doc.parse_status === "pending")) timer = setTimeout(load, DOCS_POLL_MS);
+        })
+        .catch((err) => {
+          if (cancelled) return;
           setDocsError(err instanceof ApiError ? err.message : "Не удалось загрузить документы");
-        }
-      });
+          // 503 — перечень файлов сейчас запрашивает другой запрос: спросить ещё раз самим.
+          if (err instanceof ApiError && err.status === 503) timer = setTimeout(load, DOCS_POLL_MS);
+        });
+    void load();
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [tender.id]);
 

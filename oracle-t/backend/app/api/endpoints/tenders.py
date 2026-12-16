@@ -89,6 +89,7 @@ from app.services.manual_request_service import (
     create_manual_request,
 )
 from app.services.document_service import (
+    LIST_IN_PROGRESS,
     get_storage_root,
     needs_recheck,
     refresh_in_background,
@@ -571,7 +572,14 @@ def get_tender_documents(
     появятся при следующем открытии."""
 
     tender = _get_subject_or_404(db, tender_id)
-    documents, error = sync_tender_documents_with_status(db, tender)
+    # Файлы качаются после ответа (раздел 198): карточка сразу видит строки «скачивается» и
+    # перечитывает список, а не держит человека на заглушке, пока площадка отвечает.
+    documents, error = sync_tender_documents_with_status(db, tender, defer=background.add_task)
+    if not documents and error == LIST_IN_PROGRESS:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Перечень файлов закупки ещё запрашивается у площадки — откройте вкладку через минуту.",
+        )
     if not documents and error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

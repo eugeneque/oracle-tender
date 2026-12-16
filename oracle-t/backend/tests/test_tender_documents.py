@@ -132,6 +132,12 @@ def test_get_tender_documents_downloads_and_extracts(client, admin_token, monkey
         f"/tenders/{tender_id}/documents", headers=_auth_headers(admin_token)
     )
     assert response.status_code == 200, response.text
+    # Первый ответ — строки «скачивается»: файлы качаются после ответа (раздел 198), карточка
+    # перечитывает список. Следующий запрос видит скачанное.
+    assert {d["parse_status"] for d in response.json()} == {"pending"}
+    response = client.get(
+        f"/tenders/{tender_id}/documents", headers=_auth_headers(admin_token)
+    )
     docs = response.json()
     assert len(docs) == 2
     names = {d["file_name"] for d in docs}
@@ -166,6 +172,8 @@ def test_broken_archive_is_reported_not_silently_empty(client, admin_token, monk
     finally:
         db.close()
 
+    # Первый запрос отдаёт строки «скачивается» и качает после ответа (раздел 198).
+    client.get(f"/tenders/{tender_id}/documents", headers=_auth_headers(admin_token))
     docs = client.get(
         f"/tenders/{tender_id}/documents", headers=_auth_headers(admin_token)
     ).json()
