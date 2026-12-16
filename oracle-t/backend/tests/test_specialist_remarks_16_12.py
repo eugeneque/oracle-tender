@@ -228,3 +228,111 @@ def test_exact_copy_on_same_platform_is_one_card():
         db.query(Source).filter(Source.key == f"stub_tp_{marker}").delete()
         db.commit()
         db.close()
+
+
+# --- Габариты НАРТИС-И100-W113 со значением с боевого сервера (диагностика 16.12.2026) -------
+
+NARTIS_I100_DIMENSIONS = (
+    "длина: 225 мм (W111), 150 мм (W112), 130 мм (W113), 205 мм (SP1*), 110 мм (W115); "
+    "ширина: 132 мм (W111), 105 мм (W112), 90 мм (W113), 162 мм (SP1*), 89 мм (W115); "
+    "глубина: 75 мм (W111), 62 мм (W112), 72 мм (W113), 97 мм (SP1*), 63 мм (W115)"
+)
+
+
+def test_nartis_w113_card_shows_own_housing_from_server_value(db_session, monkeypatch):
+    import app.adapters.astra_compatible as astra
+    from app.services import meter_parameter_card
+
+    monkeypatch.setattr(astra, "load_catalog", lambda *args, **kwargs: None)
+    maker = Manufacturer(legal_name=f"ООО «Нартис {uuid.uuid4().hex[:6]}»", brand_name="Нартис-тест")
+    db_session.add(maker)
+    db_session.flush()
+    # Неразрывный дефис «‑» после НАРТИС — как в названии на сервере.
+    product = Product(
+        manufacturer_id=maker.id,
+        model_name="Счётчик электрической энергии однофазный интеллектуальный НАРТИС‑И100-W113",
+        model_code="НАРТИС‑И100-W113",
+        data_source="manufacturer_site",
+    )
+    db_session.add(product)
+    db_session.flush()
+    db_session.add(
+        ProductCharacteristic(
+            product_id=product.id, group_name=meter_parameter_card._GROUP_OF_FIELD["Габаритные размеры"],
+            field_name="Габаритные размеры", value=NARTIS_I100_DIMENSIONS, source="user_manual",
+        )
+    )
+    db_session.flush()
+
+    assert "162×205×97 мм (SP1*)" in characteristic_values.normalise_dimensions(NARTIS_I100_DIMENSIONS)
+    rows = meter_parameter_card.product_parameters(db_session, product)
+    field = next(row for row in rows if row.no == 3).fields[0]
+    assert field.shown_value == "90×130×72 мм"
+    assert not field.vague
+
+
+# --- ГИСП: марка строчными и организация заглавными (диагностика 16.12.2026) -----------------
+
+
+def test_gisp_row_found_when_brand_is_written_in_lowercase(db_session):
+    """НАРТИС-И100-W113: в выгрузке ГИСП три строки «НАРТИС-И100-W113-2 … ЗАВОД НАРТИС», а в
+    карточке — «по обозначению модель не найдена». Марка «Нартис» в справочнике строчными,
+    `_fold` менял похожие буквы до верхнего регистра — «т» оставалась кириллицей, «Т» в
+    выгрузке становилась латиницей, и проверка «запись этого производителя» отбрасывала строку."""
+
+    from app.adapters.admission_registries import RegistryRow
+    from app.services import registry_polling
+
+    assert registry_polling._fold("Завод Нартис") == registry_polling._fold("ЗАВОД НАРТИС")
+
+    tag = uuid.uuid4().hex[:4].upper()
+    brand = f"Тестис{tag}"
+    maker = Manufacturer(legal_name=f"ООО «Завод {brand}»", brand_name=brand)
+    db_session.add(maker)
+    db_session.flush()
+    code = f"ТЕСТИС{tag}‑И100-W113"  # неразрывный дефис — как у НАРТИС в каталоге
+    product = Product(manufacturer_id=maker.id, model_name=f"Счётчик {code}", model_code=code)
+    db_session.add(product)
+    db_session.flush()
+
+    organization = f'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "ЗАВОД ТЕСТИС{tag}"'
+    raw = f"Счётчик электроэнергии однофазный ТЕСТИС{tag}-И100-W113-2 {organization}"
+    row = RegistryRow(
+        record_number="1", product_name=raw.split(" ОБЩЕСТВО")[0], organization=organization, okpd2="26.51.63.130",
+        issued_at=None, valid_to=None, raw=raw, url="https://gisp.test/1", details="", score=115.0,
+    )
+    prepared = [(row, registry_polling._fold(row.raw), registry_polling._fold(row.organization))]
+    keys = next(k for k in registry_polling._product_keys(db_session) if k.product.id == product.id)
+    assert registry_polling._best_row(keys, prepared) is row
+
+
+# --- КПЗ M2M-3: «Номинальный ток: 10; 80; 100; 120 А» из описания типа (диагностика 16.12.2026) ----
+
+
+def test_maximum_currents_are_not_nominal_current(db_session):
+    from app.services import compliance_service
+
+    norm = characteristic_values.normalise_value
+    assert norm("Номинальный ток", "10; 80; 100; 120 А") is None
+    assert norm("Номинальный ток", "5(100) А") == "5(100) А"
+    assert norm("Номинальный ток", "5 А") == "5 А"
+    assert norm("Максимальный ток", "80; 100; 120 А") == "80; 100; 120 А"
+
+    maker = Manufacturer(legal_name=f"ООО «КПЗ {uuid.uuid4().hex[:6]}»", brand_name=f"КПЗ{uuid.uuid4().hex[:4]}")
+    db_session.add(maker)
+    db_session.flush()
+    product = Product(manufacturer_id=maker.id, model_name="Счетчик M2M-3", model_code="M2M-3", data_source="fgis")
+    db_session.add(product)
+    db_session.flush()
+    for field_name, value in (("Номинальный ток", "10; 80; 100; 120 А"), ("Максимальный ток", "80; 100; 120 А")):
+        db_session.add(
+            ProductCharacteristic(
+                product_id=product.id, group_name="Электрические характеристики", field_name=field_name,
+                value=value, source="fgis_description_type",
+            )
+        )
+    db_session.flush()
+    models = compliance_service.catalog_models(db_session, maker)
+    values = next(model.values for model in models if "M2M-3" in model.name)
+    assert "Номинальный ток" not in values
+    assert values.get("Максимальный ток") == "80; 100; 120 А"
