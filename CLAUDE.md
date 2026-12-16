@@ -119,7 +119,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   (`characteristic_values.shown_value`), включение по обозначению исполнения (`meter_kind.connection_from_designation`),
   автозапись реестра после формы без правок — `registry_polling.is_auto_record`, матрица каталога — группы корпусов и
   строка ВПУ (`ProductMatrix.tsx`), `?m=&p=` в адресе каталога; отбор «ё» = «е», исключения тепловых узлов/ИТП/посетителей
-  (миграция 0156), точные копии одной площадки в «Всех», эталон ТЗ с противоречием каталога — «частично»; раздел 204.
+  (миграция 0156), точные копии одной площадки в «Всех», эталон ТЗ с противоречием каталога — «частично»; карточка Сбербанк-АСТ нового
+  вида (без `xmlData`) — `formData` браузером (`sberbank_ast.fetch_form_data` → `form_data_xml`, теги строчными); раздел 204.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

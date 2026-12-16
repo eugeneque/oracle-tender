@@ -13,8 +13,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+import json
 import re
-from urllib.parse import urljoin
+import time
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -34,8 +36,11 @@ from app.adapters.base import (
 )
 from app.adapters.http_utils import DEFAULT_USER_AGENT, resolve_verify
 from app.adapters.parsing_utils import element_text, parse_price, parse_ru_date
+from app.db.network_gate import before_network
 
 BASE_URL = "https://www.sberbank-ast.ru"
+# Карточки процедур и их файлы — на торговой площадке, относительные адреса — от неё.
+PLATFORM_URL = "https://utp.sberbank-ast.ru"
 LIST_PATH = "/UnitedPurchaseList.html"
 SEARCH_INPUT_SELECTOR = "input[placeholder='Введите ключевые слова или номер процедуры']"
 # Кнопка «следующая страница» пагинации Element UI; на последней странице получает
@@ -44,14 +49,6 @@ NEXT_PAGE_SELECTOR = "button.btn-next"
 CARD_CODE_SELECTOR = "a.purchase-card__purchcode"
 # Защитный предел обхода — тот же принцип, что и в остальных адаптерах (см. app/adapters/eis.py).
 MAX_SEARCH_PAGES = 20
-
-# Таблица файлов документации закупки на карточке. Идентификатор у неё стабильный
-# (`PurchaseDocumentationInfo_DocFilesRO`), а вот классы — общие для всех таблиц страницы,
-# поэтому цепляемся именно за него.
-DOC_TABLE_SELECTOR = "table[id^='PurchaseDocumentationInfo']"
-# Имя файла в ячейке таблицы: «... 01.DOC», «Извещение.pdf». Расширение может быть в любом
-# регистре — площадка отдаёт и «01.DOC», и «izveshchenie.docx».
-_FILE_NAME_PATTERN = re.compile(r"\.[A-Za-z0-9]{2,5}(\s|$)")
 
 DEFAULT_SEARCH_KEYWORDS = [
     "счетчик электрической энергии",
@@ -80,63 +77,22 @@ def _find_date_row_value(card, label_substring: str) -> str | None:
     return None
 
 
-def _parse_card_documents(html: str) -> list[DocumentRef]:
-    """Документы из таблицы документации карточки.
-
-    Имя файла ищется по расширению, а не по номеру ячейки: в строке таблицы шесть колонок
-    («Ид файла», «Дата создания», «Имя файла», «Описание», «Ссылка», «Сохранить»), часть из
-    них пуста, и «первая непустая» легко оказывается заголовком секции — так в первом
-    прогоне вместо «Документация о закупке в электронной форме 01.DOC» получилось «Файлы
-    документации». Без верного имени не определить формат, а значит, и не извлечь текст.
-    """
-
-    soup = BeautifulSoup(html, "lxml")
-    documents: list[DocumentRef] = []
-    seen: set[str] = set()
-
-    for table in soup.select(DOC_TABLE_SELECTOR):
-        for row in table.select("tr"):
-            link = row.select_one("a[href*='DownloadFile'], a[href*='DownLoadFile']")
-            if link is None:
-                continue
-            href = (link.get("href") or "").strip()
-            if not href:
-                continue
-            url = urljoin(BASE_URL, href)
-            if url in seen:
-                continue
-
-            cells = [cell.get_text(strip=True) for cell in row.select("td")]
-            name = _pick_file_name(cells)
-            if name is None:
-                continue
-
-            seen.add(url)
-            documents.append(DocumentRef(file_name=name, url=url))
-
-    return documents
-
-
-def _pick_file_name(cells: list[str]) -> str | None:
-    candidates = [text for text in cells if text and text.lower() != "сохранить"]
-    if not candidates:
-        return None
-
-    with_extension = [text for text in candidates if _FILE_NAME_PATTERN.search(text)]
-    if with_extension:
-        return with_extension[0]
-    # Расширения в имени нет (встречается у документов, выложенных без него) — берём самую
-    # содержательную ячейку: формат потом определится по сигнатуре файла.
-    return max(candidates, key=len)
-
-
 # --------------------------------------------------------------------- карточка процедуры
 #
 # Карточка процедуры (`utp.sberbank-ast.ru/…/PurchaseView/…`) — шаблон, который скрипт
-# заполняет из XML в скрытом поле `input#xmlData` (замечание 22.10.2026). В этом XML вся
-# процедура: заказчик, сроки, файлы документации с прямыми ссылками, журнал событий
-# площадки («Подача запроса на разъяснение документации», «Ответ на запрос разъяснений
-# № 271739»), протоколы и изменения. Он есть в исходном HTML, браузер для него не нужен.
+# заполняет данными процедуры: заказчик, сроки, файлы документации с прямыми ссылками, журнал
+# событий площадки («Подача запроса на разъяснение документации», «Ответ на запрос разъяснений
+# № 271739»), протоколы и изменения (замечание 22.10.2026).
+#
+# До декабря 2026 эти данные лежали XML-ем в скрытом поле `input#xmlData` исходного HTML, и
+# браузер был не нужен. Карточка нового вида («theme2023», замечание 16.12.2026, закупка
+# SBR003-260598307100001) поля не содержит: Vue-приложение запрашивает данные само после
+# загрузки и держит их в `formData` — те же группы и поля, только строчными буквами
+# (`purchase.purchaseinfopanel.purchaseinfo.purchasecode`, `…docfiles.document[].filename`).
+# Таблицы `PurchaseDocumentationInfo_DocFilesRO`, которую ждал прежний путь браузером, тоже не
+# стало — оба пути отдавали 0 файлов. Теперь: поле есть — читаем его, нет — открываем карточку
+# браузером и берём `formData`, переведённый в такой же XML. Теги в обоих случаях — строчные,
+# поэтому дальше один разбор.
 #
 # Файлы коммерческих процедур лежат на самой площадке (`/File/DownloadFile?fid=…`) и без
 # входа в личный кабинет не отдаются: вместо файла приходит страница «Для скачивания файла
@@ -147,62 +103,102 @@ def _pick_file_name(cells: list[str]) -> str | None:
 # Ссылки площадки, требующие входа в личный кабинет.
 LOGIN_ONLY_FILE = re.compile(r"sberbank-ast\.ru/.*/DownloadFile", re.IGNORECASE)
 
-# Поля карточки: группа XML → заголовок раздела и подписи полей. Заголовок «Заказчик» и
+# Поля карточки: группа данных → заголовок раздела и подписи полей. Заголовок «Заказчик» и
 # подпись «Наименование организации» — те же, что у ЕИС: по ним `tender_card_service`
-# заполняет пустого заказчика и регион (по ИНН).
+# заполняет пустого заказчика и регион (по ИНН). Имена — строчными (см. выше).
 _CARD_SECTIONS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
-    ("PurchaseInfo", "Общие сведения о закупке", (
-        ("PurchaseCode", "Номер процедуры"),
-        ("PurchaseName", "Наименование"),
-        ("PurchaseIntegratorCode", "Номер в ЕИС"),
-        ("PurchaseStatusName", "Статус"),
-        ("PurchasePublicDate", "Дата публикации"),
+    ("purchaseinfo", "Общие сведения о закупке", (
+        ("purchasecode", "Номер процедуры"),
+        ("purchasename", "Наименование"),
+        ("purchaseintegratorcode", "Номер в ЕИС"),
+        ("purchasestatusname", "Статус"),
+        ("purchasepublicdate", "Дата публикации"),
     )),
-    ("PurchaseOrderInfo", "Порядок проведения", (
-        ("PurchasePurchaseTypeCustomName", "Способ закупки"),
-        ("PurchaseEISCompetitiveName", "Конкурентность"),
-        ("PurchaseAccessLevelName", "Доступ"),
+    ("purchaseorderinfo", "Порядок проведения", (
+        ("purchasepurchasetypecustomname", "Способ закупки"),
+        ("purchaseeiscompetitivename", "Конкурентность"),
+        ("purchaseaccesslevelname", "Доступ"),
     )),
-    ("MainCustomerInfo", "Заказчик", (
+    ("maincustomerinfo", "Заказчик", (
         ("maincustomername", "Наименование организации"),
         ("maincustomerinn", "ИНН"),
         ("maincustomerkpp", "КПП"),
         ("maincustomerogrn", "ОГРН"),
     )),
-    ("OrganizatorInfo", "Организатор", (
+    ("organizatorinfo", "Организатор", (
         ("orgname", "Наименование организации"),
         ("orginn", "ИНН"),
         ("orgregionokatoname", "Регион"),
     )),
     # Подписи сроков — как у ЕИС: по ним `eis_card_dates` ставит точное время окончания
     # подачи (в выдаче площадки — только дата). Время площадки — московское.
-    ("ApplSubmissionInfo", "Подача заявок", (
-        ("ApplSubmissionStartDate", "Дата начала срока подачи заявок"),
-        ("ApplSubmissionStopDate", "Дата и время окончания срока подачи заявок (МСК)"),
-        ("ApplSubmissionOrder", "Порядок подачи заявок"),
+    ("applsubmissioninfo", "Подача заявок", (
+        ("applsubmissionstartdate", "Дата начала срока подачи заявок"),
+        ("applsubmissionstopdate", "Дата и время окончания срока подачи заявок (МСК)"),
+        ("applsubmissionorder", "Порядок подачи заявок"),
     )),
-    ("SummingupInfo", "Подведение итогов", (
-        ("SummingupDate", "Дата подведения итогов"),
+    ("summingupinfo", "Подведение итогов", (
+        ("summingupdate", "Дата подведения итогов"),
     )),
-    ("ContactInfo", "Контактная информация", (
-        ("ContactPerson", "Контактное лицо"),
-        ("ContactEmail", "Электронная почта"),
-        ("ContactPhone", "Телефон"),
+    ("contactinfo", "Контактная информация", (
+        ("contactperson", "Контактное лицо"),
+        ("contactemail", "Электронная почта"),
+        ("contactphone", "Телефон"),
     )),
 )
 
+# Ссылка карточки на ЕИС (`purchaseeishref` в карточке нового вида — отдельного поля с номером
+# там нет): «…/purchase/info/common-info.html?regNumber=32616247862».
+_EIS_HREF_NUMBER = re.compile(r"(?:regNumber|noticeInfoId|purchaseNumber)=(\d{11,19})", re.IGNORECASE)
+_XML_TAG = re.compile(r"^[A-Za-z_][\w.-]*$")
+
+
+def _lowercase_tags(root: etree._Element) -> etree._Element:
+    for node in root.iter():
+        if isinstance(node.tag, str):
+            node.tag = node.tag.lower()
+    return root
+
 
 def purchase_xml(html: str) -> etree._Element | None:
-    """XML процедуры из скрытого поля карточки; None — поля нет или XML не разобрался."""
+    """XML процедуры из скрытого поля карточки прежнего вида; None — поля нет или XML не
+    разобрался. Теги — строчными, как в `formData` карточки нового вида."""
 
     field = BeautifulSoup(html, "lxml").select_one("input#xmlData")
     value = (field.get("value") or "").strip() if field is not None else ""
     if not value.startswith("<"):
         return None
     try:
-        return etree.fromstring(value.encode("utf-8"), parser=etree.XMLParser(recover=True, huge_tree=True))
+        root = etree.fromstring(value.encode("utf-8"), parser=etree.XMLParser(recover=True, huge_tree=True))
     except etree.XMLSyntaxError:
         return None
+    return _lowercase_tags(root) if root is not None else None
+
+
+def form_data_xml(form_data: dict) -> etree._Element:
+    """`formData` карточки нового вида → XML того же устройства, что в поле `xmlData`.
+
+    Список — повторяющиеся элементы с именем ключа (`document` → несколько `<document>`), как
+    в XML площадки; значения — текстом."""
+
+    def fill(parent: etree._Element, key: str, value) -> None:
+        if not _XML_TAG.match(key):
+            return
+        if isinstance(value, list):
+            for item in value:
+                fill(parent, key, item)
+            return
+        node = etree.SubElement(parent, key.lower())
+        if isinstance(value, dict):
+            for child_key, child in value.items():
+                fill(node, str(child_key), child)
+        elif value is not None and not isinstance(value, bool):
+            node.text = str(value)
+
+    root = etree.Element("formdata")
+    for key, value in (form_data or {}).items():
+        fill(root, str(key), value)
+    return root
 
 
 def _text(node, path: str) -> str:
@@ -210,9 +206,20 @@ def _text(node, path: str) -> str:
 
 
 def eis_number(root) -> str | None:
-    """Реестровый номер ЕИС процедуры, если она опубликована и там."""
+    """Реестровый номер ЕИС процедуры, если она опубликована и там: поле номера (карточка
+    прежнего вида) или номер из ссылки на ЕИС (нового)."""
 
-    return normalize_eis_number(_text(root, ".//PurchaseInfo/PurchaseIntegratorCode") or None)
+    number = _text(root, ".//purchaseinfo/purchaseintegratorcode")
+    if not number:
+        match = _EIS_HREF_NUMBER.search(_text(root, ".//purchaseinfo/purchaseeishref"))
+        number = match.group(1) if match else ""
+    return normalize_eis_number(number or None)
+
+
+def _absolute_file_url(url: str) -> str:
+    # В шаблонах карточки нового вида адреса площадки пишутся с подстановкой раздела
+    # («/{TSCode}/File/…»); у карточек закупок раздел — «Trade».
+    return urljoin(PLATFORM_URL, url.replace("{TSCode}", "Trade"))
 
 
 def documents_from_xml(root) -> list[DocumentRef]:
@@ -221,10 +228,13 @@ def documents_from_xml(root) -> list[DocumentRef]:
     for node in root.iter("document"):
         url = _text(node, "url")
         name = _text(node, "filename") or _text(node, "description")
-        if not url or not name or url in seen:
+        if not url or not name:
+            continue
+        url = _absolute_file_url(url)
+        if url in seen:
             continue
         seen.add(url)
-        documents.append(DocumentRef(file_name=name, url=urljoin(BASE_URL, url)))
+        documents.append(DocumentRef(file_name=name, url=url))
     return documents
 
 
@@ -244,25 +254,25 @@ def card_from_xml(root, card_url: str) -> TenderCard:
     card.tab_urls["common"] = card_url
 
     events = [
-        [_text(event, "EventDate"), _text(event, "EventDescription")]
-        for event in root.iter("Event")
-        if _text(event, "EventDescription")
+        [_text(event, "eventdate"), _text(event, "eventdescription")]
+        for event in root.iter("event")
+        if _text(event, "eventdescription")
     ]
     if events:
         card.tables["events"] = CardTable("Журнал событий площадки", ["Дата и время (МСК)", "Событие"], events)
         card.tab_urls["events"] = card_url
     protocols = [
-        [_text(item, "ProtocolDate"), _text(item, "ProtocolName"), _text(item, "ProtocolStatus")]
-        for item in root.iter("Protocol")
-        if _text(item, "ProtocolName")
+        [_text(item, "protocoldate"), _text(item, "protocolname"), _text(item, "protocolstatus")]
+        for item in root.iter("protocol")
+        if _text(item, "protocolname")
     ]
     if protocols:
         card.tables["protocols"] = CardTable("Протоколы", ["Дата", "Протокол", "Статус"], protocols)
         card.tab_urls["protocols"] = card_url
     changes = [
-        [_text(item, "ChangeDate"), _text(item, "ChangeDocId")]
-        for item in root.iter("Change")
-        if _text(item, "ChangeDate")
+        [_text(item, "changedate"), _text(item, "changedocid")]
+        for item in root.iter("change")
+        if _text(item, "changedate")
     ]
     if changes:
         card.tables["changes"] = CardTable("Изменения извещения", ["Дата и время (МСК)", "Номер документа"], changes)
@@ -270,8 +280,99 @@ def card_from_xml(root, card_url: str) -> TenderCard:
     return card
 
 
+# Данные корневого Vue-приложения карточки, когда они пришли. Приложение объявлено в странице
+# как `const app = new Vue(…)`; на случай другого имени — корень по `__vue__` у элемента.
+# Пока ответ с данными не получен (`isGetDataResponseReceived`), `formData` — пустой каркас
+# формы, и брать его нельзя: выйдет «документов нет».
+_FORM_DATA_SCRIPT = """() => {
+    let vm = null;
+    try { vm = app; } catch (e) { vm = null; }
+    if (!vm || !vm.$data) {
+        const el = document.querySelector('#app');
+        vm = el && el.__vue__ ? el.__vue__.$root : null;
+    }
+    if (!vm) {
+        for (const el of document.querySelectorAll('body *')) {
+            if (el.__vue__) { vm = el.__vue__.$root; break; }
+        }
+    }
+    if (!vm || !vm.formData) return null;
+    const info = ((vm.formData.purchase || {}).purchaseinfopanel || {}).purchaseinfo || {};
+    const ready = vm.isGetDataResponseReceived === true
+        || (vm.isGetDataResponseReceived === undefined && !!info.purchasecode);
+    return ready ? JSON.stringify(vm.formData) : null;
+}"""
+
+# Браузеру нужна только сама площадка: карты, чат, метрика и картинки лишь замедляют
+# загрузку (а `networkidle` из-за них может не наступить вовсе).
+_SKIPPED_RESOURCES = {"image", "media", "font", "stylesheet"}
+
+# Карточка открывается и для документов, и для «Журнала событий» — в один заход по закупке;
+# повторный вызов в течение 5 минут не открывает браузер заново.
+_FORM_DATA_TTL_SECONDS = 300
+_form_data_cache: dict[str, tuple[float, str]] = {}
+
+
+def _platform_only(card_url: str):
+    card_host = urlparse(card_url).hostname or ""
+
+    def route_request(route) -> None:
+        request = route.request
+        host = urlparse(request.url).hostname or ""
+        own = host == card_host or host.endswith("sberbank-ast.ru")
+        if request.resource_type in _SKIPPED_RESOURCES or not own:
+            route.abort()
+        else:
+            route.continue_()
+
+    return route_request
+
+
+def fetch_form_data(card_url: str) -> dict | None:
+    """`formData` карточки нового вида — браузером (данные приходят только скриптом).
+
+    None — приложение карточки данных так и не получило; адреса запросов страницы при этом
+    пишутся в журнал: по ним видно, что поменялось на площадке."""
+
+    cached = _form_data_cache.get(card_url)
+    if cached and time.monotonic() - cached[0] < _FORM_DATA_TTL_SECONDS:
+        return json.loads(cached[1])
+
+    before_network()  # раздел 200: браузер открывается на десятки секунд
+    requests: list[str] = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        try:
+            page = browser.new_page(user_agent=DEFAULT_USER_AGENT)
+            page.route("**/*", _platform_only(card_url))
+            page.on(
+                "request",
+                lambda request: requests.append(f"{request.method} {request.url}")
+                if request.resource_type in {"xhr", "fetch"}
+                else None,
+            )
+            page.goto(card_url, wait_until="domcontentloaded", timeout=40000)
+            try:
+                handle = page.wait_for_function(_FORM_DATA_SCRIPT, timeout=30000, polling=500)
+                payload = handle.json_value()
+            except Exception as exc:  # noqa: BLE001 - данные не пришли: причина — в журнал
+                logger.warning(
+                    f"Карточка Сбербанк-АСТ {card_url}: данные процедуры не получены ({exc}); "
+                    f"запросы страницы: {requests[:20]}"
+                )
+                return None
+        finally:
+            browser.close()
+
+    if not isinstance(payload, str):
+        return None
+    _form_data_cache[card_url] = (time.monotonic(), payload)
+    return json.loads(payload)
+
+
 def fetch_purchase_xml(card_url: str):
-    """XML процедуры по адресу карточки — обычным запросом, без браузера."""
+    """Данные процедуры по адресу карточки: XML из поля карточки прежнего вида обычным
+    запросом, иначе — `formData` карточки нового вида браузером. None — данных нет."""
 
     with httpx.Client(
         headers={"User-Agent": DEFAULT_USER_AGENT},
@@ -279,9 +380,14 @@ def fetch_purchase_xml(card_url: str):
         verify=resolve_verify(card_url),
         follow_redirects=True,
     ) as client:
+        before_network()
         response = client.get(card_url)
         response.raise_for_status()
-        return purchase_xml(response.text)
+        root = purchase_xml(response.text)
+    if root is not None:
+        return root
+    form_data = fetch_form_data(card_url)
+    return form_data_xml(form_data) if form_data else None
 
 
 def is_platform_card(url: str | None) -> bool:
@@ -440,13 +546,9 @@ class SberbankAstAdapter(SourceAdapter):
     ) -> list[DocumentRef]:
         """Файлы документации с карточки закупки, а если их нет — из ЕИС по номеру.
 
-        Карточка на `utp.sberbank-ast.ru` — ASP.NET-страница, но блок документации она
-        дорисовывает скриптом уже после загрузки: в исходном HTML таблицы файлов нет вовсе,
-        поэтому здесь нужен браузер (тот же Playwright, что и для реестра площадки).
-
-        Ссылки «Сохранить» есть и у справочных памяток площадки («Онлайн-помощь»), поэтому
-        берём строки только из таблицы документации закупки — `PurchaseDocumentationInfo_*`.
-        Имя файла лежит отдельной ячейкой: в самой ссылке только идентификатор `fid`.
+        Перечень берётся из данных карточки (`fetch_purchase_xml`): XML карточки прежнего вида
+        или `formData` нового, полученный браузером. В них только файлы документации — справочные
+        памятки площадки («Онлайн-помощь») со своими ссылками «Сохранить» туда не попадают.
         """
 
         card_url = source_url or self.get_tender_details(external_id).source_url
@@ -455,19 +557,12 @@ class SberbankAstAdapter(SourceAdapter):
         if is_platform_card(card_url):
             try:
                 root = fetch_purchase_xml(card_url)
-            except Exception as exc:  # noqa: BLE001 - не ответила карточка: пробуем браузером
+            except Exception as exc:  # noqa: BLE001 - карточка не открылась: остаётся путь через ЕИС
                 logger.warning(f"Карточка {external_id} Сбербанк-АСТ не получена: {exc}")
                 root = None
             if root is not None:
                 documents = documents_from_xml(root)
                 number = eis_number(root)
-        if not documents:
-            try:
-                documents = self._fetch_card_documents(card_url)
-            except Exception as exc:  # noqa: BLE001 - карточка не открылась: остаётся путь через ЕИС
-                logger.warning(
-                    f"Документы закупки {external_id} не получены с карточки Сбербанк-АСТ: {exc}"
-                )
 
         # Файлы «только после входа» — из ЕИС, если процедура там опубликована.
         if number and (not documents or any(LOGIN_ONLY_FILE.search(doc.url) for doc in documents)):
@@ -482,21 +577,3 @@ class SberbankAstAdapter(SourceAdapter):
                 documents += [doc for doc in from_eis if doc.url not in known]
 
         return documents or fetch_eis_documents(external_id)
-
-    def _fetch_card_documents(self, card_url: str) -> list[DocumentRef]:
-        with sync_playwright() as playwright:
-            browser = playwright.chromium.launch()
-            try:
-                page = browser.new_page(user_agent=DEFAULT_USER_AGENT)
-                page.goto(card_url, wait_until="networkidle", timeout=40000)
-                # Таблица документации подставляется отдельным запросом уже после
-                # `networkidle`, поэтому ждём именно её, а не общего состояния страницы.
-                try:
-                    page.wait_for_selector(DOC_TABLE_SELECTOR, timeout=15000)
-                except Exception:  # noqa: BLE001 - у закупки может не быть документов вовсе
-                    return []
-                html = page.content()
-            finally:
-                browser.close()
-
-        return _parse_card_documents(html)

@@ -9335,11 +9335,26 @@ API на открытых и закрытых блоках, список мен�
 - i-PROM.1 — ссылка «34 01 Rukovodstvo operatora_Konfigurator…», i-prom.3Z — «Opisanie tipa…»: обе снимет
   `repair_wrong_manual_links`.
 - SBR003-260598307100001.1: `document_doctor` — карточка `utp.sberbank-ast.ru/Trade/NBT/PurchaseView/20/0/0/4306274`,
-  файлов 0 и с площадки, и через ЕИС; нужен HTML карточки с сервера (с машины разработки площадка недоступна).
+  файлов 0 и с площадки, и через ЕИС. HTML карточки с сервера (`~/reports/sbr003.html`) показал карточку нового вида
+  («theme2023», `[#WEB3]`): скрытого поля `input#xmlData` нет, таблицы `PurchaseDocumentationInfo_DocFilesRO` тоже нет —
+  страница — шаблон Vue, данные процедуры приложение (`/CoreApl/core.js`) запрашивает само и держит в `formData`: те же
+  группы, что в прежнем XML, строчными (`purchase.purchaseinfopanel.purchaseinfo.purchasecode`,
+  `purchase.documentinfopanel.purchasedocumentationinfo.purchasedocumentationdocsinfo.docfiles.document[]` с `filename`/
+  `url`, `purchase.eventsinfopanel.events.event[]`); номера ЕИС отдельным полем нет — только ссылка `purchaseeishref`.
+  Оба прежних пути (поле обычным запросом и таблица браузером) поэтому отдавали 0 — и у документов, и у «Журнала
+  событий» карточки. Решение (`adapters/sberbank_ast.py`): `fetch_purchase_xml` — поле `xmlData`, если есть, иначе
+  `fetch_form_data` (браузер ждёт `isGetDataResponseReceived` корневого приложения — до ответа `formData` пустой каркас
+  и дал бы «документов нет»; картинки, стили, шрифты и сторонние хосты — карты, чат, метрика — не грузятся; ответ
+  помнится 5 мин, чтобы документы и карточка не открывали браузер дважды) → `form_data_xml` — тот же XML. Теги в обоих
+  видах приводятся к строчным, разбор один (`_CARD_SECTIONS`, `documents_from_xml`, `card_from_xml`); номер ЕИС — поле
+  или `regNumber` из ссылки (`eis_number`); адреса `/{TSCode}/File/…` — от `utp.sberbank-ast.ru/Trade`. Не дождались
+  данных — в журнал пишутся адреса запросов страницы (видно, что поменялось). Прежний разбор таблицы
+  (`_parse_card_documents`, `DOC_TABLE_SELECTOR`) удалён — такой таблицы на площадке больше нет.
 
 **Проверить на сервере (данных нет на стенде).** Запись ПП 719 у МИРТЕК-12-РУ-SP17 (`auto_found_at`, `verified_by_user`,
 `note`) после пересопоставления; строки ГИСП по «НАРТИС-И100-W113» (почему «по обозначению модель не найдена»); значения
 «Габаритные размеры»/«Класс точности» НАРТИС И100/И300 и NP71; монтаж CE401; две записи Тендерплана МАОУ (сумма, срок,
-`lot_no`); «Номинальный ток»/«Базовый ток» у КПЗ M2M-3 и его источник; `document_doctor` для SBR003.
+`lot_no`); «Номинальный ток»/«Базовый ток» у КПЗ M2M-3 и его источник; `document_doctor` для SBR003 после обновления —
+файлы из `formData` (если только после входа и без ссылки на ЕИС — так и будет видно в перечне).
 
 Тесты: `tests/test_specialist_remarks_16_12.py`, `tests/test_tz_reference.py::test_reference_catalog_contradiction_goes_to_review`.

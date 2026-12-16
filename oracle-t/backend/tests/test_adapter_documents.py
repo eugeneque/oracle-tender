@@ -19,7 +19,6 @@ import pytest
 from app.adapters.eis_documents import normalize_eis_number
 from app.adapters.etpgpb import _parse_document_items
 from app.adapters.fabrikant import _find_documentation_url, _parse_documentation_page
-from app.adapters.sberbank_ast import _parse_card_documents
 from app.adapters.tektorg import _parse_next_data_documents
 from app.adapters.zakazrf import _parse_document_links
 
@@ -169,35 +168,6 @@ def test_tektorg_page_without_next_data_is_not_an_error():
     assert _parse_next_data_documents("<html><body>Ничего</body></html>") == []
 
 
-def test_sberbank_ast_picks_file_name_cell_not_section_title():
-    """У Сбербанк-АСТ имя файла лежит в третьей ячейке из шести, а первые две пусты. Взяв
-    «первую непустую», разборщик в первом прогоне выдал заголовок секции «Файлы документации»
-    вместо «Документация о закупке в электронной форме 01.DOC» — и формат файла определить
-    было невозможно."""
-
-    html = """
-    <table id="PurchaseDocumentationInfo_DocFilesRO">
-      <tr><th>Ид файла</th><th>Дата</th><th>Имя файла</th><th>Описание</th><th>Ссылка</th><th>Сохранить</th></tr>
-      <tr><td></td><td>Файлы документации</td>
-          <td>Документация о закупке в электронной форме 01.DOC</td><td></td><td></td>
-          <td><a href="https://utp.sberbank-ast.ru/Trade/File/DownloadFile?fid=04b8f94e">Сохранить</a></td></tr>
-    </table>
-    <table id="OtherBlock">
-      <tr><td>Онлайн-помощь</td>
-          <td><a href="https://utp.sberbank-ast.ru/Main/File/DownLoadFile?fid=838ee153">памяткой</a></td></tr>
-    </table>
-    """
-
-    documents = _parse_card_documents(html)
-
-    assert len(documents) == 1, "справочные памятки площадки не должны попадать в документы"
-    assert documents[0].file_name == "Документация о закупке в электронной форме 01.DOC"
-
-
-def test_sberbank_ast_without_documents_table():
-    assert _parse_card_documents("<html><body>Закупка без документов</body></html>") == []
-
-
 _SBER_XML = (
     "<Purchase><PurchaseDocumentationInfo><PurchaseDocumentationDocsInfo><DocFiles>"
     "<document><filename>Закупочная документация.rar</filename>"
@@ -258,6 +228,111 @@ def test_sberbank_ast_login_only_files_are_taken_from_eis(monkeypatch):
     )
 
     assert [doc.file_name for doc in documents] == ["Извещение ЗК МСП.doc", "Документация.docx"]
+
+
+# Карточка нового вида (замечание 16.12.2026, SBR003-260598307100001): поля `xmlData` нет,
+# данные приходят скриптом в `formData` — те же группы, строчными буквами.
+_SBER_FORM_DATA = {
+    "purchase": {
+        "purchaseinfopanel": {
+            "purchaseinfo": {
+                "purchasecode": "SBR003-260598307100001",
+                "purchasename": "Поставка приборов учёта",
+                "purchaseeishref": "https://zakupki.gov.ru/223/purchase/public/purchase/info/common-info.html?regNumber=32616000001",
+                "purchaseeishrefshow": True,
+            },
+            "applsubmissioninfo": {"applsubmissionstopdate": "24.12.2026 10:00"},
+        },
+        "organizatorinfopanel": {
+            "maincustomerinfo": {"maincustomername": "АО «Тест»", "maincustomerinn": "7700000000"},
+        },
+        "documentinfopanel": {"purchasedocumentationinfo": {"purchasedocumentationdocsinfo": {"docfiles": {
+            "document": [
+                {"guid": "1", "filename": "Документация.docx", "url": "/Trade/File/DownloadFile?fid=aa", "urlactive": "Сохранить"},
+                {"guid": "2", "filename": "Техзадание.pdf", "url": "/{TSCode}/File/DownloadFile?fid=bb", "description": None},
+                {"guid": "3", "filename": "", "url": ""},
+            ],
+        }}}},
+        # Одна запись — объектом, не списком: так площадка отдаёт единственную строку таблицы.
+        "eventsinfopanel": {"events": {"event": {"eventdate": "16.12.2026 10:00", "eventdescription": "Публикация извещения"}}},
+    },
+}
+
+
+def _sber_new_card_html() -> str:
+    return '<html><body><div id="app"><a-sub-object v-model="formData.purchase"></a-sub-object></div></body></html>'
+
+
+def test_sberbank_ast_new_card_reads_form_data(monkeypatch):
+    """Карточка нового вида: прежние пути (поле `xmlData`, таблица `PurchaseDocumentationInfo`)
+    давали 0 файлов. Данные берутся из `formData` приложения карточки."""
+
+    import httpx
+
+    from app.adapters import sberbank_ast
+
+    card_url = "https://utp.sberbank-ast.ru/Trade/NBT/PurchaseView/20/0/0/4306274"
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        sberbank_ast.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=_sber_new_card_html())), **kwargs),
+    )
+    opened: list[str] = []
+    monkeypatch.setattr(sberbank_ast, "fetch_form_data", lambda url: opened.append(url) or _SBER_FORM_DATA)
+
+    root = sberbank_ast.fetch_purchase_xml(card_url)
+
+    assert opened == [card_url], "без поля xmlData карточку открывает браузер"
+    assert [(doc.file_name, doc.url) for doc in sberbank_ast.documents_from_xml(root)] == [
+        ("Документация.docx", "https://utp.sberbank-ast.ru/Trade/File/DownloadFile?fid=aa"),
+        ("Техзадание.pdf", "https://utp.sberbank-ast.ru/Trade/File/DownloadFile?fid=bb"),
+    ]
+    assert sberbank_ast.eis_number(root) == "32616000001"
+    card = sberbank_ast.card_from_xml(root, card_url)
+    assert card.tables["events"].rows == [["16.12.2026 10:00", "Публикация извещения"]]
+    customer = next(section for section in card.sections if section.title == "Заказчик")
+    assert ("ИНН", "7700000000") in customer.fields
+    deadline = next(section for section in card.sections if section.title == "Подача заявок")
+    assert deadline.fields == [("Дата и время окончания срока подачи заявок (МСК)", "24.12.2026 10:00")]
+
+
+def test_sberbank_ast_old_card_does_not_open_browser(monkeypatch):
+    """Карточка прежнего вида читается обычным запросом — браузер не нужен."""
+
+    import httpx
+
+    from app.adapters import sberbank_ast
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        sberbank_ast.httpx,
+        "Client",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=_sber_card_html())), **kwargs),
+    )
+    monkeypatch.setattr(sberbank_ast, "fetch_form_data", lambda url: pytest.fail("браузер для карточки с xmlData"))
+
+    root = sberbank_ast.fetch_purchase_xml("https://utp.sberbank-ast.ru/Trade/NBT/PurchaseView/22/0/0/1")
+
+    assert sberbank_ast.eis_number(root) == "32616247862"
+
+
+def test_sberbank_ast_new_card_login_only_files_are_taken_from_eis(monkeypatch):
+    """Файлы карточки нового вида — тоже на площадке (только после входа): у процедуры со
+    ссылкой на ЕИС они берутся оттуда, номер — из ссылки."""
+
+    from app.adapters import sberbank_ast
+    from app.adapters.base import DocumentRef
+
+    monkeypatch.setattr(sberbank_ast, "fetch_purchase_xml", lambda url: sberbank_ast.form_data_xml(_SBER_FORM_DATA))
+    eis_doc = DocumentRef(file_name="Извещение.pdf", url="https://zakupki.gov.ru/223/filestore/y")
+    monkeypatch.setattr(sberbank_ast, "fetch_eis_documents", lambda number: [eis_doc] if number == "32616000001" else [])
+
+    documents = sberbank_ast.SberbankAstAdapter().download_documents(
+        "SBR003-260598307100001.1", "https://utp.sberbank-ast.ru/Trade/NBT/PurchaseView/20/0/0/4306274"
+    )
+
+    assert [doc.file_name for doc in documents] == ["Извещение.pdf"]
 
 
 def test_login_page_is_not_saved_as_document():
