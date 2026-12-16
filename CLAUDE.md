@@ -106,6 +106,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   позиция буквы в обозначении по ролям кодов группы (`code_decoder.group_role`: S в «S2T2HQ» у МИР — реле, не DIN),
   цифра-количество у функций и номер модуля у интерфейса при «цифра — исполнение модуля» в справочнике
   (`_read_counted`, `Codebook.module_digits`); раздел 201.
+- Ссылка на закупку (16.12.2026): кнопка в шапке карточки `tender-detail/ShareTenderButton.tsx` + «с названием» в «⋯»,
+  копирование с запасным путём для http (`utils/share.copyText`); ведёт на `/tenders/<id>` — `GET /tenders/{id}` без
+  фильтров и профилей; вход возвращает по `/login?next=…` (`ProtectedRoute`, `safeNextPath`); раздел 202.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

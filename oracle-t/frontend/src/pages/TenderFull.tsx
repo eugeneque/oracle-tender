@@ -18,8 +18,13 @@ import { isManager } from "../utils/access";
  * тринадцать производителей и таблицы карточки ЕИС в узкой панели читались с трудом.
  *
  * У страницы свой адрес, поэтому её можно открыть в новой вкладке, переслать ссылкой и
- * вернуться к ней из избранного в меню учётной записи.
+ * вернуться к ней из избранного в меню учётной записи. Ссылку копирует кнопка в шапке карточки
+ * (раздел 202): закупка грузится по id, фильтры и профили получателя на неё не влияют.
  */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BROKEN_HINT = "Проверьте, что ссылка скопирована целиком, или попросите прислать её ещё раз";
+const BROKEN_LINK = `Ссылка на закупку повреждена. ${BROKEN_HINT}`;
+
 export function TenderFullPage() {
   const { tenderId } = useParams<{ tenderId: string }>();
   const [tender, setTender] = useState<Tender | null>(null);
@@ -31,6 +36,12 @@ export function TenderFullPage() {
     let cancelled = false;
     setTender(null);
     setError(null);
+    // Ссылку пересылают в мессенджерах (раздел 202), и её хвост бывает обрезан: без проверки
+    // API ответил бы 422 с техническим текстом вместо понятной причины.
+    if (!UUID_RE.test(tenderId)) {
+      setError(BROKEN_LINK);
+      return;
+    }
     api
       .get<Tender>(`/tenders/${tenderId}`)
       .then((loaded) => {
@@ -40,7 +51,7 @@ export function TenderFullPage() {
         if (cancelled) return;
         setError(
           err instanceof ApiError && err.status === 404
-            ? "Закупка не найдена — возможно, ссылка устарела"
+            ? `Закупка не найдена. ${BROKEN_HINT}`
             : err instanceof ApiError
               ? err.message
               : "Не удалось загрузить закупку",

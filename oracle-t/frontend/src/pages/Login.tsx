@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 
 import { ApiError } from "../api/client";
@@ -8,6 +8,7 @@ import { LogoMark } from "../components/Logo";
 import { MirtekLogo } from "../components/MirtekLogo";
 import { CHANGELOG } from "../content/changelog";
 import { useAuth } from "../context/useAuth";
+import { safeNextPath } from "../utils/share";
 
 // Редизайн 23.10.2026: тёмный экран во всю ширину с дрейфующими серыми бликами, сеткой точек
 // и крупным знаком совы на фоне, монохром, белая кнопка. Цвета заданы явными значениями, а
@@ -26,6 +27,10 @@ const rise = (step: number) => ({ animationDelay: `${step * 70}ms` });
 export function LoginPage() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  // Куда шёл человек до входа — например, по присланной ссылке на закупку (раздел 202).
+  const [searchParams] = useSearchParams();
+  const destination = safeNextPath(searchParams.get("next")) ?? "/tenders";
+  const sharedTender = /^\/tenders\/[0-9a-f-]{36}/i.test(destination);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -33,7 +38,7 @@ export function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (user) {
-    return <Navigate to="/tenders" replace />;
+    return <Navigate to={destination} replace />;
   }
 
   const handleSubmit = async (event: FormEvent) => {
@@ -42,7 +47,7 @@ export function LoginPage() {
     setIsSubmitting(true);
     try {
       await login(username, password);
-      navigate("/tenders");
+      navigate(destination, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось войти");
     } finally {
@@ -83,11 +88,20 @@ export function LoginPage() {
             <h1 className="text-center text-[28px] font-normal tracking-tight text-snow">
               С возвращением!
             </h1>
-            <p className="mb-9 mt-2 text-center text-sm text-[#8e8e93]">
-              Для получения доступа обратитесь
-              <br />
-              к <span className="text-snow">администратору системы</span>
-            </p>
+            {/* Пришёл по присланной ссылке на закупку — скажем, что после входа откроется она. */}
+            {sharedTender ? (
+              <p className="mb-9 mt-2 text-center text-sm text-[#8e8e93]">
+                Войдите — после входа откроется
+                <br />
+                <span className="text-snow">закупка, которой с вами поделились</span>
+              </p>
+            ) : (
+              <p className="mb-9 mt-2 text-center text-sm text-[#8e8e93]">
+                Для получения доступа обратитесь
+                <br />
+                к <span className="text-snow">администратору системы</span>
+              </p>
+            )}
           </div>
 
           <div className="login-rise space-y-2.5" style={rise(2)}>

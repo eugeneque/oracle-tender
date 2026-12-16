@@ -4,6 +4,7 @@ import {
   Ban,
   BadgeCheck,
   ChevronDown,
+  Copy,
   Download,
   FileText,
   History,
@@ -66,6 +67,8 @@ import { TenderOverviewTab, WinnerBlock } from "./tender-detail/TenderOverviewTa
 import { PositionsSummary, TenderRequirementsTab } from "./tender-detail/TenderRequirementsTab";
 import { TagChip } from "./tags/TagChip";
 import { BitrixUploadButton } from "./tender-detail/BitrixUploadButton";
+import { ShareTenderButton } from "./tender-detail/ShareTenderButton";
+import { shareTender } from "../utils/share";
 import { TagPicker } from "./tags/TagPicker";
 import { Mira, moodFromProgress } from "./mira/Mira";
 import { StepProgress, parseStep } from "./ui/StepProgress";
@@ -1148,6 +1151,9 @@ export function TenderDetailPanel({
             >
               <Star size={16} fill={tender.is_bookmarked ? "currentColor" : "none"} />
             </button>
+            {/* Ссылка на закупку коллеге (16.12.2026, раздел 202): открывается у него целиком на
+                отдельной странице, его фильтры и профили не мешают. Есть и в списке, и на странице. */}
+            <ShareTenderButton tender={tender} className={iconButton} />
             {/* «Загрузить в Битрикс» иконкой (20.10.2026): раньше выгрузка была только на
                 отдельной странице, и её не находили. Там кнопка в шапке страницы, здесь не
                 дублируется. */}
@@ -1208,6 +1214,13 @@ export function TenderDetailPanel({
                     : "Проект договора, ТЗ или спецификация, присланные заказчиком",
                   disabled: isUploading || readOnly,
                   onSelect: () => uploadInputRef.current?.click(),
+                },
+                {
+                  key: "share-titled",
+                  label: "Скопировать ссылку с названием",
+                  icon: <Copy size={14} />,
+                  hint: "Номер, название и ссылка — чтобы в чате было видно, что за закупка",
+                  onSelect: () => void shareTender(tender, "titled"),
                 },
                 {
                   key: "history",

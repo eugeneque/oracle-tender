@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 
 import { useAuth } from "../context/useAuth";
 import type { UserRole } from "../api/types";
@@ -16,13 +16,19 @@ export function ProtectedRoute({
   section?: string;
 }) {
   const { user, isLoading } = useAuth();
+  const location = useLocation();
 
   if (isLoading) {
     // Проверка сессии — доли секунды: мелькавшее «Загрузка…» только дёргало экран (10.12.2026).
     return <div aria-busy className="h-screen" />;
   }
   if (!user) {
-    return <Navigate to="/login" replace />;
+    // Присланная ссылка на закупку (раздел 202) не теряется на входе: адрес уходит в `next`, и после
+    // входа человек попадает туда, куда шёл, а не в общий список. В адресе, а не в state истории —
+    // чтобы пережил обновление страницы входа.
+    const target = `${location.pathname}${location.search}${location.hash}`;
+    const keep = target !== "/" && target !== "/tenders";
+    return <Navigate to={keep ? `/login?next=${encodeURIComponent(target)}` : "/login"} replace />;
   }
   if ((requireRole && user.role !== requireRole) || (section && !canOpen(user, section))) {
     return <Navigate to="/tenders" replace />;
