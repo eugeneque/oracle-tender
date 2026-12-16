@@ -279,7 +279,7 @@ def test_sberbank_ast_new_card_reads_form_data(monkeypatch):
         lambda **kwargs: real_client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=_sber_new_card_html())), **kwargs),
     )
     opened: list[str] = []
-    monkeypatch.setattr(sberbank_ast, "fetch_form_data", lambda url: opened.append(url) or _SBER_FORM_DATA)
+    monkeypatch.setattr(sberbank_ast, "fetch_form_data", lambda url: opened.append(url) or sberbank_ast.form_data_xml(_SBER_FORM_DATA))
 
     root = sberbank_ast.fetch_purchase_xml(card_url)
 
@@ -295,6 +295,32 @@ def test_sberbank_ast_new_card_reads_form_data(monkeypatch):
     assert ("ИНН", "7700000000") in customer.fields
     deadline = next(section for section in card.sections if section.title == "Подача заявок")
     assert deadline.fields == [("Дата и время окончания срока подачи заявок (МСК)", "24.12.2026 10:00")]
+
+
+def test_sberbank_ast_gateway_response_is_read_whatever_its_shape():
+    """Данные карточки нового вида приходят ответом шлюза площадки (`POST /api/Processing/main`,
+    сервер 16.12.2026); его устройство не описано — XML процедуры ищется в любом месте ответа."""
+
+    import json
+
+    from app.adapters.sberbank_ast import documents_from_xml, eis_number, purchase_from_response
+
+    xml = _SBER_XML
+    for body in (
+        xml,
+        json.dumps({"result": {"data": xml}}),
+        json.dumps({"data": json.dumps({"xml": xml})}),
+        json.dumps({"formData": _SBER_FORM_DATA}),
+    ):
+        root = purchase_from_response(body)
+        assert root is not None, body[:60]
+        assert documents_from_xml(root), body[:60]
+    assert eis_number(purchase_from_response(json.dumps({"d": xml}))) == "32616247862"
+
+    skeleton = {"purchase": {"purchaseinfopanel": {"purchaseinfo": {"purchasecode": ""}}}}
+    assert purchase_from_response(json.dumps(skeleton)) is None, "пустой каркас формы — не данные"
+    assert purchase_from_response(json.dumps({"datetime": "16.12.2026 17:33"})) is None
+    assert purchase_from_response("не JSON и не XML") is None
 
 
 def test_sberbank_ast_old_card_does_not_open_browser(monkeypatch):

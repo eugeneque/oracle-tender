@@ -16,7 +16,7 @@ from datetime import datetime
 import json
 import re
 import time
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
@@ -280,94 +280,175 @@ def card_from_xml(root, card_url: str) -> TenderCard:
     return card
 
 
-# Данные корневого Vue-приложения карточки, когда они пришли. Приложение объявлено в странице
-# как `const app = new Vue(…)`; на случай другого имени — корень по `__vue__` у элемента.
-# Пока ответ с данными не получен (`isGetDataResponseReceived`), `formData` — пустой каркас
-# формы, и брать его нельзя: выйдет «документов нет».
-_FORM_DATA_SCRIPT = """() => {
-    let vm = null;
-    try { vm = app; } catch (e) { vm = null; }
+def _has_purchase(root) -> bool:
+    """Данные процедуры, а не пустой каркас формы: есть номер процедуры или файлы."""
+
+    return root is not None and (bool(_text(root, ".//purchasecode")) or root.find(".//document") is not None)
+
+
+def _xml_or_none(text: str):
+    try:
+        root = etree.fromstring(text.encode("utf-8"), parser=etree.XMLParser(recover=True, huge_tree=True))
+    except (etree.XMLSyntaxError, ValueError):
+        return None
+    return _lowercase_tags(root) if root is not None else None
+
+
+def purchase_from_response(text: str):
+    """Данные процедуры из ответа внутреннего шлюза площадки (`POST /api/Processing/main`).
+
+    Устройство ответа площадка не описывает; на 16.12.2026 известно лишь, что данные карточки
+    нового вида приходят через него. Поэтому ищем без привязки к полям: XML процедуры (как
+    прежний `xmlData`) — ответом целиком или строкой внутри JSON (в том числе JSON в строке),
+    либо объект с ключом `purchase` — как `formData`. None — данных процедуры в ответе нет."""
+
+    stack: list = [text]
+    seen = 0
+    while stack and seen < 10000:
+        seen += 1
+        item = stack.pop()
+        if isinstance(item, str):
+            value = item.strip()
+            if value.startswith("<"):
+                root = _xml_or_none(value)
+                if _has_purchase(root):
+                    return root
+            elif value.startswith(("{", "[")):
+                try:
+                    stack.append(json.loads(value))
+                except ValueError:
+                    pass
+        elif isinstance(item, dict):
+            if any(str(key).lower() == "purchase" for key in item):
+                root = form_data_xml(item)
+                if _has_purchase(root):
+                    return root
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return None
+
+
+# `formData` корневого Vue-приложения карточки (запасной путь, если ответ шлюза не разобрался).
+# Приложение объявлено в странице как `const app = new Vue(…)`; на случай другого имени —
+# корень по `__vue__` у элемента. Пока данные не пришли, `formData` — пустой каркас формы:
+# его отсекает `_has_purchase`.
+_FIND_VM = """
+    let vm = null, how = null;
+    try { vm = app; how = 'app'; } catch (e) { vm = null; }
     if (!vm || !vm.$data) {
         const el = document.querySelector('#app');
         vm = el && el.__vue__ ? el.__vue__.$root : null;
+        how = vm ? '#app' : null;
     }
     if (!vm) {
         for (const el of document.querySelectorAll('body *')) {
-            if (el.__vue__) { vm = el.__vue__.$root; break; }
+            if (el.__vue__) { vm = el.__vue__.$root; how = '__vue__'; break; }
         }
     }
+"""
+_FORM_DATA_SCRIPT = "() => {" + _FIND_VM + """
     if (!vm || !vm.formData) return null;
-    const info = ((vm.formData.purchase || {}).purchaseinfopanel || {}).purchaseinfo || {};
-    const ready = vm.isGetDataResponseReceived === true
-        || (vm.isGetDataResponseReceived === undefined && !!info.purchasecode);
-    return ready ? JSON.stringify(vm.formData) : null;
+    try { return JSON.stringify(vm.formData); } catch (e) { return null; }
+}"""
+# Что видно на странице, когда данных так и не нашлось, — в журнал для разбора.
+_PROBE_SCRIPT = "() => {" + _FIND_VM + """
+    const out = {vm: how, title: document.title, app: !!document.querySelector('#app')};
+    if (!vm) return out;
+    out.received = String(vm.isGetDataResponseReceived);
+    out.data_keys = Object.keys(vm.$data || {}).slice(0, 40);
+    const fd = vm.formData;
+    out.form_keys = fd ? Object.keys(fd).slice(0, 20) : null;
+    out.purchase_keys = fd && fd.purchase ? Object.keys(fd.purchase).slice(0, 20) : null;
+    return out;
 }"""
 
-# Браузеру нужна только сама площадка: карты, чат, метрика и картинки лишь замедляют
-# загрузку (а `networkidle` из-за них может не наступить вовсе).
-_SKIPPED_RESOURCES = {"image", "media", "font", "stylesheet"}
+# Браузеру не нужны картинки, шрифты и видео; скрипты (в том числе сторонние) и стили грузятся
+# все: без какого-то из них приложение карточки может не запуститься.
+_SKIPPED_RESOURCES = {"image", "media", "font"}
+_WAIT_SECONDS = 45
 
 # Карточка открывается и для документов, и для «Журнала событий» — в один заход по закупке;
 # повторный вызов в течение 5 минут не открывает браузер заново.
 _FORM_DATA_TTL_SECONDS = 300
-_form_data_cache: dict[str, tuple[float, str]] = {}
+_form_data_cache: dict[str, tuple[float, bytes]] = {}
 
 
-def _platform_only(card_url: str):
-    card_host = urlparse(card_url).hostname or ""
-
-    def route_request(route) -> None:
-        request = route.request
-        host = urlparse(request.url).hostname or ""
-        own = host == card_host or host.endswith("sberbank-ast.ru")
-        if request.resource_type in _SKIPPED_RESOURCES or not own:
-            route.abort()
-        else:
-            route.continue_()
-
-    return route_request
+def _skip_heavy(route) -> None:
+    if route.request.resource_type in _SKIPPED_RESOURCES:
+        route.abort()
+    else:
+        route.continue_()
 
 
-def fetch_form_data(card_url: str) -> dict | None:
-    """`formData` карточки нового вида — браузером (данные приходят только скриптом).
+def _gateway_response(response) -> bool:
+    return response.request.resource_type in {"xhr", "fetch"}
 
-    None — приложение карточки данных так и не получило; адреса запросов страницы при этом
-    пишутся в журнал: по ним видно, что поменялось на площадке."""
+
+def fetch_form_data(card_url: str):
+    """Данные карточки нового вида — браузером (они приходят только скриптом), XML-ем того же
+    устройства, что прежний `xmlData` (теги строчными).
+
+    Источники по очереди: ответы шлюза площадки (`purchase_from_response`), затем `formData`
+    приложения. None — данных нет; тогда в журнал пишутся запросы страницы с началом ответов,
+    ошибки скриптов и состояние приложения — по ним видно, что поменялось на площадке."""
 
     cached = _form_data_cache.get(card_url)
     if cached and time.monotonic() - cached[0] < _FORM_DATA_TTL_SECONDS:
-        return json.loads(cached[1])
+        return _xml_or_none(cached[1].decode("utf-8"))
 
     before_network()  # раздел 200: браузер открывается на десятки секунд
-    requests: list[str] = []
+    responses: list = []
+    errors: list[str] = []
+    bodies: dict[int, str] = {}
+    root = None
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page(user_agent=DEFAULT_USER_AGENT)
-            page.route("**/*", _platform_only(card_url))
-            page.on(
-                "request",
-                lambda request: requests.append(f"{request.method} {request.url}")
-                if request.resource_type in {"xhr", "fetch"}
-                else None,
-            )
+            page.route("**/*", _skip_heavy)
+            page.on("response", lambda response: responses.append(response) if _gateway_response(response) else None)
+            page.on("pageerror", lambda error: errors.append(str(error)[:300]))
             page.goto(card_url, wait_until="domcontentloaded", timeout=40000)
-            try:
-                handle = page.wait_for_function(_FORM_DATA_SCRIPT, timeout=30000, polling=500)
-                payload = handle.json_value()
-            except Exception as exc:  # noqa: BLE001 - данные не пришли: причина — в журнал
+            deadline = time.monotonic() + _WAIT_SECONDS
+            while root is None and time.monotonic() < deadline:
+                page.wait_for_timeout(700)
+                for index, response in enumerate(list(responses)):
+                    if index in bodies:
+                        continue
+                    try:
+                        bodies[index] = response.text()
+                    except Exception as exc:  # noqa: BLE001 - тело ответа недоступно: просто пропускаем
+                        bodies[index] = f"<тело недоступно: {exc}>"
+                        continue
+                    root = purchase_from_response(bodies[index])
+                    if root is not None:
+                        break
+                if root is None:
+                    payload = page.evaluate(_FORM_DATA_SCRIPT)
+                    if isinstance(payload, str):
+                        candidate = form_data_xml(json.loads(payload))
+                        root = candidate if _has_purchase(candidate) else None
+            if root is None:
+                try:
+                    probe = page.evaluate(_PROBE_SCRIPT)
+                except Exception as exc:  # noqa: BLE001 - страница могла упасть
+                    probe = f"не получено: {exc}"
+                seen = [
+                    f"{response.request.method} {response.url} → {response.status}: "
+                    + re.sub(r"\s+", " ", bodies.get(index, ""))[:400]
+                    for index, response in enumerate(responses)
+                ]
                 logger.warning(
-                    f"Карточка Сбербанк-АСТ {card_url}: данные процедуры не получены ({exc}); "
-                    f"запросы страницы: {requests[:20]}"
+                    f"Карточка Сбербанк-АСТ {card_url}: данные процедуры не получены за {_WAIT_SECONDS} с. "
+                    f"Приложение: {probe}. Ошибки скриптов: {errors[:5]}. Ответы: {seen[:12]}"
                 )
-                return None
         finally:
             browser.close()
 
-    if not isinstance(payload, str):
-        return None
-    _form_data_cache[card_url] = (time.monotonic(), payload)
-    return json.loads(payload)
+    if root is not None:
+        _form_data_cache[card_url] = (time.monotonic(), etree.tostring(root, encoding="utf-8"))
+    return root
 
 
 def fetch_purchase_xml(card_url: str):
@@ -386,8 +467,7 @@ def fetch_purchase_xml(card_url: str):
         root = purchase_xml(response.text)
     if root is not None:
         return root
-    form_data = fetch_form_data(card_url)
-    return form_data_xml(form_data) if form_data else None
+    return fetch_form_data(card_url)
 
 
 def is_platform_card(url: str | None) -> bool:
