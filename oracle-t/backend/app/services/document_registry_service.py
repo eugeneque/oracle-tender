@@ -56,6 +56,7 @@ from app.models.catalog_document import (
     DocumentCheckStatus,
     DocumentDateSource,
 )
+from app.db.network_gate import before_network, commit_keeping_objects
 from app.models.catalog_queue import CatalogLookupTask, CatalogQueueReason
 from app.models.log import LogLevel
 from app.models.manufacturer import Manufacturer, Product, ProductCharacteristic, SiType
@@ -369,6 +370,10 @@ def check_documents(
     fingerprints: dict[str, Fingerprint] = {}
     last_request_at: dict[str, float] = {}
     for document in documents:
+        # Итог прошлого документа — в базу до следующего запроса к сайту: иначе вся сверка (сотни
+        # адресов с паузами между ними) шла бы одной транзакцией с правками строк (раздел 200).
+        # Объекты не устаревают — события отчёта ссылаются на них.
+        commit_keeping_objects(db)
         if not gate.allows(document.url):
             document.check_status = DocumentCheckStatus.FORBIDDEN_BY_ROBOTS.value
             document.check_error = None
@@ -454,6 +459,7 @@ def _fetch_fingerprint(url: str) -> Fingerprint:
             follow_redirects=True,
             verify=resolve_verify(url),
         ) as client:
+            before_network()  # раздел 200
             response = client.head(url)
             # HEAD у части серверов запрещён или отвечает не тем, что GET, — тогда тело
             # всё равно придётся читать.
@@ -473,6 +479,7 @@ def _fetch_by_get(client: httpx.Client, url: str) -> Fingerprint:
     digest = hashlib.sha256()
     total = 0
     try:
+        before_network()
         with client.stream("GET", url) as response:
             if response.status_code >= 400:
                 return Fingerprint(error=f"HTTP {response.status_code}")
@@ -604,6 +611,7 @@ def run_check(
 
     outcome = CheckOutcome()
     sync_registry(db, manufacturer=manufacturer, outcome=outcome)
+    commit_keeping_objects(db)  # справочник сведён — дальше сверка ходит в сеть (раздел 200)
     check_documents(db, manufacturer=manufacturer, outcome=outcome, gate=gate)
 
     size_query = select(func.count(CatalogDocument.id)).where(CatalogDocument.is_active.is_(True))

@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -72,6 +74,49 @@ DOWNLOAD_ATTEMPTS = 2
 # иначе производитель просто «потеряет» часть типов.
 SEARCH_ROWS = 500
 MAX_SCAN_RECORDS = 6000
+
+# Реестр лежит — не стоим в очереди за таймаутами (16.12.2026, раздел 200 ARCHITECTURE.md).
+# Запрос к ФГИС, который не отвечает, стоит три попытки по 45 с с паузами — около 4,5 мин
+# на стенде; проход обучения перечитывает десятки карточек, и задача «Справочник продукции»
+# висела часами, ни разу не получив ответа. Два сбоя подряд — реестр считается недоступным,
+# и следующие `OUTAGE_PAUSE_SECONDS` запросы к нему не уходят: шаг сразу получает
+# «ФГИС не отвечает» и честно записывает сбой, а не пустой результат. Состояние общее для
+# процесса — производителей в проходе десятки, и каждый не должен заново проверять, что
+# реестр по-прежнему недоступен. Скачивание файлов сюда не входит: у FILE_URL свои
+# зависания, при живом поиске, и для них есть зеркало.
+OUTAGE_AFTER_FAILURES = 2
+OUTAGE_PAUSE_SECONDS = 600.0
+
+_outage_lock = threading.Lock()
+_outage = {"failures": 0, "until": 0.0}
+
+
+def outage_reason() -> str | None:
+    """Текст для журнала, если реестр сейчас считается недоступным, иначе `None`."""
+
+    with _outage_lock:
+        left = _outage["until"] - time.monotonic()
+    if left <= 0:
+        return None
+    return f"ФГИС не отвечает — запрос не отправлялся (повтор через {max(1, round(left / 60))} мин)"
+
+
+def _note_failure() -> None:
+    with _outage_lock:
+        _outage["failures"] += 1
+        # Счётчик не обнуляется: после паузы хватит одного сбоя, чтобы снова её взять.
+        if _outage["failures"] >= OUTAGE_AFTER_FAILURES:
+            _outage["until"] = time.monotonic() + OUTAGE_PAUSE_SECONDS
+
+
+def _note_success() -> None:
+    with _outage_lock:
+        _outage["failures"] = 0
+        _outage["until"] = 0.0
+
+
+def reset_outage() -> None:
+    _note_success()
 
 _RAW_RESPONSE_LOG_LIMIT = 500
 
@@ -474,6 +519,8 @@ class FgisAdapter:
         for candidate, origin in ((url, "ФГИС"), (mirror_url, "зеркало all-pribors.ru")):
             if not candidate:
                 continue
+            if origin == "ФГИС" and outage_reason() is not None:
+                continue  # реестр не отвечает (см. OUTAGE_AFTER_FAILURES) — сразу к зеркалу
             content = self._download(candidate, origin)
             if content is None:
                 continue
@@ -514,6 +561,10 @@ class FgisAdapter:
         return content
 
     def _get_json(self, url: str, *, params: dict[str, Any], what: str) -> Any | None:
+        skipped = outage_reason()
+        if skipped is not None:
+            self.errors.append(f"{what}: {skipped}")
+            return None
         try:
             with httpx.Client(
                 headers={"User-Agent": DEFAULT_USER_AGENT, "Accept": "application/json"},
@@ -524,7 +575,9 @@ class FgisAdapter:
         except Exception as exc:  # noqa: BLE001 - недоступность ФГИС не прерывает заполнение каталога
             logger.warning(f"ФГИС: запрос «{what}» не выполнен: {exc}")
             self.errors.append(f"{what}: {exc}")
+            _note_failure()
             return None
+        _note_success()
 
         try:
             return response.json()

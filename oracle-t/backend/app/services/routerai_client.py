@@ -25,6 +25,7 @@ import pydantic
 from loguru import logger
 from sqlalchemy.orm import Session
 
+from app.db.network_gate import before_network
 from app.services.ai_provider_service import (
     PROVIDER_DEEPSEEK,
     PROVIDER_LABELS,
@@ -142,6 +143,7 @@ def _chat_completion(
     if response_format is not None:
         body["response_format"] = response_format
 
+    before_network()  # ответ модели — минуты; транзакцию задачи не держим (раздел 200)
     response = httpx.post(
         f"{base_url.rstrip('/')}/chat/completions",
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},

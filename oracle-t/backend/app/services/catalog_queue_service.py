@@ -28,6 +28,7 @@ from loguru import logger
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.db.network_gate import released_during_network
 from app.db.session import SessionLocal
 from app.models.catalog_queue import CatalogLookupTask, CatalogQueueReason, CatalogQueueStatus
 from app.models.log import LogLevel
@@ -289,7 +290,10 @@ def run_task(db: Session, task: CatalogLookupTask) -> CatalogQueueStatus:
         db.commit()
 
         try:
-            outcome = handler(db, task)
+            # ФГИС, сайты, модели ИИ отвечают минутами: пока задача их ждёт, транзакция с одними
+            # чтениями отпускается (раздел 200, `network_gate`).
+            with released_during_network(db):
+                outcome = handler(db, task)
         except Exception as exc:  # noqa: BLE001 - сбой задачи не должен ронять остальную очередь
             db.rollback()
             logger.warning(

@@ -32,6 +32,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.http_utils import DEFAULT_USER_AGENT, resolve_verify
+from app.db.network_gate import before_network
 from app.models.log import LogLevel
 from app.models.manufacturer import (
     CharacteristicSource,
@@ -116,6 +117,7 @@ class RobotsGate:
         parser = RobotFileParser()
         parser.set_url(f"{origin}/robots.txt")
         try:
+            before_network()  # раздел 200
             response = httpx.get(
                 f"{origin}/robots.txt",
                 headers={"User-Agent": self._user_agent},
@@ -202,6 +204,7 @@ def ingest_manuals(
                 outcome.reused_documents += 1
                 outcome.characteristics_saved += _apply(db, product, parsed[url], actor=actor)
                 product.manual_read_url = url
+                db.commit()  # до следующего скачивания — без записей в сессии (раздел 200)
                 continue
 
             # Предел считается по числу разобранных документов, и проверяется он здесь, а
@@ -233,6 +236,7 @@ def ingest_manuals(
             parsed[url] = characteristics
             outcome.characteristics_saved += saved
             product.manual_read_url = url
+            db.commit()  # до следующего скачивания — без записей в сессии (раздел 200)
 
     log_action(
         db,
@@ -366,6 +370,7 @@ def _download_text(client: httpx.Client, url: str) -> str | None:
     """Файл руководства → текст. `None` — не скачался, слишком велик или формат не поддержан."""
 
     try:
+        before_network()  # раздел 200
         with client.stream("GET", url) as response:
             response.raise_for_status()
             buffer = io.BytesIO()

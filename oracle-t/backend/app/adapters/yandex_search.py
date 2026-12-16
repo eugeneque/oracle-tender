@@ -27,6 +27,8 @@ from urllib.parse import urlparse
 import httpx
 from loguru import logger
 
+from app.db.network_gate import before_network
+
 SEARCH_URL = "https://searchapi.api.cloud.yandex.net/v2/web/search"
 REQUEST_TIMEOUT_SECONDS = 60.0
 # Сколько документов просить у выдачи. Больше десятка не нужно: годный документ либо в
@@ -95,6 +97,7 @@ class YandexSearchClient:
             "userAgent": self._user_agent,
         }
         try:
+            before_network()  # раздел 200
             response = httpx.post(
                 SEARCH_URL,
                 headers={"Authorization": f"Api-Key {self._api_key}"},

@@ -32,6 +32,7 @@ from loguru import logger
 from app.core import activity
 from app.core.config import get_settings
 from app.core.timezones import MOSCOW_TZ, now_msk
+from app.db.network_gate import released_during_network
 from app.db.session import SessionLocal
 from app.models.log import LogLevel
 from app.services.audit import log_action
@@ -338,9 +339,10 @@ def _run_catalog_sites_job() -> None:
                 continue
             manufacturer, adapter = site
             try:
-                outcome = catalog_site_sync.sync_catalog(
-                    db, manufacturer=manufacturer, adapter=adapter
-                )
+                with released_during_network(db):
+                    outcome = catalog_site_sync.sync_catalog(
+                        db, manufacturer=manufacturer, adapter=adapter
+                    )
                 logger.info(
                     f"Каталог {adapter_key}: создано {outcome.products_created}, обновлено "
                     f"{outcome.products_updated}, характеристик {outcome.characteristics_saved}, "
@@ -362,7 +364,8 @@ def _run_document_registry_job() -> None:
 
     db = SessionLocal()
     try:
-        outcome = document_registry_service.run_check(db)
+        with released_during_network(db):
+            outcome = document_registry_service.run_check(db)
         logger.info(f"Сверка документов по СИ и руководств: {outcome.summary()}")
     except Exception as exc:  # noqa: BLE001 - сбой сверки не должен ронять планировщик
         logger.warning(f"Сверка документов по СИ и руководств завершилась ошибкой: {exc}")
@@ -404,7 +407,8 @@ def _run_upper_software_job() -> None:
 
     db = SessionLocal()
     try:
-        outcomes = upper_software_service.sync_all(db)
+        with released_during_network(db):
+            outcomes = upper_software_service.sync_all(db)
         for outcome in outcomes:
             logger.info(f"ПО верхнего уровня {outcome.adapter_key}: {outcome.summary()}")
     except Exception as exc:  # noqa: BLE001 - сбой чтения списков не должен ронять планировщик

@@ -15,6 +15,7 @@ import httpx
 from loguru import logger
 
 from app.core.config import get_settings
+from app.db.network_gate import before_network
 
 DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (compatible; SovaScannerBot/1.0; +tender collection for Sova Scanner)"
@@ -265,6 +266,9 @@ def fetch_with_retry(
     last_exc: Exception | None = None
     for attempt in range(1, attempts + 1):
         try:
+            # Фоновая задача справочника не ждёт ответа сайта с открытой транзакцией
+            # (раздел 200): гейт отпускает её, если в ней были только чтения.
+            before_network()
             response = client.request(method, url, **kwargs)
             if response.status_code >= 500 or response.status_code == 429:
                 raise httpx.HTTPStatusError(

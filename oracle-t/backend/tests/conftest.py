@@ -52,6 +52,18 @@ def _migrated_test_database() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _fgis_answers():
+    """«ФГИС не отвечает» помнится на весь процесс (`fgis.OUTAGE_PAUSE_SECONDS`, раздел 200):
+    сбои, которые изображает один тест, не должны отключать реестр следующим."""
+
+    from app.adapters import fgis
+
+    fgis.reset_outage()
+    yield
+    fgis.reset_outage()
+
+
+@pytest.fixture(autouse=True)
 def _no_eis_file_list_mirrors(monkeypatch):
     """Перечень файлов ЕИС с 15.12.2026 сначала спрашивается у Госплана и Тендерплана
     (`eis_file_list`, раздел 195) — живые сервисы, тестам они не нужны: без подмены тест

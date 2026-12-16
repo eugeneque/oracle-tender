@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_admin
+from app.db.network_gate import released_during_network
 from app.db.session import get_db
 from app.models.manufacturer import CharacteristicSource, Product, ProductCharacteristic, SiType
 from app.models.user import User
@@ -137,7 +138,9 @@ def post_search_si_types(
     admin: User = Depends(require_admin),
 ):
     manufacturer = _get_manufacturer_or_404(db, manufacturer_id)
-    si_types = product_catalog_service.search_si_types(db, manufacturer, actor=admin)
+    # ФГИС отвечает минутами — без открытой транзакции запроса (раздел 200).
+    with released_during_network(db):
+        si_types = product_catalog_service.search_si_types(db, manufacturer, actor=admin)
     return [product_catalog_service.si_type_to_out(si_type) for si_type in si_types]
 
 
@@ -559,14 +562,15 @@ def post_catalog_site_sync_now(
             ),
         )
     manufacturer, adapter = site
-    outcome = catalog_site_sync.sync_catalog(
-        db,
-        manufacturer=manufacturer,
-        adapter=adapter,
-        actor=admin,
-        use_ai=use_ai,
-        full_refresh=full_refresh,
-    )
+    with released_during_network(db):
+        outcome = catalog_site_sync.sync_catalog(
+            db,
+            manufacturer=manufacturer,
+            adapter=adapter,
+            actor=admin,
+            use_ai=use_ai,
+            full_refresh=full_refresh,
+        )
     return CatalogSyncOutcomeOut(**vars(outcome))
 
 
@@ -602,9 +606,10 @@ def post_ingest_manuals(
             status_code=status.HTTP_404_NOT_FOUND, detail="Производитель не найден"
         )
 
-    outcome = product_manual_ingest.ingest_manuals(
-        db, manufacturer, actor=admin, limit=limit, use_ai=use_ai, refresh=refresh
-    )
+    with released_during_network(db):
+        outcome = product_manual_ingest.ingest_manuals(
+            db, manufacturer, actor=admin, limit=limit, use_ai=use_ai, refresh=refresh
+        )
     return ManualIngestOutcomeOut(**vars(outcome))
 
 
@@ -832,9 +837,10 @@ def post_discover_documents(
     руководство. Только ссылки; разбор — «Разобрать руководства»."""
 
     manufacturer = _get_manufacturer_or_404(db, manufacturer_id)
-    outcome = document_discovery.discover_documents(
-        db, manufacturer, actor_id=admin.id, limit=limit
-    )
+    with released_during_network(db):
+        outcome = document_discovery.discover_documents(
+            db, manufacturer, actor_id=admin.id, limit=limit
+        )
     return DiscoveryOutcomeOut(**vars(outcome))
 
 

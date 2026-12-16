@@ -39,6 +39,7 @@ from bs4 import BeautifulSoup
 from loguru import logger
 
 from app.adapters.http_utils import resolve_verify, user_agent_for
+from app.db.network_gate import before_network
 
 # Страница реестра ГИСП и JSON-запрос её грида.
 GISP_PP719_PAGE = "https://gisp.gov.ru/pp719v2/pub/prod/"
@@ -115,6 +116,7 @@ def is_browser_check(response: httpx.Response) -> bool:
 
 def _get(client: httpx.Client, url: str) -> httpx.Response:
     try:
+        before_network()  # ГИСП днём отвечает минутами; транзакцию опроса не держим (раздел 200)
         response = client.get(url)
     except httpx.HTTPError as exc:
         raise RegistryUnavailable(f"{url} не ответил: {exc}") from exc
@@ -177,6 +179,7 @@ def _gisp_post(client: httpx.Client, body: dict) -> dict:
     last_error = ""
     for attempt in range(1, GISP_ATTEMPTS + 1):
         try:
+            before_network()
             response = client.post(GISP_PP719_API, json=body)
         except httpx.HTTPError as exc:
             last_error = f"не ответил: {exc.__class__.__name__}"

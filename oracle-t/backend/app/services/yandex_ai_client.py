@@ -23,6 +23,7 @@ import pydantic
 from loguru import logger
 from sqlalchemy.orm import Session
 
+from app.db.network_gate import before_network
 from app.models.integration_setting import YandexAiStudioSettings
 from app.services.ai_provider_service import (
     PROVIDER_QWEN,
@@ -297,6 +298,7 @@ def _run_with_retries(
             )
 
         try:
+            before_network()  # ответ модели — минуты; транзакцию задачи не держим (раздел 200)
             result = model.run(
                 [
                     {"role": "system", "text": system_prompt},
@@ -403,6 +405,7 @@ def embed_text(db: Session, text: str, *, model_name: str = EMBEDDINGS_MODEL) ->
     last_error: Exception | None = None
     for attempt in range(1, RETRY_ATTEMPTS + 1):
         try:
+            before_network()
             result = model.run(text[:EMBEDDING_MAX_CHARS], timeout=DEFAULT_TIMEOUT_SECONDS)
             return list(result.embedding), f"{model_name}:{model.version}"
         except Exception as exc:  # noqa: BLE001 - сетевые сбои и квоты лечатся повтором

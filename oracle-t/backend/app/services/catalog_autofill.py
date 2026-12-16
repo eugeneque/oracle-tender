@@ -40,6 +40,7 @@ from loguru import logger
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.db.network_gate import released_during_network
 from app.db.session import SessionLocal
 from app.models.catalog_queue import CatalogLookupTask, CatalogQueueReason, CatalogQueueStatus
 from app.models.manufacturer import Manufacturer, Product, SiType
@@ -213,7 +214,9 @@ def _process_all(*, with_upper_software: bool = True) -> None:
 
     db = SessionLocal()
     try:
-        for outcome in upper_software_service.sync_all(db):
+        with released_during_network(db):
+            outcomes = upper_software_service.sync_all(db)
+        for outcome in outcomes:
             logger.info(f"ПО верхнего уровня {outcome.adapter_key}: {outcome.summary()}")
     except Exception as exc:  # noqa: BLE001 - списки ПО не должны ронять поток очереди
         logger.warning(f"Чтение списков ПО верхнего уровня после автозаполнения: {exc}")

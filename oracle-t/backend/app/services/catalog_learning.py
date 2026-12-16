@@ -188,6 +188,9 @@ def refresh_cards(
             continue
         _apply_search_result(si_type, result)
         refreshed += 1
+        # Каждую карточку — сразу: иначе следующий запрос к ФГИС (минуты при таймаутах) шёл
+        # бы с несохранённой правкой в сессии, и транзакцию нельзя было бы отпустить (раздел 200).
+        db.commit()
     db.commit()
     return refreshed
 

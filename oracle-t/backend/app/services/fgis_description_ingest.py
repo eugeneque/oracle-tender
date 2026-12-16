@@ -152,9 +152,11 @@ def ingest_description_types(
             for p in products
             if stale or (not _has_fgis_characteristics(db, p) and p.fgis_description_read_version != version)
         ]
+        # Факты карточки сохраняются до обращения к ФГИС и модели: с ними в сессии транзакцию
+        # на время скачивания и разбора (минуты) не отпустить (раздел 200).
+        db.commit()
         if not targets:
             outcome.skipped_up_to_date += 1
-            db.commit()
             continue
 
         if not si_type.description_type_text or refresh:

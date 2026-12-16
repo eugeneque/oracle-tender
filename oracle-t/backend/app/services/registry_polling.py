@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session, undefer
 from app.adapters import admission_registries
 from app.adapters.admission_registries import RegistryFile, RegistryRow, RegistryUnavailable
 from app.core.config import get_settings
+from app.db.network_gate import released_during_network
 from app.db.session import SessionLocal
 from app.models.log import LogLevel
 from app.models.manufacturer import Manufacturer, Product, SiType
@@ -608,7 +609,9 @@ def poll_all_scheduled() -> None:
     db = SessionLocal()
     try:
         for registry in POLLABLE:
-            poll = run_poll(db, registry, method=PollMethod.DOWNLOAD)
+            # Выгрузку ГИСП ждём минутами — без открытой транзакции (раздел 200).
+            with released_during_network(db):
+                poll = run_poll(db, registry, method=PollMethod.DOWNLOAD)
             logger.info(f"Реестр {registry}: {poll.status} — {poll.message}")
     finally:
         db.close()
