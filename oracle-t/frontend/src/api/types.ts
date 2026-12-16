@@ -2893,7 +2893,8 @@ export interface MarketCodePreview {
   conflicts: {
     variants: number;
     verifications: number;
-    examples: { raw: string; count: number; code: string; modification: string | null }[];
+    /** Все расходящиеся обозначения (до 2000), самые частые сверху; `id` — для выбора в окне подтверждения. */
+    examples: { id: number; raw: string; count: number; code: string; modification: string | null }[];
   };
 }
 

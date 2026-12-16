@@ -242,14 +242,109 @@ def test_number_without_brackets():
     assert not any(g.codes for g in decoder.groups("580А", book))
 
 
+def test_confirm_codes_except_selected_variants(client, mir, db_session, admin_user):
+    """«Верны все, кроме одной позиции» (аналитик 16.12.2026, раздел 201): отметка справочника без причины, у снятых
+    обозначений — интерфейс модификации решением аналитика, и тогда причина обязательна."""
+
+    from app.api.endpoints import meter_market as endpoints
+    from app.schemas.meter_market import ConfirmCodesIn
+    from app.services import meter_market_edits as edits
+
+    db = db_session
+    dictionary.save_code_entry(db, {"code": "G2", "meaning": "Тип интерфейса — интерфейс сотовой связи GSM"}, type_id=mir["type_id"])
+    dictionary.save_code_entry(db, {"code": "R", "meaning": "Тип интерфейса — интерфейс RS-485"}, type_id=mir["type_id"])
+    mod = db.execute(text("SELECT modification_id FROM meter_market_variants WHERE id = :v"), {"v": mir["variant"]}).scalar()
+    raw = "МИР С-07.05S-57-5(10)-G2R-HQ-G-D"
+    other = db.execute(
+        text("INSERT INTO meter_market_variants (type_id, raw, norm_key, modification_id, mapped_by) "
+             "VALUES (:t, :r, :k, :m, 'auto') RETURNING id"),
+        {"t": mir["type_id"], "r": raw, "k": modification_key(raw), "m": mod},
+    ).scalar()
+    dictionary.reapply_codebook(db, mir["type_id"])
+    conflicts = dictionary.code_preview(db, mir["type_id"])["conflicts"]
+    assert {e["id"] for e in conflicts["examples"]} == {mir["variant"], other}
+
+    with pytest.raises(edits.ReasonRequired):  # снята галочка — нужна причина (проверка до любых изменений)
+        endpoints.post_confirm_codes(mir["type_id"], ConfirmCodesIn(keep_modification=[other]), db=db, user=admin_user)
+    done = endpoints.post_confirm_codes(
+        mir["type_id"], ConfirmCodesIn(keep_modification=[other], reason="по описанию типа G2R — только RS", reason_kind="rule_wrong"),
+        db=db, user=admin_user,
+    )
+    assert done == {"id": mir["type_id"], "codes_confirmed": True, "kept_modification": 1}
+    assert _interface(db, mir["variant"]) == "RS, GSM"  # отмеченное — по коду
+    kept = db.execute(text("SELECT interface, interface_source FROM meter_market_variants WHERE id = :v"), {"v": other}).one()
+    assert tuple(kept) == ("RS", "manual")  # снятое — модификация, решением аналитика
+    # снятое больше не расходится с отчётом: при снятии отметки вернётся на согласование только отмеченное
+    assert [e["id"] for e in dictionary.code_preview(db, mir["type_id"])["conflicts"]["examples"]] == [mir["variant"]]
+
+
+def test_confirm_codes_needs_no_reason_when_all_correct(client, mir, db_session, admin_user):
+    from app.api.endpoints import meter_market as endpoints
+    from app.schemas.meter_market import ConfirmCodesIn
+
+    db = db_session
+    dictionary.save_code_entry(db, {"code": "G2", "meaning": "Тип интерфейса — интерфейс сотовой связи GSM"}, type_id=mir["type_id"])
+    dictionary.save_code_entry(db, {"code": "R", "meaning": "Тип интерфейса — интерфейс RS-485"}, type_id=mir["type_id"])
+    done = endpoints.post_confirm_codes(mir["type_id"], ConfirmCodesIn(), db=db, user=admin_user)
+    assert done["codes_confirmed"] is True and done["kept_modification"] == 0
+    assert _interface(db, mir["variant"]) == "RS, GSM"
+
+
 def test_design_respects_letter_role():
     book = _book("61678-15")
     # E после функций — наружная установка (сплит); нет ни E, ни S — «внутренней установки на щит»
     assert decoder.attributes("МИР С-05.10-230-5(80)-Z1B-KNQ-E-D", book)[0].value == "split"
     assert decoder.attributes("МИР С-07.05S-230-5(10)-R-Q-D", book)[0].value == "cabinet"
     assert decoder.attributes("МИР С-07.05S-230-5(10)-RZ1B-Q-S-D", book)[0].value == "din"
-    # «S2T2HQ» не раскладывается, но буква S в нём есть — правило «нет символа E/S» не применяется
-    assert decoder.attributes("МИР С-07.05S-230-5(10)-RR-S2T2HQ-D", book)[0] is None
+    # «S2T2HQ» — функции: два слаботочных реле, два входа ТС, H, Q. S здесь реле, а не DIN-рейка, — шкафное
+    # (аналитик 16.12.2026, раздел 201: «первое встречающееся S — реле, вторая S — DIN-рейка»)
+    assert decoder.attributes("МИР С-07.05S-230-5(10)-RR-S2T2HQ-D", book)[0].value == "cabinet"
+    for raw in ("МИР C-07.02S-57-5(10)-G2R-S2T2HQ-G-D", "МИР C-07.02S-57-5(10)-G2R-S2T2LQ-G-D",
+                "МИР C-07.02S-57-5(10)-RR-S2T2HQ-D", "МИР C-07.02S-57-5(10)-RR-S2T2LQ-D", "МИР С-04.10-230-5(100)-R-S3T1-D"):
+        assert decoder.attributes(raw, book)[0].value == "cabinet", raw
+    for raw in ("МИР C-07.02S-57-5(10)-RRZ1B-S2T2LQ-SZ-D", "МИР C-07.02S-57-5(10)-RRZ1B-S2T2LQW-SZ-D"):
+        assert decoder.attributes(raw, book)[0].value == "din", raw
+    # количество не делает L (LPWAN/резервное питание) интерфейсом: серия интерфейсов — только «RR»
+    assert _channels("МИР C-07.02S-57-5(10)-RR-S2T2LQ-D", "61678-15") == {"RS"}
+
+
+def test_mir_module_digit_after_interface_letter():
+    """«PZ1F» — PLC, ZigBee (модуль 1), радиоинтерфейс (аналитик 16.12.2026, раздел 201). Группа не раскладывалась, и
+    интерфейсом становилась «E» наружной установки после функций — «Ethernet». Цифра после буквы интерфейса — исполнение
+    модуля, раз справочник типа так пишет («G2 — … (цифра — исполнение модуля)»)."""
+
+    book = decoder.codebook([
+        ("P", "Тип интерфейса — интерфейс PLC; в протоколе обмена — протокол счётчиков НПО «МИР»"),
+        ("Z", "Тип интерфейса — интерфейс ZigBee; в дополнительных функциях — разъём для внешней антенны ZigBee"),
+        ("F", "Тип интерфейса — радиоинтерфейс; в дополнительных функциях — разъём для внешней антенны радиомодема"),
+        ("G", "Тип интерфейса — интерфейс сотовой связи; в дополнительных функциях — разъём для внешней антенны"),
+        ("R", "Тип интерфейса — интерфейс RS-485"), ("K", "Функции — силовое реле"), ("N", "Функции — контроль тока в нейтрали"),
+        ("Q", "Функции — измерение показателей качества электроэнергии"),
+        ("E", "Тип интерфейса — интерфейс Ethernet; в дополнительных функциях — счётчик наружной установки"),
+        ("G2", "Тип интерфейса — интерфейс сотовой связи GSM (цифра — исполнение модуля)"),
+    ])
+    raw = "МИР С-05.10-230-5(80)-PZ1F-KNQ-E-D"
+    assert {c for h in decoder.interface_hits(raw, book) for c in h.channels} == {"PLC", "ZigBee", "RF"}
+    assert decoder.attributes(raw, book)[0].value == "split"
+    assert {c for h in decoder.interface_hits("МИР С-07.05S-230-5(10)-GRPZ1F-S2T2LQ-G-D", book) for c in h.channels} == \
+        {"GSM", "RS", "PLC", "ZigBee", "RF"}
+    # без слова справочника про исполнение модуля цифра у кода интерфейса не читается
+    plain = decoder.codebook([(c.code, c.meaning) for c in book.codes if c.code != "G2"])
+    assert not any(g.codes for g in decoder.groups("X-PZ1F", plain) if g.text == "PZ1F")
+
+
+def test_counted_codes_stay_narrow():
+    """Цифра-количество читается только между буквами и без кодов только об интерфейсе (раздел 201): «R1», «M7» в
+    конце группы — номер или опечатка, «A1R2» — класс A1 и непрочитанное «R2», «JPQ2VZ» у Энергомеры не даёт PLC."""
+
+    book = decoder.codebook([
+        ("S", "Функции — слаботочное реле; в дополнительных функциях — счётчик внутренней установки на DIN-рейку"),
+        ("T", "Функции — вход ТС"), ("Q", "Функции — измерение показателей качества"), ("A1", "Класс точности 1"),
+        ("R", "Дополнительные функции — защита от выкручивания винтов"), ("P", "Интерфейс — PLC"),
+    ])
+    assert [c.code for g in decoder.groups("X-S2T2Q", book) for c in g.codes] == ["S", "T", "Q"]
+    for raw in ("X-R1", "X-A1R2", "X-PS2Q"):
+        assert not any(g.counted for g in decoder.groups(raw, book)), raw
 
 
 def test_nartis_design_from_body_codes():

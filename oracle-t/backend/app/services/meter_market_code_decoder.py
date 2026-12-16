@@ -115,6 +115,10 @@ class Code:
     # 15.12.2026, раздел 193). Берётся только для кода модуля связи (`module_hits`): в других позициях такое значение
     # чаще описывает исполнение.
     verbatim: str = ""
+    # Позиции обозначения, о которых говорит значение («Функции — слаботочное реле; в дополнительных функциях — …
+    # DIN-рейку» у МИР: функции и дополнительные функции), и позиция, где код задаёт исполнение (16.12.2026, раздел 201)
+    roles: tuple[str, ...] = ()
+    design_role: str = ""
 
     @property
     def interface(self) -> bool:
@@ -219,6 +223,23 @@ def _design_of(meaning: str) -> tuple[str | None, str]:
     return None, ""
 
 
+_ROLE_STOP = {"в", "во", "на", "для"}
+
+
+def _role_key(fragment: str) -> str:
+    """Позиция обозначения, о которой говорит фрагмент значения: «Функции — …» и «в дополнительных функциях — …» —
+    «функци» и «дополн функци», «Тип интерфейса — …» — «тип интерф». Пусто — фрагмент не о позиции: «Класс точности
+    0,2S/0,5, интервал между поверками 10 лет — МИР С-07» — это пояснение, а не роль (больше трёх слов до тире)."""
+
+    match = _ROLE.match(fragment)
+    if not match:
+        return ""
+    words = [w for w in re.findall(r"[а-яёa-z]+", re.sub(r"\([^)]*\)", "", match.group(1)).lower()) if w not in _ROLE_STOP]
+    if not words or len(words) > 3 or _NUMBER_ROLE.match(match.group(1).strip()):
+        return ""
+    return " ".join(w[:6] for w in words)
+
+
 def _phase_of(meaning: str) -> tuple[str | None, str]:
     for fragment in _fragments(meaning):
         if _NOT_METER.search(fragment) and not _METER.search(fragment):
@@ -301,6 +322,27 @@ class Codebook:
             changed = changed or pattern != c.pattern.pattern
             loose.append(replace(c, pattern=re.compile(pattern)) if pattern != c.pattern.pattern else c)
         return loose if changed else []  # нечего ослаблять — запасное чтение ничего не даст
+
+    @cached_property
+    def module_digits(self) -> bool:
+        """Справочник говорит, что цифра после буквы интерфейса — исполнение модуля («G2 — GSM (цифра — исполнение
+        модуля)» у МИР): тогда «Z1» в «GRPZ1F» — ZigBee, а не нерасшифрованная группа (раздел 201)."""
+
+        return any(_MODULE_DIGIT.search(c.meaning) for c in self.codes)
+
+    @cached_property
+    def counted(self) -> list[tuple[Code, Code]]:
+        """Коды с цифрой после буквы (16.12.2026, раздел 201): у функций — количество («S2T2HQ» у МИР — два
+        слаботочных реле, два входа ТС, H, Q), у интерфейса — исполнение модуля, если справочник так и пишет
+        (`module_digits`). Пары «код с цифрой — код справочника»: в разбор идёт код справочника."""
+
+        return [
+            (replace(c, pattern=re.compile(f"(?:{c.pattern.pattern})[1-9]")), c) for c in self.plain
+            if (self.module_digits or not c.interface) and re.fullmatch(r"[A-Z]+", normalize(c.code))
+        ]
+
+
+_MODULE_DIGIT = re.compile(r"цифр\w*\s*[—–-]\s*исполнени\w*\s+модул", re.I)
 
 
 # «\(\d+\)» или «\(2\)» сразу после буквы в шаблоне кода
@@ -426,8 +468,10 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
                 and not re.search(r"[;—–:]", label) and _MODULE_CODE.fullmatch(normalize(code.strip())) \
                 and len(re.findall(r"[A-Z]", normalize(code.strip()))) >= 2:  # «100A» — ток, не код модуля
             verbatim = label
+        roles = tuple(dict.fromkeys(k for k in (_role_key(f) for f in _fragments(meaning)) if k))
         book.codes.append(Code(code.strip(), meaning.strip(), pattern, channels, ambiguous, pure, absence,
-                               design, design_text, phase, phase_text, extra, vague, verbatim))
+                               design, design_text, phase, phase_text, extra, vague, verbatim,
+                               roles=roles, design_role=_role_key(design_text) if design else ""))
     # длинные коды раньше: «131RAL» раньше «131», «Z1B» раньше «Z»
     book.codes.sort(key=lambda c: -len(c.pattern.pattern))
     return book
@@ -519,6 +563,7 @@ class Group:
     start: int
     fixed: str = ""  # прочитано с поправкой на опечатку поверителя — что поправлено (для пояснения)
     swappable: bool = False  # сменный модуль после «см»/«+» («+см.м2GS04»), раздел 192
+    counted: tuple[str, ...] = ()  # коды, прочитанные с цифрой-количеством («S2» в «S2T2HQ»), раздел 201
 
     @property
     def options(self) -> bool:
@@ -616,6 +661,33 @@ def _read_typo(token: str, book: Codebook) -> tuple[tuple[Code, ...], str]:
         if codes:
             return codes, f"«{token}» прочитано как «O{token[1:]}» — ноль вместо буквы O"
     return (), ""
+
+
+_COUNTED = re.compile(r"(?<=[A-Z])[1-9](?=[A-Z])")
+
+
+def _read_counted(token: str, book: Codebook) -> tuple[tuple[Code, ...], tuple[str, ...]]:
+    """«S2T2HQ» — цифра после кода функции — количество (16.12.2026, раздел 201). Группа оставалась нерасшифрованной,
+    и у МИР С-07 «…-G2R-S2T2HQ-G-D» исполнение бралось из модификации («DIN-рейка»), хотя S здесь — реле, а не
+    «установка на DIN-рейку» в дополнительных функциях: аналитик — шкафное. Строгое чтение всегда главнее.
+
+    Узко, по прогону всех написаний базы: цифра нужна между буквами — в конце группы это номер или опечатка
+    («R1», «M7», «D3», «BPLO3» — код модуля BPL03 с буквой O); в группе нет кодов только об интерфейсе — у Энергомеры
+    «JPQ2VZ» так появлялся бы канал PLC, которого разбор раньше не давал (решает аналитик кодом «Q2»)."""
+
+    if not _COUNTED.search(token) or not book.counted:
+        return (), ()
+    original = {id(variant): code for variant, code in book.counted}
+    found = _segment(token, book.plain + [variant for variant, _ in book.counted])
+    if not found or not any(id(c) in original for c in found):
+        return (), ()
+    # Исполнение модуля у кода интерфейса («Z1» в «GRPZ1F») — только по слову справочника (`module_digits`). Без него —
+    # количество хоть у одного кода не в конце группы («S3T1» — да, «A1R2» — класс A1 и «R2» — нет) и ни одного кода
+    # только об интерфейсе.
+    module = book.module_digits and any(id(c) in original and c.interface for c in found)
+    if not module and (not any(id(c) in original for c in found[:-1]) or any(c.interface and c.pure for c in found)):
+        return (), ()
+    return tuple(original.get(id(c), c) for c in found), tuple(original[id(c)].code for c in found if id(c) in original)
 
 
 _NUMBERED = re.compile(r"(.*[A-Z])([1-9])")
@@ -717,7 +789,10 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
                 codes = _read_numbered(token, book)
             if not codes:
                 codes, fixed = _read_typo(token, book)
-            found.append(Group(token, codes, match.start(), fixed))
+            counted: tuple[str, ...] = ()
+            if not codes:
+                codes, counted = _read_counted(token, book)
+            found.append(Group(token, codes, match.start(), fixed, counted=counted))
     found.sort(key=lambda g: g.start)
     # Одиночная буква — код, только если перед ней уже есть расшифрованная группа или сразу за ней идёт
     # расшифрованная: «С» в «МИР С-04» — часть названия, а не CAN; «R» в «…-5(10)-R-Q-D» — RS-485;
@@ -907,6 +982,22 @@ def _attribute(found: list[tuple[str, str]], title: str, labels: dict[str, str] 
     return Attribute(values[0], "по справочнику расшифровки кодов: " + explained)
 
 
+def group_role(group: Group) -> str:
+    """Позиция обозначения, в которой стоит группа, — по ролям её кодов (16.12.2026, раздел 201).
+
+    У МИР одна буква значит разное в разных позициях: «S — Функции — слаботочное реле; в дополнительных функциях —
+    счётчик внутренней установки на DIN-рейку». Аналитик: «первое встречающееся S — реле, вторая S — DIN-рейка»
+    («…-RRZ1B-S2T2LQ-SZ-D»). В «S2T2HQ» T, H, Q — только функции, значит и S здесь функция (реле). Позиция берётся,
+    только если её называют коды группы с одной ролью и её допускают все остальные коды; иначе — пусто, код решает
+    как раньше («215» у НЕВА — три позиции цифрами подряд, «SZ» у МИР — обе буквы о двух позициях)."""
+
+    anchors = {c.roles[0] for c in group.codes if len(c.roles) == 1}
+    if len(anchors) != 1:
+        return ""
+    role = anchors.pop()
+    return role if all(role in c.roles for c in group.codes if c.roles) else ""
+
+
 def attributes(raw: str | None, book: Codebook) -> tuple[Attribute | None, Attribute | None]:
     """Исполнение и тип ПУ написания по справочнику. Код из серии интерфейсов в исполнение не идёт
     (у МИР `E` — Ethernet в интерфейсах и наружная установка в дополнительных функциях)."""
@@ -915,19 +1006,27 @@ def attributes(raw: str | None, book: Codebook) -> tuple[Attribute | None, Attri
     interface = {id(h.code) for h in interface_hits(raw, book) if h.code is not None and h.code.interface and not h.stray}
     designs: list[tuple[str, str]] = []
     phases: list[tuple[str, str]] = []
+    present: set[str] = set()  # коды написания, кроме стоящих не в той позиции, где задают исполнение
     for group in all_groups:
+        role = group_role(group)
         for code in group.codes:
             # Код из серии интерфейсов с несколькими ролями (у МИР «E» — Ethernet и наружная установка) в исполнение
             # не идёт. Кроме «только mod»: ФОБОС M(n) — «счётчик шкафного исполнения с возможностью установки
             # сменного модуля связи» — одной фразой и корпус, и место под модуль (07.12.2026).
             mod_only = code.channels == ("mod",)
-            if code.design and (mod_only or not (id(code) in interface and len(_fragments(code.meaning)) > 1)):
+            # «S2T2HQ» — S здесь слаботочное реле, DIN-рейка — «S» в доп. функциях; «S1», «S3» — число реле: количество
+            # бывает у функций, не у исполнения корпуса. Такая буква не считается и для «(нет символа E/S)».
+            elsewhere = bool(code.design) and (
+                code.code in group.counted or bool(code.design_role and role and code.design_role != role)
+            )
+            if not elsewhere:
+                present.add(normalize(code.code))
+            if code.design and not elsewhere and (mod_only or not (id(code) in interface and len(_fragments(code.meaning)) > 1)):
                 designs.append((code.design, f"{code.code} — {code.design_text}" + (f" ({group.fixed})" if group.fixed else "")))
             if code.phase:
                 phases.append((code.phase, f"{code.code} — {code.phase_text}"))
     if not designs and book.design_absence and (interface or any(g.options for g in all_groups)):
         first = next((i for i, g in enumerate(all_groups) if g.codes), len(all_groups))
-        present = {normalize(c.code) for g in all_groups for c in g.codes}
         loose = "".join(g.text for g in all_groups[first:] if not g.codes)
         for rule in book.design_absence:
             if not any(letter in present or letter in loose for letter in rule.letters):

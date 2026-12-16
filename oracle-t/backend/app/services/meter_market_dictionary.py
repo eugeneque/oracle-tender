@@ -564,6 +564,31 @@ def update_type(db: Session, type_id: int, values: dict[str, Any]) -> MeterMarke
     return si_type
 
 
+def keep_modification_interface(db: Session, type_id: int, variant_ids: list[int]) -> list[tuple[int, str]]:
+    """Обозначения, где код дал неверный интерфейс, при подтверждении справочника (16.12.2026, раздел 201): интерфейс
+    модификации остаётся решением аналитика по написанию (`manual`), пересчёт его не трогает. Аналитик: «верны все,
+    кроме одной позиции» — «МИР С-05…-PZ1F-KNQ-E-D» по коду «Ethernet», а по описанию типа PZ1F — PLC, ZigBee, RF, как у
+    модификации. Возвращает (id, интерфейс) изменённых."""
+
+    if not variant_ids:
+        return []
+    rows = db.execute(
+        text("SELECT v.id, m.interface FROM meter_market_variants v "
+             "LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
+             "WHERE v.id = ANY(:ids) AND v.type_id = :t"),
+        {"ids": sorted(set(variant_ids)), "t": type_id},
+    ).all()
+    if len(rows) != len(set(variant_ids)):
+        raise HTTPException(status_code=422, detail="Часть обозначений не относится к этому типу — обновите окно и выберите снова")
+    missing = [r.id for r in rows if not (r.interface or "").strip()]
+    if missing:
+        raise HTTPException(status_code=422, detail="У модификации обозначения нет интерфейса — оставить его нельзя, "
+                                                    "исправьте интерфейс обозначения в «Приборах»")
+    for r in rows:
+        set_variant_interface(db, r.id, r.interface)
+    return [(r.id, r.interface) for r in rows]
+
+
 def create_type(db: Session, values: dict[str, Any]) -> MeterMarketType:
     """Новый код СИ для ручной расшифровки; в отчёт он попадает только после решения аналитика."""
 
@@ -1157,17 +1182,20 @@ def code_preview(db: Session, type_id: int, raw: str | None = None, *, limit: in
     }
 
 
-def _code_conflicts(db: Session, type_id: int, book: Any, table: Any, *, limit: int = 12) -> dict[str, Any]:
+def _code_conflicts(db: Session, type_id: int, book: Any, table: Any, *, limit: int = 2000) -> dict[str, Any]:
     """Обозначения, где интерфейс по коду расходится с модификацией (раздел 158): что изменится в отчёте,
-    если отметить справочник проверенным, — до отметки они «На согласовании», в отчёте модификация."""
+    если отметить справочник проверенным, — до отметки они «На согласовании», в отчёте модификация.
+
+    С 16.12.2026 (раздел 201) — все обозначения с id, а не 12 самых частых: в окне подтверждения аналитик снимает
+    отметку с тех, где код дал неверно («верны все, кроме одной позиции»)."""
 
     rows = db.execute(
         text(
-            "SELECT v.raw, m.interface AS mod_interface, coalesce(sum(mv.count), 0) AS count FROM meter_market_variants v "
+            "SELECT v.id, v.raw, m.interface AS mod_interface, coalesce(sum(mv.count), 0) AS count FROM meter_market_variants v "
             "JOIN meter_market_modifications m ON m.id = v.modification_id "
             "LEFT JOIN meter_verification_monthly mv ON mv.variant_id = v.id "
             "WHERE v.type_id = :t AND v.excluded_reason IS NULL AND v.interface_source IS DISTINCT FROM 'manual' "
-            "GROUP BY v.id, v.raw, m.interface ORDER BY 3 DESC"
+            "GROUP BY v.id, v.raw, m.interface ORDER BY count DESC, v.raw"
         ),
         {"t": type_id},
     ).all()
@@ -1178,7 +1206,7 @@ def _code_conflicts(db: Session, type_id: int, book: Any, table: Any, *, limit: 
             continue
         _, review = interface_rules.guard_against_modification(d, r.mod_interface, confirmed=False)
         if review and d.label is not None and not d.from_description:
-            found.append({"raw": r.raw, "count": int(r.count), "code": d.label, "modification": r.mod_interface})
+            found.append({"id": r.id, "raw": r.raw, "count": int(r.count), "code": d.label, "modification": r.mod_interface})
     return {
         "variants": len(found),
         "verifications": sum(f["count"] for f in found),

@@ -322,7 +322,14 @@ def _mir_design(raw: str, description: str) -> AttributeProposal | None:
     parts = raw.upper().translate(interface_rules._CYR_TO_LAT).split("-")
     if len(parts) < 4 or parts[-1] not in ("D", "M"):
         return None
-    functions = parts[-3] if parts[-2] in ("D", "M", "G") else parts[-2]
+    # Дополнительные функции — группа из одних букв E, S, Z, G, F (наружная установка, DIN-рейка, разъёмы антенн) после
+    # группы функций. До 16.12.2026 бралась просто группа перед протоколом, и у «…-RR-S2T2HQ-D» S функций (слаботочное
+    # реле, «S2» — два реле) читалась как DIN-рейка; аналитик: «первое встречающееся S — реле, вторая S — DIN-рейка»,
+    # такие счётчики — шкафные (раздел 201).
+    current = next((index for index, part in enumerate(parts) if re.match(r"\s*\d\(", part)), None)
+    groups = [g.strip() for g in parts[current + 1:-1]] if current is not None else parts[-3:-1]
+    candidates = groups[1:] if len(groups) > 1 else groups
+    functions = next((g for g in reversed(candidates) if re.fullmatch(r"[ESZGF]+", g)), "")
     if "E" in functions:
         kind, code, quote = "split", "E", "E – счетчик наружной установки"
         reason = "E в дополнительных функциях — наружная установка"

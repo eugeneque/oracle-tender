@@ -26,6 +26,8 @@ export function ReasonFields({
   required,
   hint,
   compact = false,
+  comment = false,
+  placeholder,
 }: {
   value: EditReasonValue;
   onChange: (value: EditReasonValue) => void;
@@ -33,7 +35,28 @@ export function ReasonFields({
   hint?: string;
   /** Внутри плотного окна (предпросмотр): поле в две строки. */
   compact?: boolean;
+  /** Ошибки нет (подтверждение «всё верно», раздел 201): только комментарий по желанию, без вида ошибки. */
+  comment?: boolean;
+  placeholder?: string;
 }) {
+  if (comment) {
+    return (
+      <section className="space-y-2">
+        <p className="text-[13px] font-medium text-zinc-300">
+          Комментарий <span className="font-normal text-zinc-500">· по желанию</span>
+        </p>
+        <textarea
+          className="block w-full resize-y rounded-[10px] border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-indigo-400/60"
+          rows={compact ? 2 : 3}
+          placeholder={placeholder ?? "Например: «сверила коды с РЭ 2024 г.»"}
+          value={value.reason}
+          onChange={(e) => onChange({ ...value, reason: e.target.value })}
+          aria-label="Комментарий"
+        />
+        {hint && <p className="text-xs text-zinc-500">{hint}</p>}
+      </section>
+    );
+  }
   return (
     <section className="space-y-3">
       <Select
@@ -46,7 +69,7 @@ export function ReasonFields({
       <textarea
         className="block w-full resize-y rounded-[10px] border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-zinc-100 outline-none placeholder:text-zinc-500 focus:border-indigo-400/60"
         rows={compact ? 2 : 3}
-        placeholder="Почему: например, «по РЭ код G4 — это NB-IoT, а не GSM»"
+        placeholder={placeholder ?? "Почему: например, «по РЭ код G4 — это NB-IoT, а не GSM»"}
         value={value.reason}
         onChange={(e) => onChange({ ...value, reason: e.target.value })}
         aria-label="Причина правки"

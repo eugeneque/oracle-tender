@@ -22,6 +22,7 @@ from app.models.meter_market import MeterMarketManufacturer, MeterMarketModifica
 from app.models.user import User
 from app.schemas.meter_market import (
     CodeEntryIn,
+    ConfirmCodesIn,
     GroupIn,
     ManufacturerIn,
     ModificationFromVariantIn,
@@ -688,6 +689,41 @@ def patch_type(
     db.commit()
     return {"id": si_type.id, "in_report": si_type.in_report, "review_status": si_type.review_status,
             "codes_confirmed": si_type.codes_confirmed}
+
+
+@router.post("/types/{type_id}/confirm-codes")
+def post_confirm_codes(
+    type_id: int, payload: ConfirmCodesIn, db: Session = Depends(get_db), user: User = Depends(require_analytics)
+) -> dict[str, Any]:
+    """Отметить «Расшифровку кодов» проверенной, кроме выбранных обозначений (16.12.2026, раздел 201).
+
+    Отметка — подтверждение, а не исправление системы: причина у неё по желанию (раньше без причины кнопка была
+    неактивна, и «всё верно» нажать было нельзя). Обозначения, где код дал неверно, получают интерфейс модификации
+    решением аналитика — здесь причина обязательна: «что не так» с расшифровкой увидит и ИИ-разметка."""
+
+    keep = sorted(set(payload.keep_modification))
+    if keep and len((payload.reason or "").strip()) < edits.REASON_MIN_CHARS:
+        raise edits.ReasonRequired("интерфейс обозначений, где расшифровка неверна")
+    befores = {vid: edits.snapshot_variant(db, vid) for vid in keep}
+    kept = dictionary.keep_modification_interface(db, type_id, keep)
+    for vid, _ in kept:
+        edits.record(db, user_id=user.id, action="variant_interface", before=befores[vid],
+                     after=edits.snapshot_variant(db, vid), reason=payload.reason, reason_kind=payload.reason_kind,
+                     what="интерфейс обозначения", require=False)
+    before = edits.snapshot_type(db, type_id)
+    si_type = dictionary.update_type(db, type_id, {"codes_confirmed": True})
+    edits.record(db, user_id=user.id, action="type", before=before, after=edits.snapshot_type(db, type_id),
+                 reason=payload.reason, reason_kind=payload.reason_kind, what="настройку типа СИ", require=False)
+    log_action(
+        db,
+        component="meter_market",
+        action=f"confirm_codes:{si_type.mit_number}",
+        result="success",
+        details=f"расшифровка проверена; интерфейс модификации оставлен у {len(kept)} обозначений",
+        user_id=user.id,
+    )
+    db.commit()
+    return {"id": si_type.id, "codes_confirmed": si_type.codes_confirmed, "kept_modification": len(kept)}
 
 
 @router.post("/types/{type_id}/smart")

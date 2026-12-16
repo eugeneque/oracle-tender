@@ -73,6 +73,13 @@ class TypeIn(EditReason):
     codes_confirmed: bool | None = None  # «Расшифровка кодов» проверена — код главнее модификации (раздел 158)
 
 
+class ConfirmCodesIn(EditReason):
+    """Отметить «Расшифровку кодов» проверенной, кроме обозначений, где код дал неверно (16.12.2026, раздел 201): у них
+    остаётся интерфейс модификации — решением аналитика. Причина нужна, только если такие обозначения есть."""
+
+    keep_modification: list[int] = Field(default_factory=list, max_length=5000)
+
+
 class TypeCreateIn(BaseModel):
     mit_number: str = Field(min_length=1, max_length=32)
     manufacturer_id: int

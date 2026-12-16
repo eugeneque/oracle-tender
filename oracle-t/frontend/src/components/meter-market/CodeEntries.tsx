@@ -196,10 +196,15 @@ export function CodeEntries({
           type={type}
           preview={preview}
           onClose={() => setConfirming(false)}
-          onSaved={async (confirmed) => {
+          onSaved={async (confirmed, kept) => {
             setConfirming(false);
             await Promise.all([load(), onChanged()]);
-            report(confirmed ? "Расшифровка отмечена проверенной — интерфейс по коду теперь главнее модификации" : "Отметка снята — расхождения с модификацией снова на согласовании");
+            report(
+              confirmed
+                ? "Расшифровка отмечена проверенной — интерфейс по коду теперь главнее модификации" +
+                    (kept ? `; у ${kept} обозначений оставлен интерфейс модификации` : "")
+                : "Отметка снята — расхождения с модификацией снова на согласовании",
+            );
           }}
           fail={fail}
         />
