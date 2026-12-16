@@ -250,12 +250,11 @@ function PositionsTable({ positions }: { positions: TenderPosition[] }) {
   );
 }
 
-/** Итог последнего запуска анализа. `null` — сведений нет (ещё грузятся). */
+/** Итог последнего запуска анализа. `null` — сведений нет (ещё грузятся). Служебный отчёт задачи сюда не
+ * передаётся: в карточке его не показываем (раздел 208). */
 export type AnalysisState = {
   /** Анализ хотя бы раз выполнялся до конца. */
   ran: boolean;
-  /** Что он сообщил — например, «требований сохранено: 0; неразобранных фрагментов: 12». */
-  message: string | null;
   /** Документов, из которых удалось извлечь текст. Ноль объясняет пустоту сам по себе. */
   documentsWithText: number | null;
 };
@@ -296,7 +295,6 @@ function EmptyRequirements({ analysis }: { analysis: AnalysisState | null }) {
           посмотрите вкладку «Документы»: файлы могли не скачаться, быть сканами без
           текстового слоя или лежать в формате, который система не разбирает.
         </p>
-        {analysis.message && <p className="mt-2 text-xs text-zinc-600">{analysis.message}</p>}
       </div>
     );
   }
@@ -310,7 +308,6 @@ function EmptyRequirements({ analysis }: { analysis: AnalysisState | null }) {
         отдельным приложением или не публикуют вовсе. Проверьте по вкладке «Документы», есть
         ли среди файлов техническое задание; если оно там есть, запустите разбор ещё раз.
       </p>
-      {analysis.message && <p className="mt-2 text-xs text-zinc-600">{analysis.message}</p>}
     </div>
   );
 }

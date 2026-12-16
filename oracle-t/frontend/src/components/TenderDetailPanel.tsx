@@ -834,7 +834,9 @@ export function TenderDetailPanel({
         } else setError(job.message ?? "Операция завершилась ошибкой");
         return;
       }
-      setActionMessage(job.message);
+      // Отчёт задачи («требований сохранено: 84; повторов убрано: 40; … validation error …») — служебный: в карточке
+      // его не показываем (замечание 16.12.2026, раздел 208). Итог виден сам — оценка, требования, матрица; отчёт —
+      // в «Логировании» и «Моих разборах».
       applyTender(await api.get<Tender>(`/tenders/${tender.id}`));
       if (job.kind === "tender_full_review" || job.kind === "tender_analysis") {
         // Анализ сам скачивает документацию с площадки — без перечитывания вкладка
@@ -1730,10 +1732,6 @@ export function TenderDetailPanel({
                   ? null
                   : {
                       ran: analysisJob !== null && analysisJob.status === "success",
-                      message:
-                        analysisJob?.kind === "tender_full_review"
-                          ? ((analysisJob.payload?.analysis as string | undefined) ?? null)
-                          : (analysisJob?.message ?? null),
                       documentsWithText:
                         documents === null
                           ? null
