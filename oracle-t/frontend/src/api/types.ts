@@ -253,6 +253,10 @@ export interface Characteristic {
   // Значение вычитано моделью ИИ — только у таких «требует проверки» (замечание 13.10.2026).
   ai_extracted: boolean;
   updated_at: string;
+  // Значение в едином формате каталога (16.12.2026, `value_format`); `value` — запись источника.
+  shown_value?: string | null;
+  // Записано «не указано», «нет информации» — значения нет, показывается «—».
+  no_data?: boolean;
 }
 
 // Параметр файла тендерного отдела «Параметры для ПУ» в карточке модели (28.09.2026).
@@ -268,6 +272,8 @@ export interface MeterParameterField {
   shown_value?: string | null;
   // В поле только оговорка «в зависимости от типа корпуса» — ответа нет.
   vague?: boolean;
+  // Почему «—», если не из-за корпуса: «в источнике значения нет» («не указано», «нет информации»).
+  vague_note?: string | null;
 }
 
 export interface MeterParameterFact {

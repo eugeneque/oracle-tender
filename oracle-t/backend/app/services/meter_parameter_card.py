@@ -40,6 +40,7 @@ from app.services import (
     registry_records_service,
     software_integration_service,
     upper_software_service,
+    value_format,
 )
 from app.services.characteristic_extraction import list_characteristics
 
@@ -109,6 +110,10 @@ class ParameterFact:
     url: str | None = None
 
 
+# Подсказка у «—», когда в источнике записано «не указано» / «нет информации» (16.12.2026).
+NO_DATA_NOTE = "в источнике значения нет"
+
+
 @dataclass
 class ParameterField:
     group_name: str
@@ -121,6 +126,9 @@ class ParameterField:
     # Значение для корпуса этой модели из перечня серии (12.11.2026, см. `_model_value`).
     shown_value: str | None = None
     vague: bool = False
+    # Почему у строки «—» при записанном значении: в источнике отметка «значения нет» («не
+    # указано», «см. приложение Б»), а не оговорка про корпус (16.12.2026).
+    vague_note: str | None = None
 
 
 @dataclass
@@ -272,7 +280,16 @@ def _model_value(product: Product, item: ParameterField, mounting: str | None = 
     value = item.characteristic.value if item.characteristic else None
     if not value:
         return
-    if _VAGUE_RE.match(value) or _stale_value(item):
+    if _VAGUE_RE.match(value):
+        item.vague = True
+        return
+    # «не указаны», «см. приложение Б» — значения нет (16.12.2026); раньше, чем «устаревшее»:
+    # `normalise_value` их тоже не принимает, но подсказка про корпус здесь была бы неверной.
+    if value_format.display_value(item.field_name, value) is None:
+        item.vague = True
+        item.vague_note = NO_DATA_NOTE
+        return
+    if _stale_value(item):
         item.vague = True
         return
     # Значение в сегодняшнем виде (16.12.2026): класс точности «5S/1» из кода «A5SR1» — «0,5S/1»,
@@ -315,6 +332,32 @@ def _model_value(product: Product, item: ParameterField, mounting: str | None = 
     if picked:
         item.shown_value = picked
         item.variants = []
+
+
+def _unified(item: ParameterField) -> None:
+    """Значение в едином формате каталога (`value_format.display_value`, замечание тендерного
+    специалиста 16.12.2026: «нужно прописать единый формат их показа»). Последний шаг после
+    выбора корпуса: и значение модели, и значения по корпусам — «Есть», «5(100) А», «от −40 до
+    +70 °C» вместо записи источника как есть. Отметка «не указано» / «нет информации» — не
+    значение: строка «—», подсказка говорит, что в источнике было."""
+
+    if item.vague or not item.characteristic or not item.characteristic.value:
+        return
+    if item.variants:
+        item.variants = [
+            {**variant, "value": value_format.display_value(item.field_name, variant["value"]) or variant["value"]}
+            for variant in item.variants
+        ]
+        return
+    base = item.shown_value or item.characteristic.value
+    shown = value_format.display_value(item.field_name, base)
+    if shown is None:
+        item.vague = True
+        item.vague_note = NO_DATA_NOTE
+        item.shown_value = None
+        return
+    if shown != item.characteristic.value:
+        item.shown_value = shown
 
 
 def _single_card_field(parameter, fields: list[ParameterField]) -> list[ParameterField]:
@@ -384,6 +427,7 @@ def product_parameters(db: Session, product: Product) -> list[ParameterRow]:
                 variants=_housing_variants(characteristics.get((group_name, field_name))),
             )
             _model_value(product, item, mounting)
+            _unified(item)
             row.fields.append(item)
         if parameter.card_fields:
             row.fields = _single_card_field(parameter, row.fields)

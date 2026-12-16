@@ -122,6 +122,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   строка ВПУ (`ProductMatrix.tsx`), `?m=&p=` в адресе каталога; отбор «ё» = «е», исключения тепловых узлов/ИТП/посетителей
   (миграция 0156), точные копии одной площадки в «Всех», эталон ТЗ с противоречием каталога — «частично»; карточка Сбербанк-АСТ нового
   вида (без `xmlData`) — `formData` браузером (`sberbank_ast.fetch_form_data` → `form_data_xml`, теги строчными); раздел 204.
+- Единый формат показа характеристик каталога (16.12.2026): `value_format.display_value` — только при выдаче (карточка
+  `meter_parameter_card._unified`, `CharacteristicOut.shown_value`/`no_data`), хранимое значение и матрица не меняются;
+  «не указано»/«нет информации» — «—» с подсказкой и не пишется (`characteristic_values.is_no_data`); логика работы для
+  пользователей — Wiki-раздел «Как это устроено» (`content/wiki/logic.ts`), правило и статья меняются вместе; раздел 206.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

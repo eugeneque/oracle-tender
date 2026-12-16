@@ -1,7 +1,9 @@
 import uuid
 from datetime import date, datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+
+from app.services import value_format
 
 
 class ManufacturerOut(BaseModel):
@@ -153,6 +155,19 @@ class CharacteristicOut(BaseModel):
     ai_extracted: bool = False
     updated_at: datetime
 
+    # Единый формат показа в каталоге (16.12.2026, `value_format`): хранимое `value` — запись
+    # источника, её правит человек и разбирает матрица; карточка показывает `shown_value`.
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def shown_value(self) -> str | None:
+        return value_format.display_value(self.field_name, self.value)
+
+    # Записано «не указано», «нет информации», «см. приложение Б» — значения нет, карточка — «—».
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def no_data(self) -> bool:
+        return bool(self.value and self.value.strip()) and self.shown_value is None
+
 
 class MeterParameterFieldOut(BaseModel):
     """Поле справочника, где у модели лежит ответ на параметр; `characteristic` пуст, если
@@ -172,6 +187,8 @@ class MeterParameterFieldOut(BaseModel):
     shown_value: str | None = None
     # В поле только оговорка без значения («в зависимости от типа корпуса») — ответа нет.
     vague: bool = False
+    # Почему «—» при записанном значении, если не из-за корпуса: «в источнике значения нет».
+    vague_note: str | None = None
 
 
 class MeterParameterFactOut(BaseModel):

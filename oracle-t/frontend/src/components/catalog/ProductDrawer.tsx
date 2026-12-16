@@ -505,6 +505,9 @@ export function ProductDrawer({
                               <td className="py-1.5">
                                 <CharacteristicLine
                                   characteristic={c}
+                                  shownValue={c.shown_value ?? undefined}
+                                  vague={c.no_data}
+                                  vagueNote={c.no_data ? "в источнике значения нет" : null}
                                   sourceLabels={SOURCE_LABELS}
                                   sourceUrls={sourceUrls}
                                   isAdmin={isAdmin}

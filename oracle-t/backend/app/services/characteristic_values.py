@@ -212,6 +212,22 @@ def normalise_accuracy_class(value: str) -> str | None:
     return text
 
 
+# Запись, которая сообщает, что значения нет, а не само значение: «не указано», «нет
+# информации», «н/д» (16.12.2026). Модель вписывала их в поле, и карточка показывала «Не
+# указан» как ответ, а заполненность параметра считала по ним. Прочерк сюда не входит: в
+# таблицах производителей «—» у интерфейса или датчика значит «нет» (см. `value_format`).
+_NO_DATA_RE = re.compile(
+    r"^(?:не\s+указан[оаы]?|нет\s+данных|нет\s+информации|н/д|неизвестно|не\s+известно)\.?$",
+    re.IGNORECASE,
+)
+
+
+def is_no_data(value: str | None) -> bool:
+    """Запись означает «значения нет» («не указано», «нет информации», «н/д»)."""
+
+    return bool(value) and bool(_NO_DATA_RE.match(value.strip()))
+
+
 def normalise_value(field_name: str, value: str | None) -> str | None:
     """Приводит значение к виду справочника. `None` — значение негодное и не записывается."""
 
@@ -220,7 +236,7 @@ def normalise_value(field_name: str, value: str | None) -> str | None:
     # Пробелы и переводы строк внутри текста не трогаются: иначе каждое многострочное
     # значение считалось бы «исправленным».
     text = value.strip()
-    if not text:
+    if not text or is_no_data(text):
         return None
 
     if field_name == _ACCURACY_FIELD:

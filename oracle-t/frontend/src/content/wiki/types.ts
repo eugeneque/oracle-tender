@@ -11,6 +11,7 @@ export type WikiCategoryKey =
   | "analysis"
   | "analytics"
   | "catalog"
+  | "logic"
   | "system"
   | "api"
   | "help";

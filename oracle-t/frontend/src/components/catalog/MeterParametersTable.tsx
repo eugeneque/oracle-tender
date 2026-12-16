@@ -58,6 +58,7 @@ export function CharacteristicLine({
   characteristic,
   shownValue,
   vague,
+  vagueNote,
   emptyHint,
   sourceLabels,
   sourceUrls,
@@ -72,6 +73,8 @@ export function CharacteristicLine({
   shownValue?: string;
   // В источнике только «в зависимости от типа корпуса» — значения для модели нет.
   vague?: boolean;
+  // Иная причина «—»: в источнике записано «не указано», «нет информации» (16.12.2026).
+  vagueNote?: string | null;
   emptyHint?: string | null;
   sourceLabels: Record<string, string>;
   sourceUrls: Record<string, string | null>;
@@ -134,7 +137,13 @@ export function CharacteristicLine({
           {saving && <Loader2 size={13} className="animate-spin text-zinc-500" />}
         </span>
       ) : c?.value && vague ? (
-        <Tooltip content={`В источнике: «${c.value}» — значения для корпуса этой модели нет. Уточните по руководству или «Описанию типа».`}>
+        <Tooltip
+          content={
+            vagueNote
+              ? `${vagueNote.charAt(0).toUpperCase()}${vagueNote.slice(1)}: «${c.value}». Уточните по руководству или «Описанию типа».`
+              : `В источнике: «${c.value}» — значения для корпуса этой модели нет. Уточните по руководству или «Описанию типа».`
+          }
+        >
           <span className="text-zinc-600">—</span>
         </Tooltip>
       ) : c?.value ? (
@@ -288,6 +297,7 @@ export function MeterParametersTable({
                       characteristic={item.characteristic}
                       shownValue={item.shown_value ?? selected?.value}
                       vague={item.vague}
+                      vagueNote={item.vague_note}
                       emptyHint={hint}
                       sourceLabels={sourceLabels}
                       sourceUrls={sourceUrls}
