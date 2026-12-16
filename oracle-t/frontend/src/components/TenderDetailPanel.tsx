@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Ban,
@@ -20,7 +20,20 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import type { ComponentProps } from "react";
+
+import { Chip } from "@/components/base/badges/chip";
+import { Counter } from "@/components/base/badges/counter";
+import { Button, ButtonLink, buttonStyles } from "@/components/base/buttons/button";
+import { cx } from "@/utils/cx";
+import {
+  Dropdown,
+  DropdownDivider,
+  DropdownItem,
+  DropdownPopover,
+  DropdownTrigger,
+} from "@/components/base/dropdown/dropdown";
+import { Tab, TabList, Tabs } from "@/components/base/tabs/tabs";
 
 import { ApiError, api, downloadFile, postForm } from "../api/client";
 import type {
@@ -46,7 +59,9 @@ import type {
 import { STAGE_LABELS, STAGE_ORDER } from "../api/types";
 import { foundInLabel } from "./FoundInSources";
 import { DecisionMark } from "./DecisionMark";
-import { DropdownMenu } from "./DropdownMenu";
+import { BusyIcon } from "./board/BusyIcon";
+import { Select } from "./board/Field";
+import { Tip } from "./board/Tip";
 import { TenderAiScorePanel } from "./tender-detail/TenderAiScorePanel";
 import { TenderApplicationTab } from "./tender-detail/TenderApplicationTab";
 import { TenderCalculationTab } from "./tender-detail/TenderCalculationTab";
@@ -148,6 +163,44 @@ const CANCELLED_BY_USER = "Разбор отменён пользователе�
 const REVIEW_HINT =
   "Анализ документов, матрица соответствия и AI-оценка по профилю одной задачей";
 
+/** Закрашенная звёздочка для `leadingIcon` кнопки BoardUI: та принимает компонент, а не элемент. */
+function StarFilled(props: ComponentProps<typeof Star>) {
+  return <Star {...props} fill="currentColor" />;
+}
+
+/**
+ * Действие шапки карточки — квадратная кнопка BoardUI (ghost, 32 px) с подсказкой их `Tooltip` вместо
+ * `title` (16.12.2026, раздел 207). Подпись подсказки — она же имя кнопки для чтения с экрана.
+ */
+function HeaderAction({
+  label,
+  icon,
+  onClick,
+  pressed,
+  className,
+}: {
+  label: string;
+  icon: ComponentProps<typeof Button>["leadingIcon"];
+  onClick?: () => void;
+  pressed?: boolean;
+  className?: string;
+}) {
+  return (
+    <Tip label={label}>
+      <Button
+        variant="secondary"
+        size="small"
+        iconOnly
+        leadingIcon={icon}
+        aria-label={label}
+        aria-pressed={pressed}
+        onClick={onClick}
+        className={className}
+      />
+    </Tip>
+  );
+}
+
 function DocumentRow({
   document,
   onDownload,
@@ -165,30 +218,36 @@ function DocumentRow({
       <div className="flex min-w-0 items-center gap-2">
         {/* Звёздочка — не украшение: помеченный файл уходит в разбор первым и не попадает
             под обрезку по длине контекста (раздел 5.6 ТЗ). */}
-        <button
-          onClick={onTogglePriority}
-          disabled={!onTogglePriority}
-          title={
+        <Tip
+          label={
             !onTogglePriority
               ? `${document.is_priority_source ? "Приоритетный источник разбора" : "Обычный источник"}. ${MANAGER_LOCK_HINT}`
               : document.is_priority_source
                 ? "Снять отметку приоритетного источника"
                 : "Считать в первую очередь по этому файлу"
           }
-          className={`shrink-0 disabled:cursor-not-allowed ${
-            document.is_priority_source ? "text-amber-400" : "text-zinc-600 hover:text-zinc-400"
-          }`}
         >
-          <Star size={14} fill={document.is_priority_source ? "currentColor" : "none"} />
-        </button>
+          {/* Менеджеру — та же звёздочка без действия (aria-disabled, не disabled: подсказка с причиной видна). */}
+          <Button
+            variant="secondary"
+            size="xs"
+            iconOnly
+            leadingIcon={document.is_priority_source ? StarFilled : Star}
+            aria-label="Приоритетный источник разбора"
+            aria-pressed={document.is_priority_source}
+            aria-disabled={!onTogglePriority}
+            onClick={onTogglePriority}
+            className={document.is_priority_source ? "text-amber-400" : "text-zinc-500"}
+          />
+        </Tip>
         <FileText size={15} className="shrink-0 text-zinc-500" />
         <span className="truncate text-sm text-zinc-200" title={document.file_name}>
           {document.file_name}
         </span>
         {document.document_class_label && (
-          <span className="shrink-0 rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
+          <Chip variant="caption" color="neutral" className="shrink-0">
             {document.document_class_label}
-          </span>
+          </Chip>
         )}
         {document.parse_status === "error" && (
           <span title={document.parse_error ?? "Не удалось разобрать документ"}>
@@ -204,14 +263,15 @@ function DocumentRow({
           </span>
         )}
       </div>
-      <button
-        onClick={onDownload}
+      <Button
+        variant="secondary"
+        size="small"
+        leadingIcon={isDownloading ? BusyIcon : Download}
         disabled={isDownloading || document.parse_status === "pending"}
-        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
+        onClick={onDownload}
       >
-        <Download size={13} />
         {isDownloading ? "Скачивание…" : "Скачать"}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -254,6 +314,9 @@ export function TenderDetailPanel({
     isFinishedTender(initialTender) ? "events" : "overview",
   );
   const [isTagPickerOpen, setIsTagPickerOpen] = useState(false);
+  // Меню BoardUI (Dropdown) открыто снаружи: строка меню сама его не закрывает (раздел 207).
+  const [isActionsOpen, setIsActionsOpen] = useState(false);
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
   // Изменения закупки под наблюдением (12.11.2026, раздел 100 ARCHITECTURE.md): журнал и
   // зелёная точка у вкладки «Журнал событий», пока пользователь его не открыл.
   const [monitoring, setMonitoring] = useState<TenderMonitoringState | null>(null);
@@ -1034,12 +1097,51 @@ export function TenderDetailPanel({
   ];
   const activeMoreTab = moreTabs.find((tab) => tab.key === activeTab);
 
+  const headerActions: {
+    key: string;
+    label: string;
+    icon: typeof Sparkles;
+    hint?: string;
+    disabled?: boolean;
+    onSelect: () => void;
+  }[] = [
+    {
+      key: "review",
+      label: finished
+        ? "Разбор недоступен — закупка завершена"
+        : runningAction === "review"
+          ? "Разбор идёт…"
+          : "Разобрать закупку заново",
+      icon: Sparkles,
+      hint: finished ? FINISHED_LOCK : REVIEW_HINT,
+      disabled: finished || runningAction !== null,
+      onSelect: () => void startJob("review"),
+    },
+    { key: "tag", label: "Поставить тег", icon: TagIcon, onSelect: () => setIsTagPickerOpen(true) },
+    {
+      key: "upload",
+      label: "Приложить файл",
+      icon: readOnly ? Lock : Upload,
+      hint: readOnly
+        ? `Документы прикладывает тендерный специалист. ${MANAGER_LOCK_HINT}`
+        : "Проект договора, ТЗ или спецификация, присланные заказчиком",
+      disabled: isUploading || readOnly,
+      onSelect: () => uploadInputRef.current?.click(),
+    },
+    {
+      key: "share-titled",
+      label: "Скопировать ссылку с названием",
+      icon: Copy,
+      hint: "Номер, название и ссылка — чтобы в чате было видно, что за закупка",
+      onSelect: () => void shareTender(tender, "titled"),
+    },
+    { key: "history", label: "История и комментарии", icon: History, onSelect: () => setActiveTab("history") },
+  ];
+
   const overall = percentValue(tender.ai_score);
   // Цвет оценки текстом, без плашки: те же пороги, что у scoreBadgeClass.
   const scoreTextClass = (percent: number) =>
     percent >= 80 ? "text-emerald-300" : percent >= 50 ? "text-amber-300" : "text-red-300";
-  const iconButton =
-    "flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-white/5 hover:text-zinc-200";
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
@@ -1076,83 +1178,67 @@ export function TenderDetailPanel({
                 заголовком — в ряду действий надпись «Неактуальна» дублировала этап. */}
             {readOnly ? (
               // Отметки «Релевантна/Неактуальна» ставит тендерный специалист (раздел 197).
-              <span
-                title={`Отметку «Релевантна / Неактуальна» ставит тендерный специалист. ${MANAGER_LOCK_HINT}`}
-                className="flex h-8 w-8 cursor-not-allowed items-center justify-center rounded-lg text-zinc-600"
-              >
-                <Lock size={14} />
-              </span>
+              <HeaderAction
+                label={`Отметку «Релевантна / Неактуальна» ставит тендерный специалист. ${MANAGER_LOCK_HINT}`}
+                icon={Lock}
+                className="cursor-not-allowed text-zinc-600"
+              />
             ) : (
               <>
-            <button
-              onClick={() => void setRelevance("confirmed")}
-              disabled={tender.relevance_status === "confirmed"}
-              title={
-                tender.relevance_status === "confirmed"
-                  ? "Отмечена как релевантная"
-                  : "Отметить как релевантную"
-              }
-              aria-pressed={tender.relevance_status === "confirmed"}
-              className={
-                tender.relevance_status === "confirmed"
-                  ? "flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300"
-                  : `${iconButton} hover:!text-emerald-300`
-              }
-            >
-              <BadgeCheck size={15} />
-            </button>
-            <button
-              onClick={() => void setRelevance("rejected")}
-              disabled={tender.relevance_status === "rejected"}
-              title={
-                tender.relevance_status === "rejected"
-                  ? "Отмечена как неактуальная"
-                  : "Отметить как неактуальную"
-              }
-              aria-pressed={tender.relevance_status === "rejected"}
-              className={
-                tender.relevance_status === "rejected"
-                  ? "flex h-8 w-8 items-center justify-center rounded-lg bg-red-500/15 text-red-300"
-                  : `${iconButton} hover:!text-red-300`
-              }
-            >
-              <Ban size={15} />
-            </button>
+                <HeaderAction
+                  label={
+                    tender.relevance_status === "confirmed" ? "Отмечена как релевантная" : "Отметить как релевантную"
+                  }
+                  icon={BadgeCheck}
+                  pressed={tender.relevance_status === "confirmed"}
+                  onClick={
+                    tender.relevance_status === "confirmed" ? undefined : () => void setRelevance("confirmed")
+                  }
+                  className={
+                    tender.relevance_status === "confirmed"
+                      ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/20"
+                      : "hover:text-emerald-300"
+                  }
+                />
+                <HeaderAction
+                  label={
+                    tender.relevance_status === "rejected" ? "Отмечена как неактуальная" : "Отметить как неактуальную"
+                  }
+                  icon={Ban}
+                  pressed={tender.relevance_status === "rejected"}
+                  onClick={tender.relevance_status === "rejected" ? undefined : () => void setRelevance("rejected")}
+                  className={
+                    tender.relevance_status === "rejected"
+                      ? "bg-red-500/15 text-red-300 hover:bg-red-500/20"
+                      : "hover:text-red-300"
+                  }
+                />
               </>
             )}
             {/* «Комментарии» — ответы специалистов на заключение ИИ (28.09.2026): не основной
-                блок, поэтому за иконкой; число — сколько ответов уже есть. */}
-            <button
-              onClick={() => setIsCommentsOpen(true)}
-              title="Комментарии специалистов к заключению ИИ"
-              className={`relative ${iconButton}`}
-            >
-              <MessageSquare size={15} />
+                блок, поэтому за иконкой; число — сколько ответов уже есть (счётчик BoardUI). */}
+            <span className="relative inline-flex">
+              <HeaderAction
+                label="Комментарии специалистов к заключению ИИ"
+                icon={MessageSquare}
+                onClick={() => setIsCommentsOpen(true)}
+              />
               {feedback && feedback.length > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-500 px-1 text-[10px] font-medium tabular-nums text-snow">
+                <Counter color="primary" className="pointer-events-none absolute -right-1 -top-1 tabular-nums">
                   {feedback.length}
-                </span>
+                </Counter>
               )}
-            </button>
-            <button
+            </span>
+            <HeaderAction
+              label={tender.is_bookmarked ? "Убрать из избранного" : "В избранное — чтобы вернуться к закупке позже"}
+              icon={tender.is_bookmarked ? StarFilled : Star}
+              pressed={tender.is_bookmarked}
               onClick={toggleBookmark}
-              title={
-                tender.is_bookmarked
-                  ? "Убрать из избранного"
-                  : "В избранное — чтобы вернуться к закупке позже"
-              }
-              aria-pressed={tender.is_bookmarked}
-              className={
-                tender.is_bookmarked
-                  ? "flex h-8 w-8 items-center justify-center rounded-lg text-amber-400 transition-colors hover:bg-white/5"
-                  : iconButton
-              }
-            >
-              <Star size={16} fill={tender.is_bookmarked ? "currentColor" : "none"} />
-            </button>
+              className={tender.is_bookmarked ? "text-amber-400" : undefined}
+            />
             {/* Ссылка на закупку коллеге (16.12.2026, раздел 202): открывается у него целиком на
                 отдельной странице, его фильтры и профили не мешают. Есть и в списке, и на странице. */}
-            <ShareTenderButton tender={tender} className={iconButton} />
+            <ShareTenderButton tender={tender} />
             {/* «Загрузить в Битрикс» иконкой (20.10.2026): раньше выгрузка была только на
                 отдельной странице, и её не находили. Там кнопка в шапке страницы, здесь не
                 дублируется. */}
@@ -1171,69 +1257,62 @@ export function TenderDetailPanel({
             {/* Полная карточка открывается в новой вкладке (24.10.2026): список с фильтрами
                 и прокруткой остаётся на месте, к нему не нужно возвращаться заново. */}
             {expandable && (
-              <Link
-                to={`/tenders/${tender.id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Развернуть в новой вкладке"
-                className={iconButton}
+              <Tip label="Развернуть в новой вкладке">
+                <ButtonLink
+                  href={`/tenders/${tender.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  variant="secondary"
+                  size="small"
+                  iconOnly
+                  leadingIcon={Maximize2}
+                  aria-label="Развернуть в новой вкладке"
+                />
+              </Tip>
+            )}
+            {/* «Другие действия» — меню BoardUI (Dropdown): строка — значок, название и пояснение мелким
+                текстом под ним (раньше пояснение пряталось в подсказке). */}
+            <Dropdown isOpen={isActionsOpen} onOpenChange={setIsActionsOpen}>
+              <DropdownTrigger
+                aria-label="Другие действия"
+                // Вид — квадратной кнопки BoardUI (secondary, 32 px): стили из `buttonStyles`, триггер — их Dropdown.
+                className={cx(
+                  buttonStyles.base,
+                  buttonStyles.size.small,
+                  buttonStyles.iconOnlySize.small,
+                  buttonStyles.variant.secondary,
+                )}
               >
-                <Maximize2 size={15} />
-              </Link>
-            )}
-            <DropdownMenu
-              title="Другие действия"
-              buttonClassName={iconButton}
-              trigger={<MoreHorizontal size={16} />}
-              items={[
-                {
-                  key: "review",
-                  label: finished
-                    ? "Разбор недоступен — закупка завершена"
-                    : runningAction === "review"
-                      ? "Разбор идёт…"
-                      : "Разобрать закупку заново",
-                  icon: <Sparkles size={14} />,
-                  hint: finished ? FINISHED_LOCK : REVIEW_HINT,
-                  disabled: finished || runningAction !== null,
-                  onSelect: () => void startJob("review"),
-                },
-                {
-                  key: "tag",
-                  label: "Поставить тег",
-                  icon: <TagIcon size={14} />,
-                  onSelect: () => setIsTagPickerOpen(true),
-                },
-                {
-                  key: "upload",
-                  label: "Приложить файл",
-                  icon: readOnly ? <Lock size={14} /> : <Upload size={14} />,
-                  hint: readOnly
-                    ? `Документы прикладывает тендерный специалист. ${MANAGER_LOCK_HINT}`
-                    : "Проект договора, ТЗ или спецификация, присланные заказчиком",
-                  disabled: isUploading || readOnly,
-                  onSelect: () => uploadInputRef.current?.click(),
-                },
-                {
-                  key: "share-titled",
-                  label: "Скопировать ссылку с названием",
-                  icon: <Copy size={14} />,
-                  hint: "Номер, название и ссылка — чтобы в чате было видно, что за закупка",
-                  onSelect: () => void shareTender(tender, "titled"),
-                },
-                {
-                  key: "history",
-                  label: "История и комментарии",
-                  icon: <History size={14} />,
-                  onSelect: () => setActiveTab("history"),
-                },
-              ]}
-            />
-            {onClose && (
-              <button onClick={onClose} title="Закрыть" className={iconButton}>
-                <X size={17} />
-              </button>
-            )}
+                <MoreHorizontal className="size-[18px]" aria-hidden />
+              </DropdownTrigger>
+              <DropdownPopover aria-label="Другие действия" placement="bottom end" className="w-[300px]">
+                {headerActions.map((action, index) => (
+                  <Fragment key={action.key}>
+                    {index === headerActions.length - 1 && <DropdownDivider />}
+                    <DropdownItem
+                      onSelect={
+                        action.disabled
+                          ? undefined
+                          : () => {
+                              setIsActionsOpen(false);
+                              action.onSelect();
+                            }
+                      }
+                      className={action.disabled ? "cursor-not-allowed opacity-50" : undefined}
+                    >
+                      <action.icon size={16} className="mt-0.5 shrink-0 self-start text-text-secondary" aria-hidden />
+                      <span className="flex min-w-0 flex-col items-start text-left">
+                        <span className="text-body-medium text-text-primary">{action.label}</span>
+                        {action.hint && (
+                          <span className="text-caption-1-regular text-text-secondary">{action.hint}</span>
+                        )}
+                      </span>
+                    </DropdownItem>
+                  </Fragment>
+                ))}
+              </DropdownPopover>
+            </Dropdown>
+            {onClose && <HeaderAction label="Закрыть" icon={X} onClick={onClose} />}
           </div>
         </div>
 
@@ -1265,9 +1344,8 @@ export function TenderDetailPanel({
           {finished && (
             <>
               <span className="text-zinc-700">·</span>
-              <span
-                className="inline-flex items-center gap-1 rounded-md border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 font-medium text-amber-200"
-                title={
+              <Tip
+                label={
                   tender.winner?.name
                     ? `Победитель: ${tender.winner.name}${tender.winner.inn ? `, ИНН ${tender.winner.inn}` : ""}` +
                       (tender.winner.price ? ` · ${formatPrice(tender.winner.price, tender.currency)}` : "") +
@@ -1275,9 +1353,11 @@ export function TenderDetailPanel({
                     : "Закупка завершена; победитель пока не известен — Сова проверяет реестр договоров ЕИС"
                 }
               >
-                <Trophy size={11} />
-                Завершён
-              </span>
+                <Chip variant="caption" color="yellow" className="gap-1" tabIndex={0}>
+                  <Trophy size={12} aria-hidden />
+                  Завершён
+                </Chip>
+              </Tip>
               {tender.winner?.name && (
                 <span
                   className={`max-w-[18rem] truncate ${tender.winner.is_ours ? "text-emerald-300" : "text-zinc-300"}`}
@@ -1298,29 +1378,36 @@ export function TenderDetailPanel({
               <Lock size={10} className="text-zinc-600" />
             </span>
           ) : (
-          <select
-            value={tender.stage}
-            onChange={(e) => void changeStage(e.target.value as TenderStage)}
-            title={stageHint(tender.stage) ?? "Этап работы с закупкой"}
-            className="-ml-1 cursor-pointer rounded-md bg-transparent py-0.5 pl-1 pr-5 text-xs text-zinc-300 outline-none hover:bg-white/5 focus:ring-1 focus:ring-indigo-500"
-          >
-            {STAGE_ORDER.map((stage) => (
-              <option key={stage} value={stage} className="bg-zinc-900">
-                {STAGE_LABELS[stage]}
-              </option>
-            ))}
-          </select>
+            // Этап — выпадающий список BoardUI строчного вида (раздел 207): что значит этап — под названием в списке.
+            <Select<TenderStage>
+              ariaLabel="Этап работы с закупкой"
+              inlineLabel="Этап"
+              size="sm"
+              value={tender.stage as TenderStage}
+              onChange={(stage) => void changeStage(stage)}
+              className="-ml-2 w-auto"
+              options={STAGE_ORDER.map((stage) => ({
+                id: stage,
+                label: STAGE_LABELS[stage],
+                text: STAGE_LABELS[stage],
+                hint: stageHint(stage) ?? undefined,
+              }))}
+            />
           )}
           {tender.relevance_status === "confirmed" && (
             <>
               <span className="text-zinc-700">·</span>
-              <span className="text-emerald-300">Релевантна</span>
+              <Chip variant="caption" color="lime">
+                Релевантна
+              </Chip>
             </>
           )}
           {tender.relevance_status === "rejected" && (
             <>
               <span className="text-zinc-700">·</span>
-              <span className="text-red-300">Неактуальна</span>
+              <Chip variant="caption" color="rose">
+                Неактуальна
+              </Chip>
             </>
           )}
           {tender.tags.length > 0 && <span className="text-zinc-700">·</span>}
@@ -1334,17 +1421,18 @@ export function TenderDetailPanel({
               title={`${tag.name} — нажмите, чтобы снять`}
             />
           ))}
-          <button
-            onClick={() => setIsTagPickerOpen((v) => !v)}
-            className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
-              isTagPickerOpen
-                ? "bg-white/10 text-indigo-300"
-                : "text-zinc-600 hover:bg-white/5 hover:text-zinc-300"
-            }`}
-            title="Поставить тег"
-          >
-            <TagIcon size={12} />
-          </button>
+          <Tip label="Поставить тег">
+            <Button
+              variant="secondary"
+              size="xs"
+              iconOnly
+              leadingIcon={TagIcon}
+              aria-label="Поставить тег"
+              aria-expanded={isTagPickerOpen}
+              onClick={() => setIsTagPickerOpen((v) => !v)}
+              className={isTagPickerOpen ? "bg-button-ghost-active text-indigo-300" : undefined}
+            />
+          </Tip>
           {isTagPickerOpen && (
             <TagPicker
               selectedIds={tender.tags.map((tag) => tag.id)}
@@ -1355,62 +1443,53 @@ export function TenderDetailPanel({
           )}
         </div>
 
-        {/* Вкладки — подчёркиванием, без иконок и плашек: десяток иконок в ряд шумел
-            сильнее, чем сами названия. */}
-        <div className="mt-3 flex items-end gap-1 border-b border-white/[0.08]">
-          <div className="flex min-w-0 flex-1 items-end gap-5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {primaryTabs.map((tab) => {
-              const isActive = tab.key === activeTab;
-              return (
-                <button
-                  key={tab.key}
-                  onClick={() => setActiveTab(tab.key)}
-                  className={`-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 pb-2.5 pt-1 text-sm transition-colors ${
-                    isActive
-                      ? "border-indigo-400 text-white"
-                      : "border-transparent text-zinc-500 hover:text-zinc-200"
-                  }`}
-                >
+        {/* Вкладки — `Tabs` BoardUI (16.12.2026, раздел 207): подчёркивание едет к выбранной, число — их
+            счётчиком. Раздел из «Ещё», если открыт, встаёт последней вкладкой — видно, где ты; react-aria
+            иначе сам выбрал бы первую вкладку, не найдя выбранную в списке. «Ещё» — меню BoardUI рядом. */}
+        <div className="mt-2 flex items-end gap-1">
+          <Tabs
+            selectedKey={activeTab}
+            onSelectionChange={(key) => setActiveTab(key as TabKey)}
+            className="min-w-0 flex-1 gap-0"
+          >
+            <TabList aria-label="Разделы закупки" className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {[...primaryTabs, ...(activeMoreTab ? [activeMoreTab] : [])].map((tab) => (
+                <Tab key={tab.key} id={tab.key} count={tab.badge ? tab.badge : undefined}>
                   {tab.label}
                   {tab.dot && newEventsDot}
-                  {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="text-[11px] tabular-nums text-zinc-500">{tab.badge}</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          <DropdownMenu
-            title="Другие разделы закупки"
-            buttonClassName={`-mb-px flex shrink-0 items-center gap-1 whitespace-nowrap border-b-2 pb-2.5 pt-1 text-sm transition-colors ${
-              activeMoreTab
-                ? "border-indigo-400 text-white"
-                : "border-transparent text-zinc-500 hover:text-zinc-200"
-            }`}
-            trigger={
-              <>
-                {activeMoreTab ? activeMoreTab.label : "Ещё"}
-                {moreTabs.some((tab) => tab.dot) && newEventsDot}
-                <ChevronDown size={14} />
-              </>
-            }
-            items={moreTabs.map((tab) => ({
-              key: tab.key,
-              label: (
-                <span className="flex items-center justify-between gap-3">
+                </Tab>
+              ))}
+            </TabList>
+          </Tabs>
+          <Dropdown isOpen={isMoreOpen} onOpenChange={setIsMoreOpen}>
+            <DropdownTrigger
+              aria-label="Другие разделы закупки"
+              className="mb-px flex h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 text-body-regular text-text-primary transition-colors hover:bg-button-ghost-hover"
+            >
+              Ещё
+              {moreTabs.some((tab) => tab.dot) && newEventsDot}
+              <ChevronDown size={14} aria-hidden className={isMoreOpen ? "rotate-180 transition-transform" : "transition-transform"} />
+            </DropdownTrigger>
+            <DropdownPopover aria-label="Другие разделы закупки" placement="bottom end" variant="compact" className="w-[260px]">
+              {moreTabs.map((tab) => (
+                <DropdownItem
+                  key={tab.key}
+                  selected={tab.key === activeTab}
+                  onSelect={() => {
+                    setIsMoreOpen(false);
+                    setActiveTab(tab.key);
+                  }}
+                  className="justify-between"
+                >
                   <span className="flex items-center gap-1.5">
                     {tab.label}
                     {tab.dot && newEventsDot}
                   </span>
-                  {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="text-[11px] tabular-nums text-zinc-500">{tab.badge}</span>
-                  )}
-                </span>
-              ),
-              active: tab.key === activeTab,
-              onSelect: () => setActiveTab(tab.key),
-            }))}
-          />
+                  {tab.badge !== undefined && tab.badge > 0 && <Counter className="tabular-nums">{tab.badge}</Counter>}
+                </DropdownItem>
+              ))}
+            </DropdownPopover>
+          </Dropdown>
         </div>
       </div>
 
@@ -1466,16 +1545,17 @@ export function TenderDetailPanel({
                 </div>
               </div>
               {jobId && !readOnly && (
-                <button
-                  type="button"
-                  onClick={() => void cancelRunningJob()}
-                  disabled={isCancellingJob}
-                  title="Убрать из очереди; идущий разбор остановится на ближайшем запросе к модели, сохранённое останется"
-                  className="flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs text-zinc-400 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
-                >
-                  <X size={12} />
-                  {isCancellingJob ? "Отменяю…" : "Отменить"}
-                </button>
+                <Tip label="Убрать из очереди; идущий разбор остановится на ближайшем запросе к модели, сохранённое останется">
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    leadingIcon={isCancellingJob ? BusyIcon : X}
+                    disabled={isCancellingJob}
+                    onClick={() => void cancelRunningJob()}
+                  >
+                    {isCancellingJob ? "Отменяю…" : "Отменить"}
+                  </Button>
+                </Tip>
               )}
             </div>
             <StepProgress text={jobProgress} className="mt-3" />
@@ -1594,25 +1674,24 @@ export function TenderDetailPanel({
               <span className="text-xs text-zinc-500">
                 Документы закупки — с площадки и приложенные вручную
               </span>
-              <button
-                onClick={() => uploadInputRef.current?.click()}
-                disabled={isUploading || readOnly}
-                title={
+              <Tip
+                label={
                   readOnly
                     ? `Документы прикладывает тендерный специалист. ${MANAGER_LOCK_HINT}`
                     : "Приложить файл, присланный заказчиком: проект договора, ТЗ, спецификацию"
                 }
-                className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
               >
-                {isUploading ? (
-                  <Loader2 size={13} className="animate-spin" />
-                ) : readOnly ? (
-                  <Lock size={13} />
-                ) : (
-                  <Upload size={13} />
-                )}
-                {isUploading ? "Загружаю…" : "Добавить файл"}
-              </button>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  leadingIcon={isUploading ? BusyIcon : readOnly ? Lock : Upload}
+                  disabled={isUploading}
+                  aria-disabled={readOnly}
+                  onClick={readOnly ? undefined : () => uploadInputRef.current?.click()}
+                >
+                  {isUploading ? "Загружаю…" : "Добавить файл"}
+                </Button>
+              </Tip>
             </div>
             {documents === null && !docsError && (
               <SkeletonBlocks rows={3} blockClassName="h-14" />

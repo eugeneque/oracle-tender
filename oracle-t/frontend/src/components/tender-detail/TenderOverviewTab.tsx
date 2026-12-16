@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
-import { Check, ExternalLink, Info, Loader2, Lock, Pencil, RefreshCw, Trophy, X } from "lucide-react";
+import { Check, ExternalLink, Info, Lock, Pencil, RefreshCw, Trophy, X } from "lucide-react";
+import { Button } from "@/components/base/buttons/button";
+import { Input } from "@/components/base/input/input";
+
 import { useAuth } from "../../context/useAuth";
+import { BusyIcon } from "../board/BusyIcon";
+import { Select } from "../board/Field";
+import type { SelectOption } from "../board/Field";
+import { Tip } from "../board/Tip";
 import { MANAGER_LOCK_HINT, isManager } from "../../utils/access";
 
 import { ApiError, api } from "../../api/client";
@@ -235,16 +242,19 @@ export function WinnerBlock({ tender }: { tender: Tender }) {
         <span className="font-medium text-zinc-300">Итог закупки</span>
         {winner?.source_label && <span>по данным: {winner.source_label}</span>}
         {!readOnly && (
-        <button
-          type="button"
-          onClick={() => void refresh()}
-          disabled={busy}
-          className="ml-auto inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-50"
-          title="Проверить договор в реестре ЕИС и итоговый протокол сейчас"
-        >
-          {busy ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-          Проверить
-        </button>
+          <span className="ml-auto">
+            <Tip label="Проверить договор в реестре ЕИС и итоговый протокол сейчас">
+              <Button
+                variant="secondary"
+                size="xs"
+                leadingIcon={busy ? BusyIcon : RefreshCw}
+                disabled={busy}
+                onClick={() => void refresh()}
+              >
+                Проверить
+              </Button>
+            </Tip>
+          </span>
         )}
       </div>
       {winner?.name ? (
@@ -295,8 +305,12 @@ export function WinnerBlock({ tender }: { tender: Tender }) {
   );
 }
 
-const selectClass =
-  "w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-white outline-none focus:border-indigo-500";
+/** «Не определён» в выпадающем списке BoardUI: пустой ключ react-aria не выбирается, поэтому — метка. */
+const NONE = "__none";
+const withNone = (options: SelectOption<string>[]): SelectOption<string>[] => [
+  { id: NONE, label: "— не определён —", text: "не определён" },
+  ...options,
+];
 
 /**
  * Форма исправления классификации (раздел 5.6 ТЗ, «исправить классификацию»).
@@ -349,89 +363,42 @@ function ClassificationForm({
   return (
     <div className="mb-5 rounded-xl border border-indigo-500/25 bg-indigo-500/[0.04] p-4">
       <div className="mb-3 text-sm font-semibold text-indigo-300">Исправление классификации</div>
+      {/* Поля — BoardUI (`Select` 1:1 и их `Input`), раздел 207. */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">Тип конкурса</label>
-          <select
-            value={tenderType}
-            onChange={(e) => setTenderType(e.target.value)}
-            className={selectClass}
-          >
-            <option value="">— не определён —</option>
-            {TENDER_TYPE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">Код ОКПД2</label>
-          <input
-            value={okpd2}
-            onChange={(e) => setOkpd2(e.target.value)}
-            placeholder="26.51.63.130"
-            className="w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">ИНН заказчика</label>
-          <input
-            value={customerInn}
-            onChange={(e) => setCustomerInn(e.target.value.replace(/\D/g, "").slice(0, 12))}
-            placeholder="10 или 12 цифр"
-            inputMode="numeric"
-            className="w-full rounded-lg border border-white/10 bg-zinc-900 px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">Регион заказчика</label>
-          <select
-            value={organizerRegion}
-            onChange={(e) => setOrganizerRegion(e.target.value)}
-            className={selectClass}
-          >
-            <option value="">— не определён —</option>
-            {regions.map((region) => (
-              <option key={region.code} value={region.code}>
-                {region.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="mb-1 block text-xs text-zinc-500">Регион поставки</label>
-          <select
-            value={deliveryRegion}
-            onChange={(e) => setDeliveryRegion(e.target.value)}
-            className={selectClass}
-          >
-            <option value="">— не определён —</option>
-            {regions.map((region) => (
-              <option key={region.code} value={region.code}>
-                {region.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        <Select<string>
+          label="Тип конкурса"
+          value={tenderType || NONE}
+          onChange={(value) => setTenderType(value === NONE ? "" : value)}
+          options={withNone(TENDER_TYPE_OPTIONS.map((option) => ({ id: option.value, label: option.label })))}
+        />
+        <Input label="Код ОКПД2" value={okpd2} onChange={setOkpd2} placeholder="26.51.63.130" />
+        <Input
+          label="ИНН заказчика"
+          value={customerInn}
+          onChange={(value) => setCustomerInn(value.replace(/\D/g, "").slice(0, 12))}
+          placeholder="10 или 12 цифр"
+          inputMode="numeric"
+        />
+        <Select<string>
+          label="Регион заказчика"
+          value={organizerRegion || NONE}
+          onChange={(value) => setOrganizerRegion(value === NONE ? "" : value)}
+          options={withNone(regions.map((region) => ({ id: region.code, label: region.name })))}
+        />
+        <Select<string>
+          label="Регион поставки"
+          value={deliveryRegion || NONE}
+          onChange={(value) => setDeliveryRegion(value === NONE ? "" : value)}
+          options={withNone(regions.map((region) => ({ id: region.code, label: region.name })))}
+        />
       </div>
       <div className="mt-3 flex items-center gap-2">
-        <button
-          onClick={() => void submit()}
-          disabled={isSaving}
-          className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-snow hover:bg-indigo-400 disabled:opacity-50"
-        >
-          {isSaving ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+        <Button size="small" leadingIcon={isSaving ? BusyIcon : Check} disabled={isSaving} onClick={() => void submit()}>
           Сохранить
-        </button>
-        <button
-          onClick={onCancel}
-          disabled={isSaving}
-          className="flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
-        >
-          <X size={13} />
+        </Button>
+        <Button variant="secondary" size="small" leadingIcon={X} disabled={isSaving} onClick={onCancel}>
           Отмена
-        </button>
+        </Button>
         <span className="text-[11px] text-zinc-600">
           Федеральный округ подставится по региону заказчика
         </span>
@@ -510,15 +477,19 @@ export function TenderOverviewTab({
           }}
         />
       ) : (
-        <button
-          onClick={() => setIsEditing(true)}
-          disabled={readOnly}
-          title={readOnly ? `Классификацию исправляет тендерный специалист. ${MANAGER_LOCK_HINT}` : undefined}
-          className="mb-5 flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:cursor-not-allowed disabled:text-zinc-500 disabled:hover:bg-transparent"
-        >
-          {readOnly ? <Lock size={13} /> : <Pencil size={13} />}
-          Исправить классификацию
-        </button>
+        <div className="mb-5">
+          <Tip label={readOnly ? `Классификацию исправляет тендерный специалист. ${MANAGER_LOCK_HINT}` : null}>
+            <Button
+              variant="secondary"
+              size="small"
+              leadingIcon={readOnly ? Lock : Pencil}
+              aria-disabled={readOnly}
+              onClick={readOnly ? undefined : () => setIsEditing(true)}
+            >
+              Исправить классификацию
+            </Button>
+          </Tip>
+        </div>
       )}
 
       {/* «Оценка соответствия МИРТЕК» и «Комментарий ИИ» убраны 28.09.2026: соответствие

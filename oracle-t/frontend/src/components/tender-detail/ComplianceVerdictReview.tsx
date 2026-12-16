@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { Loader2, Lock, ThumbsDown, ThumbsUp, Undo2 } from "lucide-react";
 
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { Button } from "@/components/base/buttons/button";
+import { Textarea } from "@/components/base/textarea/textarea";
+
 import { api, ApiError } from "../../api/client";
+import { BusyIcon } from "../board/BusyIcon";
+import { Tip } from "../board/Tip";
 import type {
   ComplianceEntry,
   ComplianceMatrix,
@@ -102,15 +108,17 @@ export function ComplianceVerdictReview({
               <span className="text-zinc-600"> · {formatDateTime(correction.created_at)}</span>
             </span>
             {canWithdraw(correction.user_id) && (
-              <button
-                onClick={() => void withdraw(correction.id)}
-                disabled={isBusy}
-                className="flex shrink-0 items-center gap-1 text-zinc-500 hover:text-zinc-200 disabled:opacity-50"
-                title="Вернуть ответ модели"
-              >
-                <Undo2 size={11} />
-                Отозвать
-              </button>
+              <Tip label="Вернуть ответ модели">
+                <LinkButton
+                  variant="secondary"
+                  size="xs"
+                  leadingIcon={Undo2}
+                  disabled={isBusy}
+                  onClick={() => void withdraw(correction.id)}
+                >
+                  Отозвать
+                </LinkButton>
+              </Tip>
             )}
           </div>
           {correction.model_status && (
@@ -133,32 +141,32 @@ export function ComplianceVerdictReview({
           </span>
         ) : (
         <>
-        <button
-          onClick={() =>
-            void (myAgreement ? withdraw(myAgreement.id) : send({ kind: "agree" }))
-          }
-          disabled={isBusy}
-          className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors disabled:opacity-50 ${
-            myAgreement
-              ? "bg-emerald-500/15 text-emerald-300"
-              : "text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200"
-          }`}
-          title={myAgreement ? "Снять согласие" : "Вердикт верный"}
-        >
-          <ThumbsUp size={11} />
-          Согласен
-        </button>
-        <button
-          onClick={() => setFormOpen((prev) => !prev)}
-          disabled={isBusy}
-          className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors disabled:opacity-50 ${
-            formOpen ? "bg-red-500/15 text-red-300" : "text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200"
-          }`}
-          title="Исправить вердикт"
-        >
-          <ThumbsDown size={11} />
-          Не согласен
-        </button>
+        <Tip label={myAgreement ? "Снять согласие" : "Вердикт верный"}>
+          <Button
+            variant="secondary"
+            size="xs"
+            leadingIcon={ThumbsUp}
+            aria-pressed={Boolean(myAgreement)}
+            disabled={isBusy}
+            onClick={() => void (myAgreement ? withdraw(myAgreement.id) : send({ kind: "agree" }))}
+            className={myAgreement ? "bg-emerald-500/15 text-emerald-300" : undefined}
+          >
+            Согласен
+          </Button>
+        </Tip>
+        <Tip label="Исправить вердикт">
+          <Button
+            variant="secondary"
+            size="xs"
+            leadingIcon={ThumbsDown}
+            aria-expanded={formOpen}
+            disabled={isBusy}
+            onClick={() => setFormOpen((prev) => !prev)}
+            className={formOpen ? "bg-red-500/15 text-red-300" : undefined}
+          >
+            Не согласен
+          </Button>
+        </Tip>
         </>
         )}
         {isBusy && <Loader2 size={11} className="animate-spin text-zinc-500" />}
@@ -175,17 +183,15 @@ export function ComplianceVerdictReview({
             <div className="mb-1 text-[11px] text-zinc-500">Верный вердикт</div>
             <div className="flex flex-wrap gap-1">
               {STATUSES.filter((item) => item !== entry.status).map((item) => (
-                <button
+                <Button
                   key={item}
+                  variant={status === item ? "ghost" : "secondary"}
+                  size="xs"
+                  aria-pressed={status === item}
                   onClick={() => setStatus(item)}
-                  className={`rounded-md border px-1.5 py-0.5 text-[11px] ${
-                    status === item
-                      ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                      : "border-white/[0.08] text-zinc-400 hover:text-zinc-200"
-                  }`}
                 >
                   {complianceLabel(item)}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -193,45 +199,41 @@ export function ComplianceVerdictReview({
             <div className="mb-1 text-[11px] text-zinc-500">В чём ошибка модели</div>
             <div className="flex flex-wrap gap-1">
               {REASONS.map((item) => (
-                <button
+                <Button
                   key={item.value}
+                  variant={reason === item.value ? "ghost" : "secondary"}
+                  size="xs"
+                  aria-pressed={reason === item.value}
                   onClick={() => setReason(item.value)}
-                  className={`rounded-md border px-1.5 py-0.5 text-[11px] ${
-                    reason === item.value
-                      ? "border-indigo-400/50 bg-indigo-500/15 text-indigo-200"
-                      : "border-white/[0.08] text-zinc-400 hover:text-zinc-200"
-                  }`}
                 >
                   {item.label}
-                </button>
+                </Button>
               ))}
             </div>
             {reasonHint && <p className="mt-1 text-[11px] text-zinc-600">{reasonHint}</p>}
           </div>
-          <textarea
+          <Textarea
+            aria-label="Как на самом деле"
             value={comment}
-            onChange={(event) => setComment(event.target.value)}
+            onChange={setComment}
             rows={2}
+            autoResize
+            maxRows={8}
             maxLength={2000}
             placeholder="Как на самом деле: «в списке Пирамиды 2.0 МИРТЕК-212 нет, только МИРТЕК-32»"
-            className="w-full resize-y rounded-md border border-white/[0.08] bg-zinc-950/60 px-2 py-1.5 text-[12px] text-zinc-200 placeholder:text-zinc-600 focus:border-indigo-400/50 focus:outline-none"
           />
           <div className="flex items-center gap-2">
-            <button
-              onClick={() =>
-                void send({ kind: "disagree", corrected_status: status, reason, comment })
-              }
+            <Button
+              size="small"
+              leadingIcon={isBusy ? BusyIcon : undefined}
               disabled={isBusy || !status || !reason || comment.trim().length < 5}
-              className="rounded-md bg-indigo-500 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-400 disabled:opacity-40"
+              onClick={() => void send({ kind: "disagree", corrected_status: status, reason, comment })}
             >
               Исправить
-            </button>
-            <button
-              onClick={() => setFormOpen(false)}
-              className="text-[11px] text-zinc-500 hover:text-zinc-200"
-            >
+            </Button>
+            <Button variant="secondary" size="small" onClick={() => setFormOpen(false)}>
               Отмена
-            </button>
+            </Button>
             <span className="text-[11px] text-zinc-600">Учтётся в похожих закупках</span>
           </div>
         </div>

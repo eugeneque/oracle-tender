@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Eye, EyeOff, Loader2, RefreshCw } from "lucide-react";
+import { Eye, EyeOff, RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/base/buttons/button";
+import { BusyIcon } from "../board/BusyIcon";
+import { Tip } from "../board/Tip";
 
 import { ApiError, api } from "../../api/client";
 import type { TenderMonitoringState } from "../../api/types";
@@ -78,11 +82,8 @@ export function TenderMonitoringButton({ tenderId }: { tenderId: string }) {
 
   return (
     <>
-      <button
-        onClick={toggle}
-        // Закрытая закупка, которая под наблюдением не была: показывать в окне нечего.
-        disabled={busy || (state.closed && !state.enabled && !state.baseline_at)}
-        title={
+      <Tip
+        label={
           state.enabled
             ? `Под наблюдением, проверено ${fmt(state.last_checked_at)}${
                 state.next_check_at ? `, следующая проверка ${fmt(state.next_check_at)}` : ""
@@ -91,19 +92,23 @@ export function TenderMonitoringButton({ tenderId }: { tenderId: string }) {
               ? "Закупка закрыта — наблюдение остановлено"
               : "Отслеживать изменения и передавать их в Bitrix24"
         }
-        className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-          state.enabled
-            ? "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
-            : "bg-white/[0.06] text-zinc-300 hover:bg-white/10"
-        } disabled:opacity-40`}
       >
-        {busy ? <Loader2 size={13} className="animate-spin" /> : state.enabled ? <Eye size={13} /> : <EyeOff size={13} />}
-        {state.enabled
-          ? `Отслеживается · событий ${state.events.length}`
-          : state.closed
-            ? `Закупка закрыта · событий ${state.events.length}`
-            : "Отслеживать изменения"}
-      </button>
+        <Button
+          variant="secondary"
+          size="small"
+          leadingIcon={busy ? BusyIcon : state.enabled ? Eye : EyeOff}
+          // Закрытая закупка, которая под наблюдением не была: показывать в окне нечего.
+          disabled={busy || (state.closed && !state.enabled && !state.baseline_at)}
+          onClick={toggle}
+          className={state.enabled ? "text-emerald-300" : undefined}
+        >
+          {state.enabled
+            ? `Отслеживается · событий ${state.events.length}`
+            : state.closed
+              ? `Закупка закрыта · событий ${state.events.length}`
+              : "Отслеживать изменения"}
+        </Button>
+      </Tip>
       {open &&
         createPortal(
           <div
@@ -156,21 +161,24 @@ export function TenderMonitoringButton({ tenderId }: { tenderId: string }) {
               </ul>
               <div className="mt-5 flex flex-wrap justify-end gap-2">
                 {state.enabled && (
-                  <button
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    leadingIcon={busy ? BusyIcon : RefreshCw}
                     disabled={busy}
                     onClick={() =>
-                      run(() =>
+                      void run(() =>
                         api.post<TenderMonitoringState>(`/tenders/${tenderId}/monitoring/check`, {}),
                       )
                     }
-                    className="flex items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
                   >
-                    <RefreshCw size={13} className={busy ? "animate-spin" : ""} />
                     Проверить сейчас
-                  </button>
+                  </Button>
                 )}
                 {state.enabled && (
-                  <button
+                  <Button
+                    variant="secondary"
+                    size="small"
                     disabled={busy}
                     onClick={() => {
                       if (!window.confirm("Снять закупку с наблюдения?")) return;
@@ -180,17 +188,13 @@ export function TenderMonitoringButton({ tenderId }: { tenderId: string }) {
                         }),
                       ).then(() => setOpen(false));
                     }}
-                    className="rounded-lg bg-white/[0.08] px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
                   >
                     Снять с наблюдения
-                  </button>
+                  </Button>
                 )}
-                <button
-                  onClick={() => setOpen(false)}
-                  className="rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-snow hover:bg-indigo-400"
-                >
+                <Button size="small" onClick={() => setOpen(false)}>
                   Закрыть
-                </button>
+                </Button>
               </div>
             </div>
           </div>,

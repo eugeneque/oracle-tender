@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   AlertOctagon,
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   Loader2,
   Lock,
   MessageSquareReply,
+  MessagesSquare,
   RefreshCw,
   Repeat2,
   ThumbsDown,
@@ -17,7 +18,15 @@ import {
   X,
 } from "lucide-react";
 
+import { Chip } from "@/components/base/badges/chip";
+import type { ChipColor } from "@/components/base/badges/chip";
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { Button } from "@/components/base/buttons/button";
+import { Textarea } from "@/components/base/textarea/textarea";
+
 import { useAuth } from "../../context/useAuth";
+import { BusyIcon } from "../board/BusyIcon";
+import { Tip } from "../board/Tip";
 import { isTenderAdmin } from "../../utils/access";
 import { HIDDEN_FROM_MODEL, LockedAnswer } from "../answers/ReviewLock";
 import type {
@@ -75,11 +84,12 @@ function busyLine(mood: MiraMood, progress: string | null): string {
   return "Думаю над заключением…";
 }
 
-const FIT_STYLE: Record<ConclusionFit, string> = {
-  fit: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-  fit_with_caveats: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-  not_fit: "border-red-500/30 bg-red-500/10 text-red-300",
-  unknown: "border-white/10 bg-white/5 text-zinc-400",
+// Вывод — меткой BoardUI (Chip), цвет по смыслу (раздел 207).
+const FIT_CHIP: Record<ConclusionFit, ChipColor> = {
+  fit: "lime",
+  fit_with_caveats: "yellow",
+  not_fit: "rose",
+  unknown: "neutral",
 };
 
 const PRODUCT_STATUS_STYLE: Record<string, string> = {
@@ -367,13 +377,15 @@ function DimensionsDetails({ score, defaultOpen = false }: { score: AiProfileSco
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="border-t border-white/[0.06] pt-3">
-      <button
+      <LinkButton
+        variant="secondary"
+        size="small"
+        leadingIcon={open ? ChevronDown : ChevronRight}
+        aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="flex items-center gap-1 text-xs text-zinc-500 hover:text-zinc-300"
       >
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         Как считались измерения профиля
-      </button>
+      </LinkButton>
       {open && (
         <div className="mt-3 divide-y divide-white/[0.06]">
           <Dimension
@@ -488,9 +500,9 @@ function RemarkThread({
         </div>
       )}
       {onOpenComments && remarksCount > 1 && (
-        <button onClick={onOpenComments} className="text-xs text-indigo-300 hover:text-indigo-200">
+        <LinkButton size="small" onClick={onOpenComments}>
           Все замечания ({remarksCount}) и как менялось заключение →
-        </button>
+        </LinkButton>
       )}
     </div>
   );
@@ -510,6 +522,7 @@ function FeedbackBar({
   onDisagree: (text: string) => Promise<void>;
 }) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const manager = user?.role === "manager";
   const [mode, setMode] = useState<"idle" | "disagree">("idle");
   const [text, setText] = useState("");
@@ -543,56 +556,58 @@ function FeedbackBar({
     );
   }
 
-  if (awaiting && (manager || awaiting.user_id === user?.id)) {
-    const own = awaiting.user_id === user?.id;
-    return (
-      <div className="space-y-1.5">
-        {own ? (
-          <div className="rounded-lg border border-amber-400/20 bg-amber-400/[0.05] px-3 py-2 text-xs text-zinc-300">
-            <div className="mb-1 flex items-center gap-1.5 text-amber-300">
-              <Lock size={12} />
-              Ваш ответ на валидации у проверяющего — модели он передан не будет, пока его не примут
-            </div>
-            <span className="text-zinc-400">{awaiting.kind === "agree" ? "Согласен" : "Не согласен"}</span>
-            {awaiting.text ? `: ${awaiting.text}` : ""}
-          </div>
-        ) : (
-          <LockedAnswer item={awaiting} hint="Новый ответ можно будет дать после решения проверяющего" />
-        )}
-      </div>
-    );
-  }
+  // Ответ на валидации (раздел 197) — блоком во всю ширину. Проверяющему (администратор, тендерный
+  // специалист) — с текстом и переходом в «Ответы», автору — свой текст, остальным — размытым (раздел 207).
+  const reviewer = isTenderAdmin(user);
+  const own = awaiting !== null && awaiting.user_id === user?.id;
+  const pending = awaiting && (
+    <LockedAnswer
+      item={awaiting}
+      reveal={reviewer || own}
+      action={
+        reviewer ? (
+          <Button
+            size="small"
+            leadingIcon={MessagesSquare}
+            onClick={() => navigate(`/tenders/answers?focus=${awaiting.id}`)}
+          >
+            Проверить в «Ответах»
+          </Button>
+        ) : undefined
+      }
+      hint={
+        reviewer
+          ? "Или ответьте ниже сами — ответ менеджера будет заменён вашим"
+          : own
+            ? "Ваш ответ на валидации у проверяющего — модели он передан не будет, пока его не примут"
+            : manager
+              ? "Новый ответ можно будет дать после решения проверяющего"
+              : undefined
+      }
+    />
+  );
+
+  // Менеджер, пока ответ на валидации, второй не пишет (раздел 197).
+  if (awaiting && (manager || own)) return pending;
 
   return (
-    <div className="space-y-2">
-      {awaiting && (
-        <LockedAnswer
-          item={awaiting}
-          hint={
-            isTenderAdmin(user)
-              ? "Проверьте его на странице «Тендеры → Ответы» — или ответьте сами, он будет заменён"
-              : undefined
-          }
-        />
-      )}
+    <div className="space-y-3">
+      {pending}
       {mode === "idle" ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-zinc-500">Согласны с заключением?</span>
-          <button
-            onClick={() => void send(onAgree)}
+          <Button
+            variant="secondary"
+            size="small"
+            leadingIcon={isSending ? BusyIcon : ThumbsUp}
             disabled={isSending}
-            className="flex items-center gap-1.5 rounded-full border border-white/10 px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:border-emerald-500/40 hover:bg-emerald-500/10 hover:text-emerald-300 disabled:opacity-50"
+            onClick={() => void send(onAgree)}
           >
-            <ThumbsUp size={13} />
             Согласен
-          </button>
-          <button
-            onClick={() => setMode("disagree")}
-            className="flex items-center gap-1.5 rounded-full border border-white/10 px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-300"
-          >
-            <ThumbsDown size={13} />
+          </Button>
+          <Button variant="secondary" size="small" leadingIcon={ThumbsDown} onClick={() => setMode("disagree")}>
             Не согласен
-          </button>
+          </Button>
           {agreements.length > 0 && (
             <span className="text-[11px] text-zinc-600">
               Согласились: {agreements.map((item) => item.user_name ?? "специалист").join(", ")}
@@ -600,35 +615,32 @@ function FeedbackBar({
           )}
         </div>
       ) : (
-        <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
-          <label className="mb-1.5 block text-xs text-zinc-400">
-            {manager
-              ? "Почему вы не согласны? Ответ уйдёт на проверку администратору или тендерному специалисту — модели он передаётся только после неё."
-              : "Почему вы не согласны? ИИ пересмотрит заключение по вашему замечанию."}
-          </label>
-          <textarea
+        <div className="space-y-2.5 rounded-xl border border-white/10 bg-white/[0.02] p-3.5">
+          <Textarea
+            label="Почему вы не согласны?"
+            hint={
+              manager
+                ? "Ответ уйдёт на проверку администратору или тендерному специалисту — модели он передаётся только после неё."
+                : "ИИ пересмотрит заключение по вашему замечанию."
+            }
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={setText}
             rows={3}
             autoFocus
             placeholder="В п. 4.2 ТЗ требуется запись в ПП 719 — у МИР С-05 её нет"
-            className="w-full resize-y rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
           />
-          <div className="mt-2 flex items-center gap-2">
-            <button
-              onClick={() => void send(() => onDisagree(text.trim()))}
+          <div className="flex items-center gap-2">
+            <Button
+              size="small"
+              leadingIcon={isSending ? BusyIcon : MessageSquareReply}
               disabled={isSending || text.trim().length < 5}
-              className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-snow hover:bg-indigo-400 disabled:opacity-50"
+              onClick={() => void send(() => onDisagree(text.trim()))}
             >
-              {isSending ? <Loader2 size={13} className="animate-spin" /> : <MessageSquareReply size={13} />}
               {manager ? "Отправить на проверку" : "Отправить на пересмотр"}
-            </button>
-            <button
-              onClick={() => setMode("idle")}
-              className="rounded-lg px-3 py-1.5 text-xs text-zinc-400 hover:bg-white/5"
-            >
+            </Button>
+            <Button variant="secondary" size="small" onClick={() => setMode("idle")}>
               Отмена
-            </button>
+            </Button>
           </div>
         </div>
       )}
@@ -751,9 +763,9 @@ export function TenderAiScorePanel({
             <h3 className="text-[15px] font-semibold text-white">Мира</h3>
             {provider && <AiProviderPicker status={provider} />}
             {outdated && (
-              <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+              <Chip variant="caption" color="yellow">
                 Информация неактуальная
-              </span>
+              </Chip>
             )}
           </div>
           <p className={`mt-0.5 truncate text-xs ${busy ? "text-zinc-300" : "text-zinc-500"}`}>
@@ -769,43 +781,46 @@ export function TenderAiScorePanel({
           </p>
         </div>
         {busy && onCancel ? (
-          <button
-            onClick={onCancel}
-            disabled={isCancelling}
-            title="Убрать из очереди; идущий разбор остановится на ближайшем запросе к модели, сохранённое останется"
-            className="flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-zinc-400 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:opacity-50"
-          >
-            <X size={13} />
-            {isCancelling ? "Отменяю…" : "Отменить"}
-          </button>
+          <Tip label="Убрать из очереди; идущий разбор остановится на ближайшем запросе к модели, сохранённое останется">
+            <Button
+              variant="secondary"
+              size="small"
+              leadingIcon={isCancelling ? BusyIcon : X}
+              disabled={isCancelling}
+              onClick={onCancel}
+            >
+              {isCancelling ? "Отменяю…" : "Отменить"}
+            </Button>
+          </Tip>
         ) : locked ? (
-          <button
-            disabled
-            title={locked}
-            className="flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-full border border-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-zinc-600"
-          >
-            <Lock size={12} />
+          // Неактивной кнопке подсказка не показывается — причина написана под шапкой.
+          <Button variant="secondary" size="small" leadingIcon={Lock} disabled>
             {score ? "Обновить" : "Разобрать"}
-          </button>
+          </Button>
         ) : (
-          <button
-            onClick={onRun}
-            disabled={busy}
-            title="Пересчитать заключение с учётом всех замечаний"
-            className="nav-card flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:text-white active:scale-[0.97] disabled:opacity-50"
-          >
-            {busy ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-            {score ? "Обновить" : "Разобрать"}
-          </button>
+          <Tip label="Пересчитать заключение с учётом всех замечаний">
+            <Button
+              variant="secondary"
+              size="small"
+              leadingIcon={busy ? BusyIcon : RefreshCw}
+              disabled={busy}
+              onClick={onRun}
+            >
+              {score ? "Обновить" : "Разобрать"}
+            </Button>
+          </Tip>
         )}
-        <button
-          onClick={toggleCollapsed}
-          title={collapsed ? "Развернуть разбор" : "Свернуть разбор"}
-          aria-expanded={!collapsed}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-zinc-500 transition-colors hover:bg-white/5 hover:text-zinc-200"
-        >
-          {collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
-        </button>
+        <Tip label={collapsed ? "Развернуть разбор" : "Свернуть разбор"}>
+          <Button
+            variant="secondary"
+            size="small"
+            iconOnly
+            leadingIcon={collapsed ? ChevronRight : ChevronDown}
+            aria-label={collapsed ? "Развернуть разбор" : "Свернуть разбор"}
+            aria-expanded={!collapsed}
+            onClick={toggleCollapsed}
+          />
+        </Tip>
       </div>
       {locked && !collapsed && (
         <p className="relative -mt-1 flex items-center gap-1.5 px-5 pb-3 text-[11px] text-zinc-500">
@@ -867,9 +882,9 @@ export function TenderAiScorePanel({
           <>
             <div>
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${FIT_STYLE[conclusion.fit]}`}>
+                <Chip variant="caption" color={FIT_CHIP[conclusion.fit]}>
                   {conclusion.fit_label}
-                </span>
+                </Chip>
                 {score.verdict && (
                   <span className="text-xs text-zinc-500">
                     {score.verdict_label ?? verdictLabel(score.verdict)}
@@ -932,9 +947,9 @@ export function TenderAiScorePanel({
           <>
             <div>
               {score.verdict && (
-                <span className="mb-2 inline-block rounded-md border border-white/10 bg-white/5 px-2 py-0.5 text-xs text-zinc-300">
+                <Chip variant="caption" color="neutral" className="mb-2">
                   {score.verdict_label ?? verdictLabel(score.verdict)}
-                </span>
+                </Chip>
               )}
               {score.summary && <p className="text-sm leading-relaxed text-zinc-300">{score.summary}</p>}
               <p className="mt-2 text-xs text-zinc-500">

@@ -5,6 +5,7 @@ import type {
   ReactNode,
   Ref,
 } from "react";
+import { forwardRef } from "react";
 import { cx, sortCx } from "@/utils/cx";
 import { directionalIconClass } from "@/utils/directional-icon";
 
@@ -97,9 +98,9 @@ const styles = sortCx({
   //   Xs     → forces 24×24, content-centered — used for the calendar
   //            template's edit-icon buttons (timezone/participants/reminder).
   iconOnlySize: {
-    medium: "",                // base size already produces 36×36 with a 20px icon
-    small:  "size-8 p-0",      // hard 32×32, content-centered
-    xs:     "size-6 p-0",      // hard 24×24, content-centered
+    medium: "size-9 p-0 shrink-0",   // hard 36×36, content-centered
+    small:  "size-8 p-0 shrink-0",   // hard 32×32, content-centered
+    xs:     "size-6 p-0 shrink-0",   // hard 24×24, content-centered
   },
 
   icon: {
@@ -142,7 +143,18 @@ const styles = sortCx({
   },
 });
 
-export function Button({
+// Сова (React 18): `ref` у функционального компонента не доходит до пропсов — в React 19 доходит. Подсказке
+// BoardUI (`TooltipTrigger` + `Focusable`) нужен DOM-узел кнопки, поэтому снаружи — forwardRef, внутри —
+// исходная функция без правок (как `InputBase`, PORTING.md).
+export const Button = forwardRef<HTMLButtonElement, Omit<ButtonProps, "ref">>(function Button(props, ref) {
+  return ButtonImpl({ ...props, ref });
+});
+
+export const ButtonLink = forwardRef<HTMLAnchorElement, Omit<ButtonLinkProps, "ref">>(function ButtonLink(props, ref) {
+  return ButtonLinkImpl({ ...props, ref });
+});
+
+function ButtonImpl({
   variant = "primary",
   size = "medium",
   iconOnly = false,
@@ -179,7 +191,7 @@ export function Button({
 }
 
 /** Anchor counterpart to Button for navigational actions. */
-export function ButtonLink({
+function ButtonLinkImpl({
   variant = "primary",
   size = "medium",
   iconOnly = false,

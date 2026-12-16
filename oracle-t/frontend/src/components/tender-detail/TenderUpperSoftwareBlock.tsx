@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, MonitorCheck } from "lucide-react";
 
+import { LinkButton } from "@/components/base/buttons/link-button";
+
 import { ApiError, api } from "../../api/client";
 import type { PlatformSupportStatus, TenderUpperSoftware } from "../../api/types";
 import { supportStatusStyle } from "../../utils/format";
@@ -168,14 +170,14 @@ export function TenderUpperSoftwareBlock({ tenderId }: { tenderId: string }) {
           ✓ есть в списке · ✕ в списке нет · ~ только по протоколу СПОДЭС · — список не прочитан
         </span>
         {hidden > 0 && !showAll && (
-          <button onClick={() => setShowAll(true)} className="flex items-center gap-1 text-zinc-400 hover:text-zinc-200">
-            <ChevronRight size={12} /> ещё {hidden} ПО
-          </button>
+          <LinkButton variant="secondary" size="xs" leadingIcon={ChevronRight} onClick={() => setShowAll(true)}>
+            ещё {hidden} ПО
+          </LinkButton>
         )}
         {showAll && !data.generic_requirement && (
-          <button onClick={() => setShowAll(false)} className="flex items-center gap-1 text-zinc-400 hover:text-zinc-200">
-            <ChevronDown size={12} /> только названные
-          </button>
+          <LinkButton variant="secondary" size="xs" leadingIcon={ChevronDown} onClick={() => setShowAll(false)}>
+            только названные
+          </LinkButton>
         )}
       </div>
     </div>

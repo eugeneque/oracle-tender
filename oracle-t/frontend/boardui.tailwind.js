@@ -141,7 +141,10 @@ export const boarduiExtend = {
   fontSize,
   borderRadius,
   boxShadow,
-  zIndex: { 100: "100", 110: "110", 130: "130" },
+  zIndex: { 100: "100", 110: "110", 120: "120", 130: "130" },
+  // `font-sans` BoardUI — Inter (`--font-sans: var(--font-inter), …` в их теме); в Tailwind 3 он был системным
+  // шрифтом, и кнопки BoardUI писались не тем шрифтом, что весь интерфейс (16.12.2026, раздел 207).
+  fontFamily: { sans: ["Inter", "system-ui", "-apple-system", '"Segoe UI"', "sans-serif"] },
   opacity: { 15: "0.15" },
 };
 
@@ -157,6 +160,8 @@ export function boarduiPlugin({ addBase, addUtilities }) {
     // Tailwind 4: `ease` — функция по умолчанию, `bg-linear-to-*` — новое имя `bg-gradient-to-*`,
     // `min-w-(--x)` — короткая запись `min-w-[var(--x)]`.
     ".ease": { transitionTimingFunction: "ease" },
+    // Tailwind 4: шаг `underline-offset-3` (у Tailwind 3 только 0/1/2/4/8) — подчёркивание `LinkButton`.
+    ".underline-offset-3": { textUnderlineOffset: "3px" },
     ".bg-linear-to-b": { backgroundImage: "linear-gradient(to bottom, var(--tw-gradient-stops))" },
     ".min-w-\\(--trigger-width\\)": { minWidth: "var(--trigger-width)" },
     // Tailwind 4 красит `цвет/8` через color-mix; Tailwind 3 не умеет прозрачность у цвета из var() —

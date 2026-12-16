@@ -1,11 +1,14 @@
 import { useState } from "react";
 import { ChevronDown, Eye, RefreshCw, Send, Sparkles, Users } from "lucide-react";
 
+import { Button } from "@/components/base/buttons/button";
+import { Chip } from "@/components/base/badges/chip";
+import { Tip } from "../board/Tip";
+
 import type { PersonRef, TenderInfo } from "../../api/types";
 import { formatDateTime, verdictLabel } from "../../utils/format";
 import { ROLE_LABELS } from "../../utils/access";
 import { AvatarStack, PersonAvatar } from "../board/Avatar";
-import { Chip } from "../board/Chip";
 import { Card } from "../board/Surface";
 import { SkeletonBlocks } from "../board/Skeleton";
 
@@ -62,7 +65,11 @@ function AnalysisRow({ item }: { item: TenderInfo["analyses"][number] }) {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span className="tabular-nums text-zinc-400">{formatDateTime(item.calculated_at)}</span>
             <Who person={item.by} fallback="Запуск без пользователя" />
-            {item.is_current && <Chip color="green">Текущая</Chip>}
+            {item.is_current && (
+              <Chip variant="caption" color="lime">
+                Текущая
+              </Chip>
+            )}
             {item.ai_model && <span className="truncate text-zinc-600">{item.ai_model}</span>}
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm">
@@ -108,14 +115,9 @@ export function TenderInfoTab({ info, onRefresh }: { info: TenderInfo | null; on
         title="Кто работал с закупкой"
         description="Разбор, ответы на заключение, теги, выгрузки и другие действия"
         actions={
-          <button
-            type="button"
-            onClick={onRefresh}
-            title="Обновить"
-            className="rounded-lg p-1.5 text-zinc-500 transition-colors hover:bg-white/5 hover:text-zinc-200"
-          >
-            <RefreshCw size={14} />
-          </button>
+          <Tip label="Обновить">
+            <Button variant="secondary" size="small" iconOnly leadingIcon={RefreshCw} aria-label="Обновить" onClick={onRefresh} />
+          </Tip>
         }
       >
         {info.participants.length === 0 ? (
@@ -161,7 +163,9 @@ export function TenderInfoTab({ info, onRefresh }: { info: TenderInfo | null; on
                 <span className="tabular-nums text-zinc-400">{formatDateTime(item.at)}</span>
                 <Who person={item.by} />
                 {item.accepted ? (
-                  <Chip color="green">{item.deal_id ? `Сделка ${item.deal_id}` : "Принято"}</Chip>
+                  <Chip variant="caption" color="lime">
+                    {item.deal_id ? `Сделка ${item.deal_id}` : "Принято"}
+                  </Chip>
                 ) : (
                   <span className="text-red-300" title={item.error ?? undefined}>
                     Отказ портала{item.error ? `: ${item.error}` : ""}

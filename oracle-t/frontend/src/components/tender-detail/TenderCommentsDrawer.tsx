@@ -1,5 +1,8 @@
 import { MessageSquare, X } from "lucide-react";
 
+import { Button } from "@/components/base/buttons/button";
+import { Counter } from "@/components/base/badges/counter";
+
 import type { AiFeedback } from "../../api/types";
 import { AiFeedbackCard } from "./AiFeedbackCard";
 import { SkeletonList } from "../board/Skeleton";
@@ -25,16 +28,10 @@ export function TenderCommentsDrawer({
             <MessageSquare size={15} />
             Комментарии
             {items && items.length > 0 && (
-              <span className="text-xs font-normal tabular-nums text-zinc-500">{items.length}</span>
+              <Counter className="tabular-nums">{items.length}</Counter>
             )}
           </div>
-          <button
-            onClick={onClose}
-            title="Закрыть"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
-          >
-            <X size={15} />
-          </button>
+          <Button variant="secondary" size="small" iconOnly leadingIcon={X} aria-label="Закрыть" onClick={onClose} />
         </div>
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-4">
           {items === null ? (

@@ -106,6 +106,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   (Аналитика, Пользователи, Обновление, Модели ИИ) — `require_admin`/`require_analytics`; раздел 203.
 - «Логирование» открыто всем ролям (16.12.2026, раздел 205); ошибки Bitrix24 там — компоненты `integrations`
   (`push_bitrix24_*`, `test_bitrix24_connection`) и `monitoring` (`push_bitrix24_events:*`), уровень WARNING.
+- Ответ менеджера на валидации в карточке — проверяющему с текстом и кнопкой «Проверить в «Ответах»», остальным размыт
+  (`answers/ReviewLock.LockedAnswer`); «Ответы» во всю ширину; карточка закупки на BoardUI (`Tabs`, `Chip`, `Counter`,
+  `Tooltip` → `board/Tip.tsx`, `Dropdown`, `LinkButton`, `Textarea`); `ghost` у BoardUI — тон акцента, обычная кнопка —
+  `secondary`; раздел 207.
 - Подтверждение «Расшифровки кодов» по позициям (16.12.2026): галочки у обозначений, у снятых — интерфейс модификации
   решением аналитика, причина только для снятых (`POST /meter-market/types/{id}/confirm-codes`, `ConfirmCodesDialog.tsx`);
   позиция буквы в обозначении по ролям кодов группы (`code_decoder.group_role`: S в «S2T2HQ» у МИР — реле, не DIN),

@@ -1,6 +1,10 @@
 import { Fragment, useMemo, useState } from "react";
 import { AlertTriangle, BookOpen, ChevronDown, ChevronRight } from "lucide-react";
 
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { Button } from "@/components/base/buttons/button";
+import { Tip } from "../board/Tip";
+
 import type { ComplianceEntry, ComplianceGroup, ComplianceMatrix, Requirement } from "../../api/types";
 import { ComplianceVerdictReview } from "./ComplianceVerdictReview";
 import { ParameterChip, PositionChip } from "./TenderRequirementsTab";
@@ -147,14 +151,16 @@ function MethodologyHint() {
   const [open, setOpen] = useState(false);
   return (
     <div className="mb-3 rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs">
-      <button
+      <LinkButton
+        variant="secondary"
+        size="small"
+        leadingIcon={BookOpen}
+        trailingIcon={open ? ChevronDown : ChevronRight}
+        aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
-        className="flex items-center gap-1.5 text-zinc-400 hover:text-zinc-200"
       >
-        <BookOpen size={13} className="text-indigo-400" />
         Как считается соответствие
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-      </button>
+      </LinkButton>
       {open && (
         <ul className="mt-2 space-y-1 text-zinc-400">
           <li>
@@ -375,29 +381,27 @@ export function TenderComplianceTab({
             каждой считается отдельно
           </div>
           <div className="flex flex-wrap gap-1.5">
-            <button
+            {/* Отбор позиции — кнопками BoardUI: выбранная — тоном акцента (ghost), остальные — обычные (раздел 207). */}
+            <Button
+              variant={groupKey === null ? "ghost" : "secondary"}
+              size="small"
+              aria-pressed={groupKey === null}
               onClick={() => setGroupKey(null)}
-              className={`rounded-lg border px-2.5 py-1 text-xs ${
-                groupKey === null
-                  ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
-                  : "border-white/[0.08] text-zinc-400 hover:text-zinc-200"
-              }`}
             >
               Все позиции
-            </button>
+            </Button>
             {groups.map((group) => (
-              <button
-                key={group.key}
-                onClick={() => setGroupKey(group.key)}
-                title={group.label}
-                className={`max-w-[260px] truncate rounded-lg border px-2.5 py-1 text-xs ${
-                  groupKey === group.key
-                    ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-200"
-                    : "border-white/[0.08] text-zinc-400 hover:text-zinc-200"
-                }`}
-              >
-                {group.key === "general" ? "Общие" : `${group.position_no ? `Поз. ${group.position_no} · ` : ""}${group.label}`}
-              </button>
+              <Tip key={group.key} label={group.label}>
+                <Button
+                  variant={groupKey === group.key ? "ghost" : "secondary"}
+                  size="small"
+                  aria-pressed={groupKey === group.key}
+                  onClick={() => setGroupKey(group.key)}
+                  className="max-w-[260px] [&>span]:truncate [&>span]:shrink"
+                >
+                  {group.key === "general" ? "Общие" : `${group.position_no ? `Поз. ${group.position_no} · ` : ""}${group.label}`}
+                </Button>
+              </Tip>
             ))}
           </div>
         </div>

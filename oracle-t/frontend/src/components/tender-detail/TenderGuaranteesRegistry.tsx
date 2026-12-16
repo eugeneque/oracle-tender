@@ -1,7 +1,17 @@
 import { useEffect, useState } from "react";
-import { Lock, RefreshCw, Trash2 } from "lucide-react";
+import { Lock, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { parseDate } from "@internationalized/date";
+
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { Button } from "@/components/base/buttons/button";
+import { DatePicker } from "@/components/base/date-picker/date-picker";
+import { Input } from "@/components/base/input/input";
+
 import { ApiError, api } from "../../api/client";
 import { formatDateTime } from "../../utils/format";
+import { BusyIcon } from "../board/BusyIcon";
+import { Select } from "../board/Field";
+import { Tip } from "../board/Tip";
 
 /**
  * Банковские гарантии и реестры ЕИС по закупке (19.11.2026, раздел 115 ARCHITECTURE.md) — во
@@ -38,8 +48,15 @@ const KINDS = [
   { value: "WARRANTY", label: "Гарантийные обязательства" },
 ];
 
-const input =
-  "rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-sm text-zinc-200 placeholder:text-zinc-600 focus:border-white/25 focus:outline-none";
+/** Дата формы (ISO) → дата календаря BoardUI; пустая — без выбора. */
+function calendarDate(value: string) {
+  if (!value) return null;
+  try {
+    return parseDate(value);
+  } catch {
+    return null;
+  }
+}
 
 function ruDate(value: string | null | undefined): string {
   if (!value) return "—";
@@ -117,9 +134,17 @@ export function TenderGuaranteesRegistry({ tenderId, readOnly = false }: { tende
                   </div>
                 </div>
                 {!readOnly && (
-                  <button type="button" aria-label="Удалить" onClick={() => void remove(g.id)} className="p-1 text-zinc-500 hover:text-red-400">
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <Tip label="Удалить гарантию">
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      iconOnly
+                      leadingIcon={Trash2}
+                      aria-label="Удалить гарантию"
+                      onClick={() => void remove(g.id)}
+                      className="hover:text-red-400"
+                    />
+                  </Tip>
                 )}
               </li>
             ))}
@@ -133,31 +158,48 @@ export function TenderGuaranteesRegistry({ tenderId, readOnly = false }: { tende
           </div>
         ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <select className={input} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-            {KINDS.map((k) => (
-              <option key={k.value} value={k.value}>
-                {k.label}
-              </option>
-            ))}
-          </select>
-          <input className={`${input} w-28`} placeholder="Номер" value={form.number} onChange={(e) => setForm({ ...form, number: e.target.value })} />
-          <input className={`${input} w-40`} placeholder="Банк" value={form.bank} onChange={(e) => setForm({ ...form, bank: e.target.value })} />
-          <input className={`${input} w-28`} placeholder="Сумма, ₽" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-          <input
-            className={input}
-            type="date"
-            aria-label="Действует до"
-            value={form.valid_until}
-            onChange={(e) => setForm({ ...form, valid_until: e.target.value })}
+          {/* Поля формы — BoardUI (Select, Input, DatePicker), раздел 207. */}
+          <Select<string>
+            ariaLabel="Вид гарантии"
+            size="sm"
+            value={form.kind}
+            onChange={(kind) => setForm({ ...form, kind })}
+            options={KINDS.map((k) => ({ id: k.value, label: k.label }))}
+            className="w-64"
           />
-          <button
-            type="button"
-            disabled={!form.valid_until}
-            onClick={() => void add()}
-            className="rounded-lg bg-white px-3 py-1.5 text-sm font-medium text-black disabled:opacity-40"
-          >
+          <Input
+            size="small"
+            aria-label="Номер"
+            placeholder="Номер"
+            value={form.number}
+            onChange={(number) => setForm({ ...form, number })}
+            className="w-28"
+          />
+          <Input
+            size="small"
+            aria-label="Банк"
+            placeholder="Банк"
+            value={form.bank}
+            onChange={(bank) => setForm({ ...form, bank })}
+            className="w-40"
+          />
+          <Input
+            size="small"
+            aria-label="Сумма, ₽"
+            placeholder="Сумма, ₽"
+            inputMode="decimal"
+            value={form.amount}
+            onChange={(amount) => setForm({ ...form, amount })}
+            className="w-28"
+          />
+          <DatePicker
+            aria-label="Действует до"
+            value={calendarDate(form.valid_until)}
+            onChange={(date) => setForm({ ...form, valid_until: date ? date.toString() : "" })}
+          />
+          <Button size="small" leadingIcon={Plus} disabled={!form.valid_until} onClick={() => void add()}>
             Добавить
-          </button>
+          </Button>
         </div>
         )}
       </section>
@@ -165,15 +207,15 @@ export function TenderGuaranteesRegistry({ tenderId, readOnly = false }: { tende
       <section>
         <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
           <h4 className="text-sm font-semibold text-white">Реестры ЕИС: жалобы и договоры</h4>
-          <button
-            type="button"
-            onClick={() => void refresh()}
+          <LinkButton
+            variant="secondary"
+            size="small"
+            leadingIcon={refreshing ? BusyIcon : RefreshCw}
             disabled={refreshing || readOnly}
-            className="inline-flex items-center gap-1 text-xs text-zinc-400 hover:text-white disabled:opacity-50"
+            onClick={() => void refresh()}
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             {registry?.registry_checked_at ? `Проверено ${formatDateTime(registry.registry_checked_at)}` : "Проверить"}
-          </button>
+          </LinkButton>
         </div>
         {!registry?.registry_checked_at ? (
           <div className="text-xs text-zinc-600">Реестры ещё не проверялись</div>

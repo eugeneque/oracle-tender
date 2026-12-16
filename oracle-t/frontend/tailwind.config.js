@@ -134,6 +134,7 @@ export default {
       boxShadow: boarduiExtend.boxShadow,
       zIndex: boarduiExtend.zIndex,
       opacity: boarduiExtend.opacity,
+      fontFamily: boarduiExtend.fontFamily,
     },
   },
   plugins: [

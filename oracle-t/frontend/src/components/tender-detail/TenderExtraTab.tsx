@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, Loader2, Lock, RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/base/buttons/button";
+import { BusyIcon } from "../board/BusyIcon";
+import { Tip } from "../board/Tip";
 
 import type { TenderExtraSections } from "../../api/types";
 import { formatDateTime } from "../../utils/format";
@@ -59,15 +63,18 @@ export function TenderExtraTab({
             ? `Извлечено моделью: ${formatDateTime(data.generated_at)}`
             : "Разделы ещё не извлекались."}
         </p>
-        <button
-          onClick={onRun}
-          disabled={isRunning || !!locked}
-          title={locked ?? undefined}
-          className="flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
-        >
-          {isRunning ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-          {hasContent ? "Извлечь заново" : "Извлечь условия"}
-        </button>
+        <Tip label={locked}>
+          <Button
+            variant="secondary"
+            size="small"
+            leadingIcon={isRunning ? BusyIcon : locked ? Lock : RefreshCw}
+            disabled={isRunning}
+            aria-disabled={Boolean(locked)}
+            onClick={locked ? undefined : onRun}
+          >
+            {hasContent ? "Извлечь заново" : "Извлечь условия"}
+          </Button>
+        </Tip>
       </div>
 
       {error && (

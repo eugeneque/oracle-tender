@@ -14,6 +14,11 @@ import {
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { Chip } from "@/components/base/badges/chip";
+import { LinkButton } from "@/components/base/buttons/link-button";
+import { Button } from "@/components/base/buttons/button";
+import { Textarea } from "@/components/base/textarea/textarea";
+
 import { ApiError, api } from "../api/client";
 import type {
   AiFeedbackCreated,
@@ -27,8 +32,8 @@ import { AppShell } from "../components/AppShell";
 import { ReviewVerdict } from "../components/answers/ReviewLock";
 import { PersonAvatar } from "../components/board/Avatar";
 import { Breadcrumbs } from "../components/board/Breadcrumbs";
-import { Button } from "../components/board/Button";
-import { Chip } from "../components/board/Chip";
+import { BusyIcon } from "../components/board/BusyIcon";
+import { Tip } from "../components/board/Tip";
 import { Checkbox } from "../components/board/Field";
 import { toast } from "../components/board/Feedback";
 import { Segmented } from "../components/board/Segmented";
@@ -111,7 +116,11 @@ function TenderHead({ answer }: { answer: ManagerAnswer }) {
       <div className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
         {tender.source_name && <span className="font-medium text-zinc-400">{tender.source_name}</span>}
         {tender.number && <span className="tabular-nums">№ {tender.number}</span>}
-        {tender.finished && <Chip color="amber">Завершена</Chip>}
+        {tender.finished && (
+          <Chip variant="caption" color="yellow">
+            Завершена
+          </Chip>
+        )}
       </div>
       <Link
         to={`/tenders/${tender.id}`}
@@ -226,7 +235,11 @@ function AnswerCard({
       disagree ? "Ответ принят — ИИ пересматривает заключение" : "Согласие принято",
     );
   const reject = () =>
-    act("reject", () => api.post(`/ai-feedback/${answer.id}/reject`, { note }), "Ответ отклонён — модели он не передан");
+    act(
+      "reject",
+      () => api.post(`/ai-feedback/${answer.id}/reject`, { note }),
+      "Ответ отклонён — модели он не передан",
+    );
   const replace = () =>
     act(
       "own",
@@ -251,15 +264,21 @@ function AnswerCard({
     }
   };
 
-  const author = { user_id: answer.user_id, name: answer.user_name, has_avatar: Boolean(answer.user_has_avatar) };
+  const author = {
+    user_id: answer.user_id,
+    name: answer.user_name,
+    has_avatar: Boolean(answer.user_has_avatar),
+  };
   const textArea = (value: string, onChange: (value: string) => void, placeholder: string) => (
-    <textarea
+    <Textarea
+      aria-label={placeholder}
       value={value}
-      onChange={(e) => onChange(e.target.value)}
+      onChange={onChange}
       rows={3}
+      autoResize
+      maxRows={12}
       autoFocus
       placeholder={placeholder}
-      className="w-full resize-y rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
     />
   );
   const shareBox = (
@@ -275,220 +294,239 @@ function AnswerCard({
         focused ? "border-indigo-400/60 shadow-[0_0_0_3px_rgba(99,102,241,0.15)]" : "border-white/[0.08]"
       }`}
     >
-      <TenderHead answer={answer} />
+      {/* Широкий экран — две колонки: слева закупка и заключение, справа ответ и решение (раздел 207). */}
+      <div className="grid gap-x-6 gap-y-3 xl:grid-cols-2">
+        <div className="min-w-0">
+          <TenderHead answer={answer} />
 
-      <div className="mt-4 rounded-xl bg-white/[0.03] p-3.5">
-        {answer.before ? (
-          <Conclusion value={answer.before} title="Заключение модели" />
-        ) : (
-          <p className="text-sm text-zinc-500">Заключение не сохранилось</p>
-        )}
-        {answer.conclusion_changed && answer.current && (
-          <div className="mt-3 border-t border-white/[0.06] pt-3">
-            <button
-              type="button"
-              onClick={() => setShowCurrent((value) => !value)}
-              className="flex items-center gap-1.5 text-xs text-amber-300 hover:text-amber-200"
-            >
-              <AlertTriangle size={12} />
-              Закупку разобрали заново после ответа — {showCurrent ? "скрыть" : "показать"} нынешнее заключение
-            </button>
-            {showCurrent && (
-              <div className="mt-2">
-                <Conclusion value={answer.current} title="Сейчас" />
+          <div className="mt-4 rounded-xl bg-white/[0.03] p-3.5">
+            {answer.before ? (
+              <Conclusion value={answer.before} title="Заключение модели" />
+            ) : (
+              <p className="text-sm text-zinc-500">Заключение не сохранилось</p>
+            )}
+            {answer.conclusion_changed && answer.current && (
+              <div className="mt-3 border-t border-white/[0.06] pt-3">
+                <LinkButton
+                  variant="secondary"
+                  size="small"
+                  leadingIcon={AlertTriangle}
+                  aria-expanded={showCurrent}
+                  onClick={() => setShowCurrent((value) => !value)}
+                  className="text-amber-300 active:text-amber-200"
+                >
+                  Закупку разобрали заново после ответа — {showCurrent ? "скрыть" : "показать"} нынешнее заключение
+                </LinkButton>
+                {showCurrent && (
+                  <div className="mt-2">
+                    <Conclusion value={answer.current} title="Сейчас" />
+                  </div>
+                )}
               </div>
             )}
           </div>
-        )}
-      </div>
+        </div>
 
-      {/* Тред: ответ менеджера под заключением. */}
-      <div className="ml-3 mt-3 border-l-2 border-white/[0.08] pl-4">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <PersonAvatar person={author} size="sm" />
-          <span className="font-medium text-zinc-200">{answer.user_name ?? "Менеджер"}</span>
-          <span className="text-zinc-600">{formatDateTime(answer.created_at)}</span>
-          <Chip color={disagree ? "red" : "green"}>
-            {disagree ? <ThumbsDown size={11} aria-hidden /> : <ThumbsUp size={11} aria-hidden />}
-            {disagree ? "Не согласен" : "Согласен"}
-          </Chip>
-          {awaiting && (
-            <Chip color="amber">
-              <Lock size={11} aria-hidden />
-              На валидации
+        {/* Тред: ответ менеджера под заключением (на широком экране — рядом). */}
+        <div className="ml-3 min-w-0 border-l-2 border-white/[0.08] pl-4 xl:ml-0 xl:self-start">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <PersonAvatar person={author} size="sm" />
+            <span className="font-medium text-zinc-200">{answer.user_name ?? "Менеджер"}</span>
+            <span className="text-zinc-600">{formatDateTime(answer.created_at)}</span>
+            <Chip variant="caption" color={disagree ? "rose" : "lime"} className="gap-1">
+              {disagree ? <ThumbsDown size={12} aria-hidden /> : <ThumbsUp size={12} aria-hidden />}
+              {disagree ? "Не согласен" : "Согласен"}
             </Chip>
+            {awaiting && (
+              <Chip variant="caption" color="yellow" className="gap-1">
+                <Lock size={12} aria-hidden />
+                На валидации
+              </Chip>
+            )}
+          </div>
+          {answer.text ? (
+            <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-zinc-200">{answer.text}</p>
+          ) : (
+            <p className="mt-1.5 text-sm text-zinc-500">Без комментария</p>
+          )}
+          <ReviewVerdict item={answer} />
+
+          {isAdmin && awaiting && (
+            <div className="mt-4 space-y-3">
+              {job && (
+                <div className="flex items-center gap-2 rounded-lg border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2 text-xs text-indigo-300">
+                  <Sparkles size={13} className="animate-pulse" />
+                  Закупка разбирается
+                  {job.created_by_name ? ` (запустил(а) ${job.created_by_name})` : ""} — новое заключение появится здесь
+                  само.
+                </div>
+              )}
+
+              {mode === "idle" && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Tip
+                    label={
+                      disagree
+                        ? "Согласиться с менеджером: замечание уйдёт модели на пересмотр"
+                        : "Согласиться с менеджером: согласие будет записано"
+                    }
+                  >
+                    <Button
+                      size="small"
+                      variant="primary"
+                      leadingIcon={busy === "accept" ? BusyIcon : Check}
+                      disabled={busy !== null}
+                      onClick={() => void accept(false)}
+                    >
+                      Принять
+                    </Button>
+                  </Tip>
+                  <Tip label="Не согласиться с менеджером — ответ модели не передаётся">
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      leadingIcon={X}
+                      disabled={busy !== null}
+                      onClick={() => {
+                        setNote("");
+                        setMode("reject");
+                      }}
+                    >
+                      Отклонить
+                    </Button>
+                  </Tip>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    leadingIcon={PenLine}
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setText(answer.text ?? "");
+                      setMode("edit");
+                    }}
+                  >
+                    Править
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    leadingIcon={MessagesSquare}
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setText("");
+                      setOwnKind("disagree");
+                      setMode("own");
+                    }}
+                  >
+                    Свой ответ
+                  </Button>
+                  <Tip
+                    label={
+                      answer.tender?.finished
+                        ? "Закупка завершена — повторно не разбирается"
+                        : "Разобрать закупку заново; прежнее заключение сохранится во вкладке «Информация»"
+                    }
+                  >
+                    <Button
+                      size="small"
+                      variant="secondary"
+                      leadingIcon={busy === "rerun" ? BusyIcon : Sparkles}
+                      disabled={busy !== null || job !== null || Boolean(answer.tender?.finished)}
+                      onClick={() => void reanalyze()}
+                    >
+                      Разобрать заново
+                    </Button>
+                  </Tip>
+                </div>
+              )}
+
+              {mode === "edit" && (
+                <div className="space-y-2">
+                  <p className="text-xs text-zinc-400">
+                    Поправьте текст — модели уйдёт ваш вариант, исходный ответ менеджера сохранится в архиве.
+                  </p>
+                  {textArea(text, setText, "Текст замечания")}
+                  {disagree && shareBox}
+                  <div className="flex gap-2">
+                    <Button
+                      size="small"
+                      variant="primary"
+                      leadingIcon={busy === "edit" ? BusyIcon : Check}
+                      disabled={busy !== null || (disagree && text.trim().length < 5)}
+                      onClick={() => void accept(true)}
+                    >
+                      Принять с правкой
+                    </Button>
+                    <Button size="small" variant="secondary" onClick={() => setMode("idle")}>
+                      Отмена
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {mode === "reject" && (
+                <div className="space-y-2">
+                  <p className="text-xs text-zinc-400">
+                    Почему не согласны? Менеджер увидит причину в уведомлении. Модели ответ не передаётся.
+                  </p>
+                  {textArea(note, setNote, "Например: запись в ПП 719 истекла в ноябре")}
+                  <div className="flex gap-2">
+                    <Button
+                      size="small"
+                      variant="danger"
+                      leadingIcon={busy === "reject" ? BusyIcon : X}
+                      disabled={busy !== null}
+                      onClick={() => void reject()}
+                    >
+                      Отклонить ответ
+                    </Button>
+                    <Button size="small" variant="secondary" onClick={() => setMode("idle")}>
+                      Отмена
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {mode === "own" && (
+                <div className="space-y-2">
+                  <Segmented<"agree" | "disagree">
+                    label="Ваш ответ"
+                    size="sm"
+                    value={ownKind}
+                    onChange={setOwnKind}
+                    items={[
+                      { id: "disagree", label: "Не согласен" },
+                      { id: "agree", label: "Согласен" },
+                    ]}
+                  />
+                  {textArea(
+                    text,
+                    setText,
+                    ownKind === "disagree"
+                      ? "С чем вы не согласны — модель пересмотрит заключение"
+                      : "Комментарий (необязательно)",
+                  )}
+                  {ownKind === "disagree" && shareBox}
+                  <div className="flex gap-2">
+                    <Button
+                      size="small"
+                      variant="primary"
+                      leadingIcon={busy === "own" ? BusyIcon : Check}
+                      disabled={busy !== null || (ownKind === "disagree" && text.trim().length < 5)}
+                      onClick={() => void replace()}
+                    >
+                      Ответить вместо менеджера
+                    </Button>
+                    <Button size="small" variant="secondary" onClick={() => setMode("idle")}>
+                      Отмена
+                    </Button>
+                  </div>
+                </div>
+              )}
+              {error && <p className="text-xs text-red-300">{error}</p>}
+            </div>
           )}
         </div>
-        {answer.text ? (
-          <p className="mt-1.5 whitespace-pre-line text-sm leading-relaxed text-zinc-200">{answer.text}</p>
-        ) : (
-          <p className="mt-1.5 text-sm text-zinc-500">Без комментария</p>
-        )}
-        <ReviewVerdict item={answer} />
-
-        {isAdmin && awaiting && (
-          <div className="mt-4 space-y-3">
-            {job && (
-              <div className="flex items-center gap-2 rounded-lg border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2 text-xs text-indigo-300">
-                <Sparkles size={13} className="animate-pulse" />
-                Закупка разбирается
-                {job.created_by_name ? ` (запустил(а) ${job.created_by_name})` : ""} — новое заключение появится
-                здесь само.
-              </div>
-            )}
-
-            {mode === "idle" && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon={Check}
-                  busy={busy === "accept"}
-                  disabled={busy !== null}
-                  onClick={() => void accept(false)}
-                  title={
-                    disagree
-                      ? "Согласиться с менеджером: замечание уйдёт модели на пересмотр"
-                      : "Согласиться с менеджером: согласие будет записано"
-                  }
-                >
-                  Принять
-                </Button>
-                <Button
-                  size="sm"
-                  icon={X}
-                  disabled={busy !== null}
-                  onClick={() => {
-                    setNote("");
-                    setMode("reject");
-                  }}
-                  title="Не согласиться с менеджером — ответ модели не передаётся"
-                >
-                  Отклонить
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={PenLine}
-                  disabled={busy !== null}
-                  onClick={() => {
-                    setText(answer.text ?? "");
-                    setMode("edit");
-                  }}
-                >
-                  Править
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={MessagesSquare}
-                  disabled={busy !== null}
-                  onClick={() => {
-                    setText("");
-                    setOwnKind("disagree");
-                    setMode("own");
-                  }}
-                >
-                  Свой ответ
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={Sparkles}
-                  busy={busy === "rerun"}
-                  disabled={busy !== null || job !== null || Boolean(answer.tender?.finished)}
-                  onClick={() => void reanalyze()}
-                  title={
-                    answer.tender?.finished
-                      ? "Закупка завершена — повторно не разбирается"
-                      : "Разобрать закупку заново; прежнее заключение сохранится во вкладке «Информация»"
-                  }
-                >
-                  Разобрать заново
-                </Button>
-              </div>
-            )}
-
-            {mode === "edit" && (
-              <div className="space-y-2">
-                <p className="text-xs text-zinc-400">
-                  Поправьте текст — модели уйдёт ваш вариант, исходный ответ менеджера сохранится в архиве.
-                </p>
-                {textArea(text, setText, "Текст замечания")}
-                {disagree && shareBox}
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    icon={Check}
-                    busy={busy === "edit"}
-                    disabled={busy !== null || (disagree && text.trim().length < 5)}
-                    onClick={() => void accept(true)}
-                  >
-                    Принять с правкой
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setMode("idle")}>
-                    Отмена
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {mode === "reject" && (
-              <div className="space-y-2">
-                <p className="text-xs text-zinc-400">
-                  Почему не согласны? Менеджер увидит причину в уведомлении. Модели ответ не передаётся.
-                </p>
-                {textArea(note, setNote, "Например: запись в ПП 719 истекла в ноябре")}
-                <div className="flex gap-2">
-                  <Button size="sm" variant="danger" icon={X} busy={busy === "reject"} disabled={busy !== null} onClick={() => void reject()}>
-                    Отклонить ответ
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setMode("idle")}>
-                    Отмена
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            {mode === "own" && (
-              <div className="space-y-2">
-                <Segmented<"agree" | "disagree">
-                  label="Ваш ответ"
-                  size="sm"
-                  value={ownKind}
-                  onChange={setOwnKind}
-                  items={[
-                    { id: "disagree", label: "Не согласен" },
-                    { id: "agree", label: "Согласен" },
-                  ]}
-                />
-                {textArea(
-                  text,
-                  setText,
-                  ownKind === "disagree" ? "С чем вы не согласны — модель пересмотрит заключение" : "Комментарий (необязательно)",
-                )}
-                {ownKind === "disagree" && shareBox}
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    icon={Check}
-                    busy={busy === "own"}
-                    disabled={busy !== null || (ownKind === "disagree" && text.trim().length < 5)}
-                    onClick={() => void replace()}
-                  >
-                    Ответить вместо менеджера
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setMode("idle")}>
-                    Отмена
-                  </Button>
-                </div>
-              </div>
-            )}
-            {error && <p className="text-xs text-red-300">{error}</p>}
-          </div>
-        )}
       </div>
     </article>
   );
@@ -551,12 +589,15 @@ export function AnswersPage() {
           </div>
         </PageHeaderPortal>
 
-        <div className="mx-auto max-w-4xl">
+        <div>
           <Segmented
             label="Какие ответы показать"
             value={view}
             onChange={setView}
-            items={VIEWS.map((item) => ({ ...item, count: page?.counts[item.id] ?? null }))}
+            items={VIEWS.map((item) => ({
+              ...item,
+              count: page?.counts[item.id] ?? null,
+            }))}
             className="mb-4"
           />
 
@@ -587,7 +628,7 @@ export function AnswersPage() {
               ))}
               {page.total > page.items.length && (
                 <div className="flex justify-center">
-                  <Button size="sm" onClick={() => setLimit((value) => value + PAGE)}>
+                  <Button variant="secondary" size="small" onClick={() => setLimit((value) => value + PAGE)}>
                     Показать ещё ({page.total - page.items.length})
                   </Button>
                 </div>

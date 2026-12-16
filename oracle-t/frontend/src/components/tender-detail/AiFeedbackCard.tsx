@@ -1,6 +1,9 @@
 import { useState } from "react";
-import { ArrowRight, Loader2, Repeat2, ThumbsDown, ThumbsUp } from "lucide-react";
-import { Link } from "react-router-dom";
+import { ArrowRight, Loader2, MessagesSquare, Repeat2, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+
+import { Chip } from "@/components/base/badges/chip";
+import { Button } from "@/components/base/buttons/button";
 
 import { api, ApiError } from "../../api/client";
 import type { AiFeedback, ConclusionSnapshot } from "../../api/types";
@@ -8,6 +11,8 @@ import { useAuth } from "../../context/useAuth";
 import { isTenderAdmin } from "../../utils/access";
 import { formatDateTime, verdictLabel } from "../../utils/format";
 import { HIDDEN_FROM_MODEL, LockedAnswer, ReviewVerdict } from "../answers/ReviewLock";
+import { BusyIcon } from "../board/BusyIcon";
+import { Tip } from "../board/Tip";
 
 /**
  * Ответ специалиста на заключение ИИ (28.09.2026): кто, когда, что написал, каким было
@@ -79,21 +84,25 @@ function PrecedentToggle({ item }: { item: AiFeedback }) {
   return (
     <div className="mt-2 text-[11px]">
       {canEdit ? (
-        <button
-          onClick={() => void toggle()}
-          disabled={isBusy}
-          className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors disabled:opacity-50 ${
-            shared ? "bg-indigo-500/10 text-indigo-300" : "text-zinc-500 hover:bg-white/[0.05] hover:text-zinc-200"
-          }`}
-          title={
+        <Tip
+          label={
             shared
               ? "ИИ получит это возражение при разборе похожих закупок. Нажмите, чтобы оставить только для этой"
               : "Нажмите, чтобы ИИ учитывал возражение и в похожих закупках"
           }
         >
-          {isBusy ? <Loader2 size={11} className="animate-spin" /> : <Repeat2 size={11} />}
-          {label}
-        </button>
+          <Button
+            variant={shared ? "ghost" : "secondary"}
+            size="xs"
+            leadingIcon={isBusy ? BusyIcon : Repeat2}
+            disabled={isBusy}
+            aria-pressed={shared}
+            onClick={() => void toggle()}
+            className="-ml-1"
+          >
+            {label}
+          </Button>
+        </Tip>
       ) : (
         <span className={`flex items-center gap-1 ${shared ? "text-indigo-300/80" : "text-zinc-600"}`}>
           <Repeat2 size={11} />
@@ -107,10 +116,14 @@ function PrecedentToggle({ item }: { item: AiFeedback }) {
 
 export function AiFeedbackCard({ item, showTender = false }: { item: AiFeedback; showTender?: boolean }) {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const disagree = item.kind === "disagree";
   const status = STATUS_TEXT[item.status];
-  // Ответ менеджера на валидации: автору — свой текст, остальным — размыто под замочком.
-  const locked = item.status === "awaiting_review" && item.user_id !== user?.id;
+  // Ответ менеджера на валидации: автору и проверяющему — текст (проверяющему — с переходом в «Ответы»,
+  // раздел 207), остальным — размыто под замочком.
+  const awaiting = item.status === "awaiting_review";
+  const reviewer = isTenderAdmin(user);
+  const locked = awaiting && item.user_id !== user?.id && !reviewer;
   const silent = HIDDEN_FROM_MODEL.includes(item.status);
   return (
     <article className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3">
@@ -124,14 +137,10 @@ export function AiFeedbackCard({ item, showTender = false }: { item: AiFeedback;
         </Link>
       )}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <span
-          className={`flex items-center gap-1 rounded-md px-1.5 py-0.5 ${
-            disagree ? "bg-red-500/10 text-red-300" : "bg-emerald-500/10 text-emerald-300"
-          }`}
-        >
-          {disagree ? <ThumbsDown size={11} /> : <ThumbsUp size={11} />}
+        <Chip variant="caption" color={disagree ? "rose" : "lime"} className="gap-1">
+          {disagree ? <ThumbsDown size={12} aria-hidden /> : <ThumbsUp size={12} aria-hidden />}
           {disagree ? "Не согласен" : "Согласен"}
-        </span>
+        </Chip>
         <span className="text-zinc-300">{item.user_name ?? "Специалист"}</span>
         <span className="text-zinc-600">{formatDateTime(item.created_at)}</span>
         {showTender && item.source_name && (
@@ -156,15 +165,22 @@ export function AiFeedbackCard({ item, showTender = false }: { item: AiFeedback;
 
       {locked ? (
         <div className="mt-2">
-          <LockedAnswer
-            item={item}
-            hint={isTenderAdmin(user) ? "Проверьте его на странице «Тендеры → Ответы»" : undefined}
-          />
+          <LockedAnswer item={item} />
         </div>
       ) : (
         item.text && <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-zinc-200">{item.text}</p>
       )}
       <ReviewVerdict item={item} />
+      {awaiting && reviewer && (
+        <Button
+          size="small"
+          leadingIcon={MessagesSquare}
+          onClick={() => navigate(`/tenders/answers?focus=${item.id}`)}
+          className="mt-2.5"
+        >
+          Проверить в «Ответах»
+        </Button>
+      )}
 
       {disagree && !silent ? (
         <>

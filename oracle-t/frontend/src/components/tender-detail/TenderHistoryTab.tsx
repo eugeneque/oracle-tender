@@ -1,5 +1,9 @@
 import { useState } from "react";
-import { Loader2, MessageSquare, PencilLine, Send } from "lucide-react";
+import { MessageSquare, PencilLine, Send } from "lucide-react";
+
+import { Button } from "@/components/base/buttons/button";
+import { Textarea } from "@/components/base/textarea/textarea";
+import { BusyIcon } from "../board/BusyIcon";
 
 import type { TenderHistoryEntry } from "../../api/types";
 import { formatDateTime, relevanceLabel, tenderTypeLabel } from "../../utils/format";
@@ -40,21 +44,19 @@ export function TenderHistoryTab({
     <div>
       {onComment && (
       <div className="mb-4 flex items-start gap-2">
-        <textarea
+        <Textarea
+          aria-label="Комментарий к тендеру"
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={setText}
           rows={2}
+          autoResize
+          maxRows={10}
           placeholder="Комментарий к тендеру…"
-          className="flex-1 resize-y rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
+          className="min-w-0 flex-1"
         />
-        <button
-          onClick={() => void submit()}
-          disabled={isSending || !text.trim()}
-          className="flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-2 text-sm font-medium text-snow hover:bg-indigo-400 disabled:opacity-50"
-        >
-          {isSending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+        <Button leadingIcon={isSending ? BusyIcon : Send} disabled={isSending || !text.trim()} onClick={() => void submit()}>
           Добавить
-        </button>
+        </Button>
       </div>
       )}
 

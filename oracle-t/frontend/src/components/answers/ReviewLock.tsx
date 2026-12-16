@@ -1,4 +1,7 @@
-import { CheckCircle2, Lock, MessageSquareX, Replace } from "lucide-react";
+import type { ReactNode } from "react";
+import { CheckCircle2, Lock, MessageSquareX, Replace, ThumbsDown, ThumbsUp } from "lucide-react";
+
+import { Chip } from "@/components/base/badges/chip";
 
 import type { AiFeedback } from "../../api/types";
 import { formatDateTime } from "../../utils/format";
@@ -7,37 +10,62 @@ import { PersonAvatar } from "../board/Avatar";
 /**
  * Ответ менеджера на заключение ИИ до проверки и после неё (15.12.2026, раздел 197).
  *
- * Пока ответ на валидации, остальные видят его размытым под замочком с подписью «Ответ от
- * {аватар} {имя} на валидации»: текст ещё не решение команды, но то, что ответ уже написан, видно —
- * второй менеджер не пишет параллельный. Автор видит свой текст, администратор проверяет его на
- * странице «Тендеры → Ответы».
+ * Пока ответ на валидации, он виден в карточке закупки блоком во всю ширину: сверху — кто ответил, когда,
+ * «согласен / не согласен» и «на валидации», ниже — текст. Проверяющему (администратор, тендерный
+ * специалист) текст показывается сразу — чтобы решить, не уходя со страницы, нужно ли вообще открывать
+ * «Тендеры → Ответы» (16.12.2026, раздел 207); остальным — размытым: это ещё не решение команды, но
+ * видно, что ответ уже написан, и второй менеджер не пишет параллельный. Автор видит свой текст.
  */
 
 /** Статусы ответов, которые модель не видела и не увидит — им не место в «Замечании специалиста». */
 export const HIDDEN_FROM_MODEL: AiFeedback["status"][] = ["awaiting_review", "rejected", "replaced"];
 
-export function LockedAnswer({ item, hint }: { item: AiFeedback; hint?: string }) {
+export function LockedAnswer({
+  item,
+  hint,
+  reveal = false,
+  action,
+}: {
+  item: AiFeedback;
+  hint?: ReactNode;
+  /** Показать текст (проверяющему); без него — размыт. */
+  reveal?: boolean;
+  /** Действие под ответом — например, «Проверить в «Ответах»». */
+  action?: ReactNode;
+}) {
+  const disagree = item.kind === "disagree";
+  const text = item.text || (disagree ? "Не согласен с заключением ИИ" : "Согласен с заключением ИИ");
   return (
-    <div className="relative overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.02]">
-      <p
-        aria-hidden
-        className="select-none whitespace-pre-line px-3 py-2.5 text-sm leading-relaxed text-zinc-300 blur-[5px]"
-      >
-        {item.text || (item.kind === "agree" ? "Согласен с заключением ИИ" : "Не согласен с заключением ИИ")}
-      </p>
-      <div className="absolute inset-0 flex flex-wrap items-center justify-center gap-2 bg-zinc-950/40 px-3 text-xs text-zinc-200">
-        <Lock size={13} className="shrink-0 text-amber-300" />
-        <span>Ответ от</span>
-        <span className="inline-flex items-center gap-1.5 font-medium">
-          <PersonAvatar
-            size="xs"
-            person={{ user_id: item.user_id, name: item.user_name, has_avatar: Boolean(item.user_has_avatar) }}
-          />
-          {item.user_name ?? "менеджера"}
-        </span>
-        <span>на валидации</span>
-        {hint && <span className="basis-full text-center text-[11px] text-zinc-400">{hint}</span>}
+    <div className="w-full rounded-xl border border-amber-400/20 bg-amber-400/[0.04] px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+        <PersonAvatar
+          size="sm"
+          person={{ user_id: item.user_id, name: item.user_name, has_avatar: Boolean(item.user_has_avatar) }}
+        />
+        <span className="text-sm font-medium text-zinc-100">{item.user_name ?? "Менеджер"}</span>
+        <span className="text-xs tabular-nums text-zinc-500">{formatDateTime(item.created_at)}</span>
+        <Chip variant="caption" color={disagree ? "rose" : "lime"} className="gap-1">
+          {disagree ? <ThumbsDown size={12} aria-hidden /> : <ThumbsUp size={12} aria-hidden />}
+          {disagree ? "Не согласен" : "Согласен"}
+        </Chip>
+        <Chip variant="caption" color="yellow" className="gap-1">
+          <Lock size={12} aria-hidden />
+          На валидации
+        </Chip>
       </div>
+      {reveal ? (
+        <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-zinc-200">{text}</p>
+      ) : (
+        <p aria-hidden className="mt-2 select-none whitespace-pre-line text-sm leading-relaxed text-zinc-300 blur-[5px]">
+          {text}
+        </p>
+      )}
+      {(action || hint) && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+          {action}
+          {hint && <span className="text-xs text-zinc-400">{hint}</span>}
+        </div>
+      )}
     </div>
   );
 }

@@ -1,4 +1,7 @@
-import { Loader2, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
+
+import { Button } from "@/components/base/buttons/button";
+import { BusyIcon } from "../board/BusyIcon";
 
 import type { SimilarTender } from "../../api/types";
 import { formatDate, formatPrice } from "../../utils/format";
@@ -32,14 +35,15 @@ export function TenderSimilarTab({
       <p className="text-xs text-zinc-500">
         Похожесть считается по тексту закупки и извлечённым требованиям.
       </p>
-      <button
-        onClick={onRefresh}
+      <Button
+        variant="secondary"
+        size="small"
+        leadingIcon={isRefreshing ? BusyIcon : RefreshCw}
         disabled={isRefreshing}
-        className="flex items-center gap-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-xs text-indigo-300 hover:bg-indigo-500/20 disabled:opacity-50"
+        onClick={onRefresh}
       >
-        {isRefreshing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
         Пересчитать
-      </button>
+      </Button>
     </div>
   );
 

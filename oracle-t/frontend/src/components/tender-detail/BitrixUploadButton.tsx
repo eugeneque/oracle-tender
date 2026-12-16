@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  AlertTriangle,
-  ExternalLink,
-  Loader2,
-  Lock,
-  Upload,
-} from "lucide-react";
+import { AlertTriangle, ExternalLink, Lock, Upload } from "lucide-react";
+
+import { Button } from "@/components/base/buttons/button";
+import { LinkButton } from "@/components/base/buttons/link-button";
 
 import { ApiError, api } from "../../api/client";
 import type { BitrixTenderState, Tender, TenderStage } from "../../api/types";
+import { BusyIcon } from "../board/BusyIcon";
+import { Tip } from "../board/Tip";
 
 /**
  * «Загрузить в Битрикс» на странице тендера (20.10.2026): закупка с анализом уходит в сделку
@@ -33,6 +32,8 @@ import type { BitrixTenderState, Tender, TenderStage } from "../../api/types";
  * поломку — «а в Битрикс передача как?». Для новой закупки в попапе теперь кнопка, которая
  * сама переводит её на «На проверке» и сразу отправляет. `onTenderChanged` — чтобы карточка
  * показала новый этап.
+ *
+ * Кнопки — BoardUI (`Button`/`ButtonLink`), подсказки — их `Tooltip` (16.12.2026, раздел 207).
  */
 export function BitrixUploadButton({
   tenderId,
@@ -206,64 +207,45 @@ export function BitrixUploadButton({
         {/* Ссылка на сделку и в компактной шапке (20.10.2026): раньше номер сделки был
             только в подсказке, а открыть её в Битриксе можно было лишь с отдельной страницы. */}
         {state.deal_url && (
-          <a
-            href={state.deal_url}
-            target="_blank"
-            rel="noreferrer"
-            title={
-              sentAt
-                ? `Открыть сделку в Bitrix24 · выгружено ${sentAt}`
-                : "Открыть сделку в Bitrix24"
-            }
-            className="flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-indigo-300 transition-colors hover:bg-white/5 hover:text-indigo-200"
-          >
-            Сделка {state.deal_id}
-            <ExternalLink size={12} />
-          </a>
+          <Tip label={sentAt ? `Открыть сделку в Bitrix24 · выгружено ${sentAt}` : "Открыть сделку в Bitrix24"}>
+            <LinkButton href={state.deal_url} target="_blank" rel="noreferrer" size="small" trailingIcon={ExternalLink} className="mx-1.5">
+              Сделка {state.deal_id}
+            </LinkButton>
+          </Tip>
         )}
         {/* Отказ портала словами (20.10.2026): ссылки на сделку нет, потому что сделка не
             создалась, — а жёлтую точку на кнопке никто не связывал с отказом. */}
         {!state.deal_url && failed && (
-          <button
-            onClick={() => setPopup("failed")}
-            title={failText ?? undefined}
-            className="flex h-8 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs text-amber-300 transition-colors hover:bg-amber-500/10"
-          >
-            <AlertTriangle size={13} />
-            Сделка не создана
-          </button>
+          <Tip label={failText}>
+            <LinkButton
+              variant="secondary"
+              size="small"
+              leadingIcon={AlertTriangle}
+              onClick={() => setPopup("failed")}
+              className="mx-1.5 text-amber-300 active:text-amber-200"
+            >
+              Сделка не создана
+            </LinkButton>
+          </Tip>
         )}
-        <button
-          onClick={() => void upload()}
-          disabled={isBusy}
-          aria-disabled={blocked}
-          title={
-            blocked
-              ? "Отправка недоступна — нажмите, чтобы узнать почему"
-              : hint
-          }
-          className={`relative mx-1 flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-colors ${
-            blocked
-              ? "cursor-help bg-white/[0.03] text-zinc-600 hover:text-zinc-400"
-              : "bg-white/[0.06] text-zinc-300 hover:bg-white/10 hover:text-white disabled:opacity-40"
-          }`}
-        >
-          {isBusy ? (
-            <Loader2 size={14} className="animate-spin" />
-          ) : blocked ? (
-            <Lock size={13} />
-          ) : (
-            <Upload size={14} />
-          )}
-          Отправить в Битрикс
+        <span className="relative mx-1 inline-flex">
+          <Tip label={blocked ? "Отправка недоступна — нажмите, чтобы узнать почему" : hint}>
+            <Button
+              variant="secondary"
+              size="small"
+              leadingIcon={isBusy ? BusyIcon : blocked ? Lock : Upload}
+              disabled={isBusy}
+              aria-disabled={blocked}
+              onClick={() => void upload()}
+              className={blocked ? "cursor-help text-text-tertiary" : undefined}
+            >
+              Отправить в Битрикс
+            </Button>
+          </Tip>
           {state.deal_id && failed && (
-            <span
-              className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ${
-                error || lastFailed ? "bg-amber-400" : "bg-indigo-400"
-              }`}
-            />
+            <span className="pointer-events-none absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-400" />
           )}
-        </button>
+        </span>
       </>
     );
   }
@@ -280,44 +262,33 @@ export function BitrixUploadButton({
         </span>
       )}
       {state.deal_url && (
-        <a
-          href={state.deal_url}
-          target="_blank"
-          rel="noreferrer"
-          title={sentAt ? `Выгружено ${sentAt}` : "Сделка в Bitrix24"}
-          className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
-        >
-          Сделка {state.deal_id}
-          <ExternalLink size={12} />
-        </a>
+        <Tip label={sentAt ? `Выгружено ${sentAt}` : "Сделка в Bitrix24"}>
+          <LinkButton href={state.deal_url} target="_blank" rel="noreferrer" variant="secondary" size="small" trailingIcon={ExternalLink}>
+            Сделка {state.deal_id}
+          </LinkButton>
+        </Tip>
       )}
       {reasonPopup}
-      <button
-        onClick={() => void upload()}
-        disabled={isBusy}
-        aria-disabled={blocked}
-        title={
+      <Tip
+        label={
           blocked
             ? "Отправка недоступна — нажмите, чтобы узнать почему"
             : state.deal_id
               ? "Обновить сделку в Bitrix24"
               : "Создать сделку в Bitrix24"
         }
-        className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium ${
-          blocked
-            ? "cursor-help bg-indigo-500/30 text-snow/60 hover:bg-indigo-500/40"
-            : "bg-indigo-500 text-snow hover:bg-indigo-400 disabled:opacity-40"
-        }`}
       >
-        {isBusy ? (
-          <Loader2 size={13} className="animate-spin" />
-        ) : blocked ? (
-          <Lock size={13} />
-        ) : (
-          <Upload size={13} />
-        )}
-        Загрузить в Битрикс
-      </button>
+        <Button
+          size="small"
+          leadingIcon={isBusy ? BusyIcon : blocked ? Lock : Upload}
+          disabled={isBusy}
+          aria-disabled={blocked}
+          onClick={() => void upload()}
+          className={blocked ? "cursor-help opacity-60" : undefined}
+        >
+          Загрузить в Битрикс
+        </Button>
+      </Tip>
     </div>
   );
 }
@@ -407,23 +378,24 @@ function BlockedReasonPopup({
           </a>
         )}
         {action && (
-          <button
+          <Button
             autoFocus
-            onClick={action.onClick}
+            leadingIcon={action.busy ? BusyIcon : Upload}
             disabled={action.busy}
-            className="mt-5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-500 py-2 text-sm font-medium text-snow transition-colors hover:bg-indigo-400 disabled:opacity-50"
+            onClick={action.onClick}
+            className="mt-5 w-full"
           >
-            {action.busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
             {action.label}
-          </button>
+          </Button>
         )}
-        <button
+        <Button
+          variant="secondary"
           autoFocus={!action}
           onClick={onClose}
-          className={`${action ? "mt-2" : "mt-5"} w-full rounded-lg bg-white/[0.08] py-2 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]`}
+          className={`${action ? "mt-2" : "mt-5"} w-full`}
         >
           {action ? "Отмена" : "Понятно"}
-        </button>
+        </Button>
       </div>
     </div>
   );

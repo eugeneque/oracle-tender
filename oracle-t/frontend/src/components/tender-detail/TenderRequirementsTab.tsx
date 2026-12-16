@@ -1,3 +1,5 @@
+import { LinkButton } from "@/components/base/buttons/link-button";
+
 import type { Requirement, RequirementKind, TenderPosition } from "../../api/types";
 import { SkeletonList } from "../board/Skeleton";
 
@@ -171,13 +173,9 @@ export function PositionsSummary({
           </li>
         ))}
       </ul>
-      <button
-        type="button"
-        onClick={onShowAll}
-        className="mt-2 text-xs font-medium text-indigo-300 hover:text-indigo-200"
-      >
+      <LinkButton size="small" onClick={onShowAll} className="mt-2">
         {positions.length > shown.length ? `Все позиции (${positions.length}) →` : "Таблица позиций →"}
-      </button>
+      </LinkButton>
     </section>
   );
 }

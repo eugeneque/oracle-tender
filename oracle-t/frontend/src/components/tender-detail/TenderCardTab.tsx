@@ -1,5 +1,8 @@
 import { ExternalLink, RefreshCw } from "lucide-react";
 
+import { Button } from "@/components/base/buttons/button";
+import { BusyIcon } from "../board/BusyIcon";
+
 import type { TenderCard, TenderCardTable } from "../../api/types";
 import { SkeletonList } from "../board/Skeleton";
 
@@ -51,14 +54,15 @@ export function TenderCardTab({
             {sourceLabel(card.source)}
             {card.fetched_at ? `, получены ${new Date(card.fetched_at).toLocaleString("ru-RU")}` : ""}
           </span>
-          <button
-            onClick={onRefresh}
+          <Button
+            variant="secondary"
+            size="small"
+            leadingIcon={isRefreshing ? BusyIcon : RefreshCw}
             disabled={isRefreshing}
-            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-white/5 disabled:opacity-50"
+            onClick={onRefresh}
           >
-            <RefreshCw size={12} className={isRefreshing ? "animate-spin" : ""} />
             {isRefreshing ? "Обновляю…" : "Обновить"}
-          </button>
+          </Button>
         </div>
       )}
 

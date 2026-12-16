@@ -1,7 +1,10 @@
 import { Check, Link2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { Button } from "@/components/base/buttons/button";
+
 import type { Tender } from "../../api/types";
+import { Tip } from "../board/Tip";
 import { shareTender } from "../../utils/share";
 
 /**
@@ -11,7 +14,7 @@ import { shareTender } from "../../utils/share";
  * к закупке (`/login?next=…`).
  */
 
-export function ShareTenderButton({ tender, className }: { tender: Tender; className: string }) {
+export function ShareTenderButton({ tender }: { tender: Tender }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | null>(null);
 
@@ -30,14 +33,16 @@ export function ShareTenderButton({ tender, className }: { tender: Tender; class
   };
 
   return (
-    <button
-      type="button"
-      onClick={() => void onClick()}
-      title={copied ? "Ссылка скопирована" : "Скопировать ссылку на закупку"}
-      aria-label="Скопировать ссылку на закупку"
-      className={className}
-    >
-      {copied ? <Check size={15} className="text-emerald-400" /> : <Link2 size={15} />}
-    </button>
+    <Tip label={copied ? "Ссылка скопирована" : "Скопировать ссылку на закупку"}>
+      <Button
+        variant="secondary"
+        size="small"
+        iconOnly
+        leadingIcon={copied ? Check : Link2}
+        aria-label="Скопировать ссылку на закупку"
+        onClick={() => void onClick()}
+        className={copied ? "text-emerald-400" : undefined}
+      />
+    </Tip>
   );
 }
