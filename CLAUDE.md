@@ -130,6 +130,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   `meter_parameter_card._unified`, `CharacteristicOut.shown_value`/`no_data`), хранимое значение и матрица не меняются;
   «не указано»/«нет информации» — «—» с подсказкой и не пишется (`characteristic_values.is_no_data`); логика работы для
   пользователей — Wiki-раздел «Как это устроено» (`content/wiki/logic.ts`), правило и статья меняются вместе; раздел 206.
+- Запись в реестре допуска — требование к производителю (16.12.2026, 32616712092): факты реестра начинаются итогом
+  по моделям типа закупки (`registry_records_service.model_records`/`suitable`, годная — действует и ≥ 113 баллов),
+  «не соответствует» модели при годной записи у подходящей модели правит `compliance_service.apply_registry_records`,
+  эталон ТЗ запись в реестре не подтверждает; раздел 209.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

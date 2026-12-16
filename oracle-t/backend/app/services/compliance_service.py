@@ -483,7 +483,7 @@ def build_manufacturer_context(
     if requirements:
         from app.services.registry_records_service import registry_facts
 
-        blocks.extend(registry_facts(db, manufacturer, requirements))
+        blocks.extend(registry_facts(db, manufacturer, requirements, _position_groups(requirements)))
 
     # Каталог «Ready for Astra» — только когда закупка спрашивает об Astra Linux.
     if requirements and any(_parameter_of(item) == 39 for item in requirements):
@@ -1197,6 +1197,7 @@ def _evaluate_manufacturer(
     apply_evidence_check(requirements, verdicts)
     apply_expert_rules(manufacturer, requirements, verdicts, made_kinds=made_kinds)
     apply_lot_variants(requirements, verdicts)
+    apply_registry_records(db, tender, manufacturer, requirements, verdicts)
     return verdicts
 
 
@@ -1572,6 +1573,99 @@ REFERENCE_CONFLICT_CONFIDENCE = 0.5
 _MODEL_COMPARISON_SOURCES = frozenset({"si_type", "catalog", "manual", ""})
 
 
+# Требования «запись в реестре допуска есть» — параметр файла «Параметры для ПУ» → реестр.
+_REGISTRY_BY_PARAMETER = {
+    35: "industrial_products",  # ПП 719 / ПП 1875, ГИСП
+    38: "rosseti_attestation",  # ЗАК ПАО «Россети»
+}
+_POINTS_RE = re.compile(r"(\d{2,3})\s*балл", re.IGNORECASE)
+_REGISTRY_SUBJECT_RE = re.compile(r"реестр|ПП\s*719|ГИСП|\bЗАК\b|аттестац|промышленной\s+продукции", re.IGNORECASE)
+
+
+def _admission_registry(requirement: Requirement) -> str | None:
+    """Реестр допуска, о записи в котором требование, — по параметру; `None` — требование не о
+    наличии записи (ГОСТ с упоминанием ПП 719, «товар российского происхождения» и т. п.)."""
+
+    registry = _REGISTRY_BY_PARAMETER.get(_parameter_of(requirement) or 0)
+    if registry is None:
+        return None
+    # Параметр 35 узнаётся и у «Товар изготовлен по ГОСТ … и включён в реестр ПП 719»: там
+    # «не соответствует» может быть про ГОСТ. Предмет требования — сам реестр или запись в нём.
+    text = (requirement.normalized_text or requirement.text or "").strip()
+    subject = text.split(":", 1)[0] if ":" in text[:120] else text[:120]
+    return registry if _REGISTRY_SUBJECT_RE.search(subject) else None
+
+
+def _wanted_groups(tender: Tender, requirements: list[Requirement], requirement: Requirement) -> set[str] | None:
+    """Типы приборов, о которых требование: его позиции спецификации, иначе всей закупки."""
+
+    key = position_key(requirement.position)
+    if key:
+        groups = _position_groups([item for item in requirements if position_key(item.position) == key])
+        if groups:
+            return groups
+    return {kind_group(code) for code in (tender.meter_kinds or [])} or _position_groups(requirements)
+
+
+def apply_registry_records(
+    db: Session,
+    tender: Tender,
+    manufacturer: Manufacturer,
+    requirements: list[Requirement],
+    verdicts: dict[int, RequirementVerdict],
+) -> None:
+    """«Не соответствует» по наличию записи в реестре допуска при действующей записи у
+    подходящей модели производителя — «соответствует» (16.12.2026, 32616712092).
+
+    Требование — к производителю: в закупку предлагают модель, у которой запись есть. Модель
+    ИИ видела записи всех моделей МИРТЕК и вынесла «не соответствует» по истёкшей записи
+    МИРТЕК-32-РУ-W32 (61 балл), хотя у трёхфазных МИРТЕК-32-РУ-D37 и -SP37 записи действуют до
+    2031 года со 114 баллами, — и МИРТЕК «не проходил» по критичному требованию. Состояние
+    записи считает код по датам (раздел 5.5 ТЗ: модель лишь сопоставляет его с формулировкой),
+    поэтому и итог «есть ли подходящая запись» — кодом. Запись должна действовать, у ПП 719 —
+    набирать проходной балл и не меньше баллов, названных в требовании; модель — того типа,
+    который просит закупка. Исправления специалиста и правила кода не трогаются; ячейка ПП 719
+    всё равно уходит на ручную проверку (`_save_entries`)."""
+
+    from app.services import registry_records_service as records_service
+
+    cache: dict[str, list] = {}
+    for index, requirement in enumerate(requirements, start=1):
+        verdict = verdicts.get(index)
+        if verdict is None or verdict.status != ComplianceStatus.NOT_MEETS.value:
+            continue
+        if verdict.source in ("human", "rule", "tz"):
+            continue
+        registry = _admission_registry(requirement)
+        if registry is None:
+            continue
+        if registry not in cache:
+            cache[registry] = records_service.model_records(db, manufacturer, registry)
+        fitting = records_service.suitable(cache[registry], _wanted_groups(tender, requirements, requirement))
+        points = [int(value) for value in _POINTS_RE.findall(_requirement_text(requirement))]
+        needed = max(points) if points else None
+        usable = [
+            item
+            for item in fitting
+            if item.usable and (needed is None or item.record.score is None or item.record.score >= needed)
+        ]
+        if not usable:
+            continue
+        best = usable[0]
+        verdicts[index] = RequirementVerdict(
+            number=index,
+            status=ComplianceStatus.MEETS.value,
+            source="registry",
+            explanation=(
+                f"Действующая запись у модели {best.product.model_name}: "
+                f"{records_service.describe_record(best.record)}"
+                + (f"; ещё моделей с записью: {len(usable) - 1}" if len(usable) > 1 else "")
+                + ". Истёкшие записи других моделей требованию не мешают."
+            )[:300],
+            confidence=0.9,
+        )
+
+
 def apply_reference_rules(
     manufacturer: Manufacturer,
     requirements: list[Requirement],
@@ -1803,6 +1897,10 @@ def apply_reference_rules(
         if (
             is_reference
             and status == ComplianceStatus.NO_DATA.value
+            # Запись в реестре допуска — свойство производителя и его записи, а не прибора, по
+            # паспорту которого писано ТЗ (16.12.2026, 32616712092: КПЗ «соответствовал» по
+            # ПП 719 «по эталону» без единой записи в справочнике).
+            and _admission_registry(requirement) is None
             # Модель не ответила — сбой, а не пустота каталога: «соответствует по эталону»
             # спрятало бы его (06.10.2026: при нулевом балансе RouterAI Энергомера получила
             # бы «проходит» без единого ответа модели).

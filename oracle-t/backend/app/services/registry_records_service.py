@@ -34,7 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.analysis import Requirement
-from app.models.manufacturer import Manufacturer, Product
+from app.models.manufacturer import Manufacturer, Product, ProductCharacteristic, ProductStatus
 from app.models.registry_record import AdmissionRegistry, ProductRegistryRecord, RegistryPresence
 from app.models.source import Source
 from app.models.tender import Tender
@@ -461,30 +461,139 @@ def manufacturer_summary(
 # ----------------------------------------------------------------------------------- факты
 
 
+@dataclass
+class ModelRecord:
+    product: Product
+    record: ProductRegistryRecord
+    state: str
+    # Группы типа прибора (фазность × включение, `meter_kind.kind_group`); пусто — неизвестно.
+    groups: frozenset[str]
+
+    @property
+    def usable(self) -> bool:
+        """Запись годится как ответ «запись есть»: действует (или истекает, но ещё действует) и,
+        у ПП 719, набирает проходной балл — запись с 61 баллом для закупок не подходит."""
+
+        if self.state not in (STATE_ACTIVE, STATE_EXPIRING):
+            return False
+        if self.record.registry == AdmissionRegistry.INDUSTRIAL_PRODUCTS.value and self.record.score is not None:
+            return self.record.score >= PP719_MIN_SCORE
+        return True
+
+
+def model_records(
+    db: Session, manufacturer: Manufacturer, registry: str, today: date | None = None
+) -> list[ModelRecord]:
+    """Записи реестра у моделей производителя, которые можно предложить в закупку (снятые с
+    производства и архивные не в счёт), — лучшие первыми: действующие с проходным баллом,
+    затем по состоянию и названию."""
+
+    from app.services.meter_kind import kind_group, product_kinds
+
+    rows = [
+        (product, record)
+        for product, record in manufacturer_records(db, manufacturer)
+        if record.registry == registry
+        and product.status not in (ProductStatus.DISCONTINUED.value, ProductStatus.ARCHIVED.value)
+    ]
+    if not rows:
+        return []
+    characteristics: dict[uuid.UUID, list[ProductCharacteristic]] = {}
+    for item in db.scalars(
+        select(ProductCharacteristic).where(
+            ProductCharacteristic.product_id.in_([product.id for product, _ in rows])
+        )
+    ):
+        characteristics.setdefault(item.product_id, []).append(item)
+    result = [
+        ModelRecord(
+            product=product,
+            record=record,
+            state=record_state(record, today),
+            groups=frozenset(
+                kind_group(code) for code in product_kinds(product, characteristics.get(product.id, []))
+            ),
+        )
+        for product, record in rows
+    ]
+    result.sort(key=lambda item: (not item.usable, _STATE_RANK[item.state], item.product.model_name))
+    return result
+
+
+def suitable(records: list[ModelRecord], wanted_groups: set[str] | None) -> list[ModelRecord]:
+    """Записи моделей, которые могут подойти закупке: отсекаются только модели заведомо другого
+    типа (однофазная при трёхфазной закупке). Модель, тип которой по каталогу не определён,
+    остаётся — у части моделей нет фазности или способа включения в справочнике, и отбросить
+    их значило бы потерять действующую запись из-за пробела каталога. Тип закупки неизвестен —
+    все. Порядок прежний: лучшие записи первыми."""
+
+    if not wanted_groups:
+        return records
+    return [item for item in records if not item.groups or item.groups & wanted_groups]
+
+
+def _model_line(item: ModelRecord) -> str:
+    from app.services.meter_kind import kind_labels
+
+    kinds = f" ({'; '.join(kind_labels(sorted(item.groups)))})" if item.groups else ""
+    return f"{item.product.model_name}{kinds}"
+
+
 def registry_facts(
-    db: Session, manufacturer: Manufacturer, requirements: list[Requirement]
+    db: Session,
+    manufacturer: Manufacturer,
+    requirements: list[Requirement],
+    wanted_groups: set[str] | None = None,
 ) -> list[str]:
     """Строки `[registry]` для карточки производителя — только по реестрам, о которых
     спрашивает закупка, и только там, где есть что сказать.
 
     «Записи не заведено» строкой не становится: это `no_data`, и модель получит его сама
     по отсутствию факта. А вот «проверено: записи нет» и «истекла …» — факты, и они
-    должны быть в карточке, потому что дают `not_meets`."""
+    должны быть в карточке, потому что дают `not_meets`.
+
+    16.12.2026 (32616712092, трёхфазные ПУ прямого включения): строки шли по алфавиту по всем
+    моделям, и модель, дойдя до истёкшей записи МИРТЕК-32-РУ-W32 (61 балл), поставила МИРТЕК
+    «не соответствует», хотя у МИРТЕК-32-РУ-D37 и -SP37 действующие записи на 114 баллов до
+    2031 года. Теперь первой идёт строка-итог: есть ли действующая запись у модели того типа,
+    который просит закупка; затем модели — лучшие первыми; снятые с производства не в счёт.
+    Итог проверяет и код после ответа модели (`compliance_service.apply_registry_records`)."""
 
     asked = registries_for_requirements(requirements)
     if not asked:
         return []
 
     lines: list[str] = []
-    records = manufacturer_records(db, manufacturer)
     for key in asked:
         info = REGISTRIES[key]
-        matching = [(product, record) for product, record in records if record.registry == key]
-        if not matching:
+        records = model_records(db, manufacturer, key)
+        if not records:
             continue
-        for product, record in matching:
-            lines.append(f"[registry] {product.model_name}: {info.label} — {describe_record(record)}")
+        fitting = suitable(records, wanted_groups)
+        usable = [item for item in fitting if item.usable]
+        scope = (
+            f"среди моделей типа закупки ({'; '.join(_kind_labels(wanted_groups))})" if wanted_groups else "среди моделей производителя"
+        )
+        if usable:
+            names = ", ".join(_model_line(item) for item in usable[:5])
+            lines.append(
+                f"[registry] Итог — {info.label}: {scope} действующая запись есть у {len(usable)} "
+                f"(например, {names}). Требование о наличии записи выполнено, если подходит хотя бы "
+                "одна модель; истёкшие записи других моделей этого не отменяют."
+            )
+        elif fitting:
+            lines.append(
+                f"[registry] Итог — {info.label}: {scope} действующей записи с проходным баллом нет."
+            )
+        for item in fitting + [item for item in records if item not in fitting]:
+            lines.append(f"[registry] {_model_line(item)}: {info.label} — {describe_record(item.record)}")
     return lines
+
+
+def _kind_labels(groups: set[str] | None) -> list[str]:
+    from app.services.meter_kind import kind_labels
+
+    return kind_labels(sorted(groups or ()))
 
 
 def tender_overview(db: Session, tender: Tender) -> dict:

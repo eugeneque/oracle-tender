@@ -178,7 +178,9 @@ def test_registry_facts_and_tender_overview(db_session):
     )
 
     facts = service.registry_facts(db_session, mirtek, requirements)
-    assert len(facts) == 2
+    # Итог по производителю (16.12.2026) и по строке на модель — действующая первой.
+    assert len(facts) == 3
+    assert facts[0].startswith("[registry] Итог — ЗАК ПАО «Россети»") and active.model_name in facts[0]
     assert any(f"[registry] {active.model_name}: ЗАК ПАО «Россети» — № ЗАК-1" in f and "(действует)" in f for f in facts)
     assert any(expired.model_name in f and "(истекла)" in f for f in facts)
     assert not any("ПО-7" in f for f in facts)
