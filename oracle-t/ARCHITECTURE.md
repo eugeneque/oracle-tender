@@ -9363,3 +9363,24 @@ API на открытых и закрытых блоках, список мен�
 файлы из `formData` (если только после входа и без ссылки на ЕИС — так и будет видно в перечне).
 
 Тесты: `tests/test_specialist_remarks_16_12.py`, `tests/test_tz_reference.py::test_reference_catalog_contradiction_goes_to_review`.
+
+## 205. «Логирование» — всем ролям (16.12.2026)
+
+Раздел «Логирование» (`/logs`, `/logs/facets`, `/logs/export`) открыт всем ролям со входом, в том числе
+менеджеру (раздел 197) и тендерному специалисту (раздел 203), — раньше им он был закрыт
+(`role_access.MANAGER_CLOSED_READS`, `SPECIALIST_CLOSED`, проверка в `deps.get_current_user`). Зачем: по журналу
+человек сам видит, почему закупка не ушла в Bitrix24, площадка не опрашивалась или разбор упал, не спрашивая
+администратора. Журнал не содержит персональных данных и секретов (докстринг `log_service`).
+
+- Сервер: списки закрытых чтений менеджера и путей специалиста убраны вместе с `specialist_denial`; GET менеджеру
+  больше не ограничивается в `manager_denial` — что ему не положено видеть, закрыто ролями эндпоинтов.
+- Интерфейс: `/logs` убран из `SECTION_ROLES` (`utils/access.ts`) — пункт меню и маршрут открыты всем.
+- Остаётся только администратору: очереди разборов всех пользователей (`/jobs/queue?scope=all`, блок
+  `JobQueuesSection` на странице) и чужие/системные задачи (`/jobs/launched`).
+
+Ошибки Bitrix24 в журнале (уровень WARNING, результат `error`, текст ответа портала — в «Подробностях»):
+компонент `integrations` — `push_bitrix24_ai_package` (пакет данных закупки/лота, `bitrix_ai_service._finish`),
+`push_bitrix24_deal`, `push_bitrix24_test_deal`, `test_bitrix24_connection` (`bitrix_deal_service`); компонент
+`monitoring` — `push_bitrix24_events:<номер>` («Журнал событий», `tender_event_service`). Полный JSON пакета и
+ответ портала — в таблице `bitrix_ai_requests` (`body`, `response_body`).
+

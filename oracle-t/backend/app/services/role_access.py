@@ -9,8 +9,9 @@
 
 Список разрешённых изменений, а не запретов: новый эндпоинт менеджеру закрыт, пока его сюда не
 добавят. Проверку делает `deps.get_current_user` — она общая для всех эндпоинтов с входом, и
-забыть её на новом роутере нельзя. Чтение (GET) закрыто только у разделов, которых у менеджера
-нет вовсе; остальное и так защищено ролями эндпоинтов.
+забыть её на новом роутере нельзя. Чтение (GET) менеджеру не закрывается здесь: что ему не
+положено видеть, защищено ролями эндпоинтов. «Логирование» с 16.12.2026 открыто всем ролям
+(раздел 205).
 """
 
 from __future__ import annotations
@@ -53,11 +54,7 @@ MANAGER_WRITES = [
     _rule("PUT|DELETE", rf"/relevance/profiles/{_UUID}"),
 ]
 
-# Разделы, которых у менеджера нет: закрыты и на чтение.
-MANAGER_CLOSED_READS = [re.compile(r"^/logs(/.*)?$")]
-
 DENIED_WRITE = "Роль «Менеджер» может только просматривать этот раздел"
-DENIED_READ = "Раздел недоступен роли «Менеджер»"
 
 
 def manager_denial(method: str, path: str) -> str | None:
@@ -68,26 +65,8 @@ def manager_denial(method: str, path: str) -> str | None:
     if path.startswith("/api/"):
         path = path[4:]
     if method in ("GET", "HEAD", "OPTIONS"):
-        return DENIED_READ if any(p.match(path) for p in MANAGER_CLOSED_READS) else None
+        return None
     for methods, pattern in MANAGER_WRITES:
         if method in methods and pattern.match(path):
             return None
     return DENIED_WRITE
-
-
-# Тендерный специалист (16.12.2026, раздел 203): закрыты системные блоки. Пользователи, обновление,
-# модели ИИ и расход токенов закрыты на эндпоинтах (`require_admin`), «Аналитика» —
-# `require_analytics`; здесь — то, что на эндпоинтах открыто всем ролям со входом: «Логирование».
-# Очереди и отмена разборов (`/jobs…`) — не «Логирование», ими пользуется карточка закупки.
-SPECIALIST_CLOSED = [re.compile(r"^/logs(/.*)?$")]
-
-DENIED_SPECIALIST = "Раздел недоступен роли «Тендерный специалист»"
-
-
-def specialist_denial(path: str) -> str | None:
-    """Почему тендерному специалисту нельзя этот адрес; `None` — можно."""
-
-    path = path.rstrip("/") or "/"
-    if path.startswith("/api/"):
-        path = path[4:]
-    return DENIED_SPECIALIST if any(p.match(path) for p in SPECIALIST_CLOSED) else None

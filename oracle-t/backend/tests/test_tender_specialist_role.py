@@ -16,7 +16,7 @@ from app.models.relevance_profile import RelevanceProfile
 from app.models.user import User, UserRole, is_tender_admin
 from app.services import activity_service, ai_conclusion_service, ai_feedback_service
 from app.services import relevance_profile_service
-from app.services.role_access import manager_denial, specialist_denial
+from app.services.role_access import manager_denial
 from tests.test_ai_profile import filled_profile  # noqa: F401
 from tests.test_manager_role import REMARK, _person, _scored, queued  # noqa: F401
 
@@ -90,21 +90,6 @@ def test_specialist_edits_shared_profiles(db_session, people):
     assert not relevance_profile_service.can_edit(shared, people["user"])
 
 
-@pytest.mark.parametrize(
-    ("path", "closed"),
-    [
-        ("/logs", True),
-        ("/logs/facets", True),
-        ("/api/logs/export", True),
-        ("/jobs/queue", False),  # очередь разборов — карточка закупки, не «Логирование»
-        ("/tenders", False),
-        ("/company-profile", False),
-    ],
-)
-def test_specialist_closed_paths(path, closed):
-    assert (specialist_denial(path) is not None) is closed
-
-
 def test_manager_rules_unchanged():
     """Новая роль не трогает список менеджера: каталог и компания ему по-прежнему только просмотр."""
 
@@ -142,14 +127,15 @@ OPEN = [
     "/source-credentials",
     "/ai-feedback/answers/count",
     "/jobs/queue?scope=mine",
+    # «Логирование» с 16.12.2026 открыто всем ролям (раздел 205); очереди всех — только администратору.
+    "/logs",
+    "/logs/facets",
 ]
-# Системные блоки: Аналитика, Пользователи, Обновление, Логирование, Модели ИИ.
+# Системные блоки: Аналитика, Пользователи, Обновление, Модели ИИ.
 CLOSED = [
     "/analytics/overview",
     "/users",
     "/system/update/status",
-    "/logs",
-    "/logs/facets",
     "/jobs/queue?scope=all",
     "/ai-usage/summary",
     "/integrations/routerai",

@@ -184,7 +184,7 @@ def test_rejected_and_replaced_answers_stay_out(db_session, filled_profile, monk
         ("GET", "/tenders", True),
         ("GET", "/catalog/products", True),
         ("GET", "/company-profiles", True),
-        ("GET", "/logs", False),
+        ("GET", "/logs", True),  # «Логирование» открыто всем ролям (раздел 205)
         ("POST", "/tenders/11111111-1111-1111-1111-111111111111/ai-score", True),
         ("POST", "/tenders/11111111-1111-1111-1111-111111111111/analyze", True),
         ("POST", "/tenders/11111111-1111-1111-1111-111111111111/ai-score/feedback", True),
@@ -229,7 +229,7 @@ def test_manager_is_refused_by_api(client, db_session):
     refused = client.put("/company-profile", json={}, headers=headers)
     assert refused.status_code == 403
     assert "Менеджер" in refused.json()["detail"]
-    assert client.get("/logs", headers=headers).status_code == 403
+    assert client.get("/logs", headers=headers).status_code == 200  # «Логирование» — всем ролям
     assert os.environ.get("BOOTSTRAP_ADMIN_USERNAME")
 
 
