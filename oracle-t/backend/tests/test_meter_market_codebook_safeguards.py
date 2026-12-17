@@ -379,3 +379,25 @@ def test_seb_feature_table_matches_manual():
             suffix = code.code.rsplit(".", 1)[-1]
             if code.code.startswith("СЭБ") and suffix.isdigit():
                 assert code.channels == ((expected[suffix],) if suffix in expected else ()), (mit, code.code)
+
+
+def test_interface_code_inside_model_name():
+    """«СЭБ-1ТМ.04» (84811-22, аналитик 17.12.2026, раздел 218): «04» — часть названия модели, а не код модуля
+    «04 — Коммуникатор 3G». На позиции модуля («….61.00.04») код читается; не-интерфейсные коды в названии («234» у
+    Меркурия) и запись о модели целиком («СЭТ-4ТМ.03М — …; RS-485: 2») — как раньше."""
+
+    seb = decoder.codebook([
+        ("04", "Встраиваемый модуль: Коммуникатор 3G ТЕ101.03.01А, (сеть 2G+3G)"),
+        ("00", "Встраиваемый модуль: Отсутствие интерфейсного модуля"),
+        ("СЭБ-1ТМ.04.61", "установка на DIN-рейку; оптический интерфейс; реле: Нет; внешнее питание RS-485: Нет; радиомодем: Нет"),
+    ], "СЭБ-1ТМ.04")
+    bare = iface.decode_with_codebook("СЭБ-1ТМ.04", seb, None)
+    assert bare is None or bare.label is None
+    assert iface.decode_with_codebook("СЭБ-1ТМ.04.61.00.04", seb, None).label == "GSM"
+
+    mercury = decoder.codebook([("234", "Трёхфазный счётчик, корпус для установки в помещении"), ("R", "Интерфейс RS485")],
+                               "Меркурий 234")
+    assert [c.code for g in decoder.groups("Меркурий 234 R", mercury) for c in g.codes] == ["234", "R"]
+
+    set_book = decoder.codebook([("СЭТ-4ТМ.03М", "класс точности 0,2S/0,5; RS-485: 2; оптопорт")], "СЭТ-4ТМ.03М, СЭТ-4ТМ.02М")
+    assert iface.decode_with_codebook("СЭТ-4ТМ.03М", set_book, None).label == "RS"

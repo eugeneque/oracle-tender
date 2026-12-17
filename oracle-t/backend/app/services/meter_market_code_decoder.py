@@ -365,6 +365,9 @@ class Codebook:
     module_group: str = ""
     # «XX/XX — два модуля через «/»» (НЕВА СП111/СП311): «G3/R4» — GSM и RS-485 (раздел 213). Пусто — записи нет.
     module_pair: str = ""
+    # Названия моделей из обозначения типа целиком («СЭБ-1ТМ.04», «Меркурий 234»): внутри названия в написании коды
+    # интерфейса не читаются (раздел 218).
+    models: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         return bool(self.codes)
@@ -461,6 +464,38 @@ def model_names(notation: str | None) -> frozenset[str]:
     return frozenset(names)
 
 
+def _model_designations(notation: str | None) -> tuple[str, ...]:
+    """Обозначение типа по моделям: «Меркурий 204, Mercury 204» → два названия, как они пишутся в написании."""
+
+    return tuple(dict.fromkeys(normalize(m) for m in (notation or "").split(",") if re.search(r"\w", m)))
+
+
+def _inside_model_name(found: list[Group], value: str, book: Codebook) -> list[Group]:
+    """Код интерфейса внутри названия модели — часть названия (17.12.2026, раздел 218).
+
+    «СЭБ-1ТМ.04» (84811-22) раскладывался на «СЭБ» + «1ТМ» + «04», и «04» находился в справочнике как код модуля
+    «04 — Коммуникатор 3G» — написание без исполнения получало GSM. Цифры названия кодами быть могут («234» у Меркурия —
+    трёхфазный, корпус для помещения), поэтому снимаются только коды интерфейса и только у групп целиком внутри
+    названия, которое стоит отдельным словом («СЭБ-1ТМ.04Т» под «СЭБ-1ТМ.04» не подходит)."""
+
+    spans = []
+    for model in book.models:
+        pattern = r"\s*".join(re.escape(ch) for ch in model)
+        for match in re.finditer(rf"(?<![0-9A-ZА-Я]){pattern}(?![0-9A-ZА-Я])", value):
+            spans.append((match.start(), match.end()))
+    if not spans:
+        return found
+    kept = []
+    for group in found:
+        end = group.start + len(group.text)
+        # группа — часть названия, не всё название: «СЭТ-4ТМ.03М» целиком — запись аналитика о модели (RS-485: 2)
+        inside = any(a <= group.start and end <= b and end - group.start < b - a for a, b in spans)
+        if group.codes and inside and any(c.interface for c in group.codes):
+            group = replace(group, codes=tuple(c for c in group.codes if not c.interface))
+        kept.append(group)
+    return kept
+
+
 # Отметка протокола обмена в конце обозначения: «SPDS», «SPDs», «SPds*» — СПОДЭС (около 4,8 млн поверок, в основном
 # Энергомера). Это слово, а не коды: «CE210 C10.746.B SPDS» давал лишний «PLC» по букве P (раздел 192). Если аналитик
 # завела такое слово целиком кодом, читается её запись.
@@ -497,7 +532,7 @@ _LEAD_ROLE = re.compile(r"^\s*(?:в\s+)?начал\w*\s+(?:кода|обозна
 
 
 def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) -> Codebook:
-    book = Codebook(names=model_names(notation))
+    book = Codebook(names=model_names(notation), models=_model_designations(notation))
     for code, meaning in entries:
         if re.match(r"^\(\s*все\s+(модификации|исполнения)", code.strip(), re.I):
             found, _ = _channels(meaning)
@@ -938,7 +973,8 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
         following = index + 1 < len(found) and decoded[index + 1]
         if len(group.text) == 1 and group.codes and not any(decoded[:index]) and not following:
             found[index] = Group(group.text, (), group.start)
-    return found
+    # после правила одиночной буквы: «R» в «МИР С-07 R» держится за соседнюю «С» названия (раздел 218)
+    return _inside_model_name(found, value, book)
 
 
 def decoding(raw: str | None, book: Codebook) -> str:
