@@ -138,6 +138,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   ответа ИИ-отбора — по названию и коду ОКПД2 (`ai_relevance_service.cache_key`), общие профили по умолчанию —
   всегда «любой» (`tender_filters`), «срок подачи с/по» — московские сутки; 232-РУ ↔ записи 32-РУ — так задумано
   (`registry_polling._type_aliases`); раздел 210.
+- Роль кода по позиции (17.12.2026): «R — в начале кода — реактивная; в интерфейсах — RS485» у Меркурия — `Code.leading`,
+  начало кода — `code_decoder.lead_group`; «.» из справочника серию интерфейсов не обрывает; раздел 211.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

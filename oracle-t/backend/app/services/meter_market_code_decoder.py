@@ -119,6 +119,10 @@ class Code:
     # DIN-рейку» у МИР: функции и дополнительные функции), и позиция, где код задаёт исполнение (16.12.2026, раздел 201)
     roles: tuple[str, ...] = ()
     design_role: str = ""
+    # «R — В начале кода — учёт реактивной энергии; в интерфейсах — RS485» (Меркурий 75755-19, аналитик 17.12.2026,
+    # раздел 211): роль кода задаёт позиция. В первой буквенной группе («ARTM2») — не интерфейс, в остальных
+    # («PBR.L2») — интерфейс, даже рядом с кодами функций (P, B). Пусто — у значения нет роли «в начале кода».
+    leading: str = ""
 
     @property
     def interface(self) -> bool:
@@ -417,6 +421,10 @@ def _mod_label(value: str) -> str:
     return "mod (" + "+".join(p.strip() for p in re.split(r"\+|,", inner) if p.strip()) + ")"
 
 
+# Роль «в начале кода/обозначения» во фрагменте значения (раздел 211)
+_LEAD_ROLE = re.compile(r"^\s*(?:в\s+)?начал\w*\s+(?:кода|обозначени\w*|условн\w*)\s*[—–]", re.I)
+
+
 def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) -> Codebook:
     book = Codebook(names=model_names(notation))
     for code, meaning in entries:
@@ -469,9 +477,10 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
                 and len(re.findall(r"[A-Z]", normalize(code.strip()))) >= 2:  # «100A» — ток, не код модуля
             verbatim = label
         roles = tuple(dict.fromkeys(k for k in (_role_key(f) for f in _fragments(meaning)) if k))
+        leading = next((f for f in _fragments(meaning) if _LEAD_ROLE.match(f)), "") if channels else ""
         book.codes.append(Code(code.strip(), meaning.strip(), pattern, channels, ambiguous, pure, absence,
                                design, design_text, phase, phase_text, extra, vague, verbatim,
-                               roles=roles, design_role=_role_key(design_text) if design else ""))
+                               roles=roles, design_role=_role_key(design_text) if design else "", leading=leading))
     # длинные коды раньше: «131RAL» раньше «131», «Z1B» раньше «Z»
     book.codes.sort(key=lambda c: -len(c.pattern.pattern))
     return book
@@ -897,10 +906,19 @@ def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
         return modules + swaps
     hits: list[InterfaceHit] = []
     started = finished = False
+    lead = lead_group(all_groups)
     for group in all_groups:
-        interface_codes = [c for c in group.codes if c.interface]
+        if group.codes and not re.search(r"\w", group.text):
+            # «.» у Меркурия — разделитель, записанный в справочнике («до точки — встроенные интерфейсы, после — тип
+            # сменного модуля»): не позиция обозначения, серию интерфейсов не обрывает («PBR.L2» — RS и PLC; раздел 211).
+            # Знак без записи («/» у МИР между вариантами) обрывает, как раньше.
+            continue
+        # код с ролью «в начале кода» (R у Меркурия): в первой буквенной группе — не интерфейс, в других — только интерфейс
+        at_start = group is lead
+        interface_codes = [c for c in group.codes if c.interface and not (c.leading and at_start)]
         is_interface = bool(interface_codes) and (
-            any(c.pure for c in interface_codes) or all(c.interface for c in group.codes)
+            any(c.pure or c.leading for c in interface_codes)
+            or all(c.interface and not (c.leading and at_start) for c in group.codes)
         )
         if not is_interface:
             finished = finished or started
@@ -939,6 +957,20 @@ def interface_hits(raw: str | None, book: Codebook) -> list[InterfaceHit]:
                     f"нет {code.code}", None, code.absence, False, f"нет символа {code.code} — {code.meaning}"
                 ))
     return hits + swaps
+
+
+def lead_group(all_groups: list[Group]) -> Group | None:
+    """Первая группа обозначения с буквенными кодами — «начало кода» (раздел 211). Название («Меркурий», «Mercury»)
+    кодами не читается, номер модели «234» — без букв: у «Меркурий 234 ARTM2-03 PBR.L2» начало кода — «ARTM2».
+
+    Только если в группе есть коды не об интерфейсе (A, T, M) и нет кодов только об интерфейсе: в коротких написаниях
+    без учёта энергии («Меркурий 234 R.L2», «Меркурий 204 r») первая группа — уже интерфейсы, R там — RS485."""
+
+    first = next((g for g in all_groups if not g.swappable
+                  and any(re.search(r"[A-Z]", normalize(c.code)) for c in g.codes)), None)
+    if first is None or any(c.interface and c.pure for c in first.codes) or all(c.interface for c in first.codes):
+        return None
+    return first
 
 
 def _swap_hit(group: Group) -> InterfaceHit:
