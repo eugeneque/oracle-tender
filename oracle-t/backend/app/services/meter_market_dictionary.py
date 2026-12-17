@@ -1200,15 +1200,27 @@ def _code_conflicts(db: Session, type_id: int, book: Any, table: Any, *, limit: 
         {"t": type_id},
     ).all()
     found = []
+    # Что подтверждается, если расхождений нет (17.12.2026, раздел 219): окно с одной фразой «ничего не изменится»
+    # выглядело пустым. Совпало — код дал тот же интерфейс, что у модификации; не определяется — кода интерфейса
+    # в обозначении нет (или канал зависит от номера), интерфейс и после отметки — из модификации.
+    agreed = [0, 0]
+    undecided = [0, 0]
     for r in rows:
         d = interface_rules.decode_with_codebook(r.raw, book, table) if book else None
-        if d is None:
+        if d is None or d.label is None:
+            undecided[0] += 1
+            undecided[1] += int(r.count)
             continue
         _, review = interface_rules.guard_against_modification(d, r.mod_interface, confirmed=False)
-        if review and d.label is not None and not d.from_description:
+        if review and not d.from_description:
             found.append({"id": r.id, "raw": r.raw, "count": int(r.count), "code": d.label, "modification": r.mod_interface})
+        elif not review:
+            agreed[0] += 1
+            agreed[1] += int(r.count)
     return {
         "variants": len(found),
         "verifications": sum(f["count"] for f in found),
         "examples": found[:limit],
+        "agreed": {"variants": agreed[0], "verifications": agreed[1]},
+        "undecided": {"variants": undecided[0], "verifications": undecided[1]},
     }

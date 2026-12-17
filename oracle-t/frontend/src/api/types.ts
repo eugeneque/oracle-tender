@@ -2906,6 +2906,10 @@ export interface MarketCodePreview {
     verifications: number;
     /** Все расходящиеся обозначения (до 2000), самые частые сверху; `id` — для выбора в окне подтверждения. */
     examples: { id: number; raw: string; count: number; code: string; modification: string | null }[];
+    /** Код дал тот же интерфейс, что у модификации (раздел 219). */
+    agreed?: { variants: number; verifications: number };
+    /** Интерфейс по коду не определяется — остаётся из модификации. */
+    undecided?: { variants: number; verifications: number };
   };
 }
 

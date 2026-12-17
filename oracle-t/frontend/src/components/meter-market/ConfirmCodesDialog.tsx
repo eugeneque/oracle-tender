@@ -137,7 +137,21 @@ export function ConfirmCodesDialog({
         </p>
 
         {conflicts.variants === 0 ? (
-          <p className="text-zinc-400">В отчёте ничего не изменится: расхождений кода с модификацией нет.</p>
+          <div className="space-y-1.5 text-zinc-400">
+            <p>В отчёте ничего не изменится: расхождений кода с модификацией нет.</p>
+            {/* Что именно подтверждается — иначе окно выглядело пустым (раздел 219) */}
+            {conflicts.agreed && conflicts.agreed.variants > 0 && (
+              <p>
+                Код совпадает с модификацией у {fmt(conflicts.agreed.variants)} обозначений ({fmt(conflicts.agreed.verifications)} поверок).
+              </p>
+            )}
+            {conflicts.undecided && conflicts.undecided.variants > 0 && (
+              <p>
+                У {fmt(conflicts.undecided.variants)} обозначений ({fmt(conflicts.undecided.verifications)} поверок) интерфейс по коду не
+                определяется — он и дальше берётся из модификации.
+              </p>
+            )}
+          </div>
         ) : (
           <div>
             <p className="mb-2">
