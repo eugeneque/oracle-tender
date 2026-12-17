@@ -159,6 +159,47 @@ def test_batch_stops_when_model_is_down(db_session, monkeypatch):
     assert any("Модель недоступна" in message for message in result.messages)
 
 
+def test_failed_tenders_do_not_block_the_queue(db_session, monkeypatch):
+    """17.12.2026, боевой: модель на трёх самых свежих закупках отвечала негодной формой, пачка
+    останавливалась после трёх сбоев, и в следующий раз начинала с них же. С 12.12 проверялось
+    4–46 закупок в день вместо 600–1200. Не ответившие уходят в конец очереди, остальные проверяются."""
+
+    from datetime import timedelta
+
+    from app.models.tender import Tender as TenderModel
+
+    stuck = [_tender(db_session, f"Строительство ВЛИ-0,4 кВ с установкой прибора учета, лот {i}") for i in range(3)]
+    db_session.flush()
+    rest = [_tender(db_session, f"Монтаж ВЛИ-0,4 кВ с установкой прибора учета, участок {i}") for i in range(3)]
+    # Застрявшие — самые свежие, как на боевом.
+    for index, tender in enumerate(stuck):
+        tender.created_at = rest[0].created_at + timedelta(minutes=10 + index)
+    db_session.commit()
+    stuck_ids = {tender.id for tender in stuck}
+
+    def model(db, **kwargs):
+        if "лот" in kwargs["user_text"]:
+            raise ValueError("1 validation error for RelevanceAnswer")
+        return RelevanceAnswer(is_relevant=True, confidence=80, reason="Учёт электроэнергии.")
+
+    monkeypatch.setattr(ai_relevance_service, "run_structured", model)
+    ids = [tender.id for tender in [*stuck, *rest]]
+
+    first = ai_relevance_service.check_batch(db_session, limit=6)
+    assert first.failed == 3 and first.checked == 0  # три сбоя подряд — пачка остановлена
+    assert all(db_session.get(TenderModel, i).ai_relevance_failed_at is not None for i in stuck_ids)
+
+    # Следующая пачка: не ответившие больше не открывают очередь, остальные проверяются.
+    second = ai_relevance_service.check_batch(db_session, limit=200)
+    assert second.failed == 0
+    for tender_id in ids:
+        tender = db_session.get(TenderModel, tender_id)
+        if tender_id in stuck_ids:
+            assert tender.ai_relevance_checked_at is None and tender.ai_relevant is None
+        else:
+            assert tender.ai_relevant is True and tender.ai_relevance_failed_at is None
+
+
 # --- Решения без модели --------------------------------------------------------------------
 
 

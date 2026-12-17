@@ -26,11 +26,11 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pydantic
 from loguru import logger
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.log import LogLevel
@@ -316,6 +316,11 @@ def _cached_answers(db: Session, tenders: list[Tender]) -> dict[tuple[str, str],
     return cached
 
 
+# Через сколько закупку, по которой модель не ответила, снова спрашивать первой очередью (17.12.2026).
+# Раньше она оставалась во главе очереди и останавливала каждую следующую пачку (миграция 0164).
+RETRY_AFTER = timedelta(hours=6)
+
+
 def check_tender(db: Session, tender: Tender) -> RelevanceAnswer | None:
     """Спрашивает модель об одном тендере и сохраняет ответ. `None` — проверить не удалось."""
 
@@ -329,6 +334,7 @@ def check_tender(db: Session, tender: Tender) -> RelevanceAnswer | None:
         )
     except Exception as exc:  # noqa: BLE001 - сбой модели не должен ронять разбор пачки
         logger.warning(f"ИИ-отбор тендера {tender.external_id} не удался: {exc}")
+        tender.ai_relevance_failed_at = datetime.now(timezone.utc)
         return None
 
     _store(tender, answer)
@@ -344,6 +350,7 @@ def _store(tender: Tender, answer: RelevanceAnswer) -> None:
         confidence = int(confidence * 100)
     tender.ai_relevance_confidence = max(0, min(100, int(confidence)))
     tender.ai_relevance_checked_at = datetime.now(timezone.utc)
+    tender.ai_relevance_failed_at = None
 
 
 def check_batch(
@@ -358,16 +365,21 @@ def check_batch(
     Отбираются только прошедшие профиль ключевых слов: тратить вызовы на заведомо чужие
     закупки незачем. Порядок — свежие первыми: они и нужны в работе, а исторический архив
     можно разобрать потом.
+
+    Закупки, по которым модель недавно не ответила, — после всех остальных (17.12.2026): иначе
+    они снова открывали пачку, три сбоя подряд её останавливали, и очередь стояла неделями.
     """
 
     query = select(Tender)
     if tender_ids:
         query = query.where(Tender.id.in_(tender_ids))
     else:
+        retry_from = datetime.now(timezone.utc) - RETRY_AFTER
         query = query.where(
             Tender.ai_relevance_checked_at.is_(None),
             Tender.passed_relevance_filter.is_(True),
-        ).order_by(Tender.created_at.desc())
+            or_(Tender.ai_relevance_failed_at.is_(None), Tender.ai_relevance_failed_at < retry_from),
+        ).order_by(Tender.ai_relevance_failed_at.asc().nulls_first(), Tender.created_at.desc())
     tenders = list(db.scalars(query.limit(limit)))
 
     result = BatchResult()
@@ -396,8 +408,8 @@ def check_batch(
             # Решённые без модели не в счёт: они ничего не говорят о её доступности.
             if result.failed >= 3 and result.checked == result.by_rule + result.from_cache:
                 result.messages.append(
-                    "Модель недоступна — проверка остановлена. Проверьте настройки "
-                    "интеграции с Yandex AI Studio."
+                    "Модель недоступна — проверка остановлена. Проверьте ключ и выбранную "
+                    "модель в разделе «Модели ИИ»."
                 )
                 break
             continue

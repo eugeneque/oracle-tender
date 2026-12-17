@@ -213,6 +213,12 @@ class Tender(Base):
     ai_relevance_checked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Когда модель последний раз не смогла ответить по закупке (17.12.2026, миграция 0164). Не
+    # «проверено»: закупка остаётся в очереди, но уходит в её конец на `ai_relevance_service.RETRY_AFTER`,
+    # чтобы один и тот же отказ не останавливал пачку раз за разом (на боевом очередь стояла с 12.12).
+    ai_relevance_failed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # Ответственный именно за этот тендер — отдельно от справочника «регион →
     # ответственный» (раздел 5.6 ТЗ): по региону назначается умолчание, но по конкретной
     # закупке работу могут передать другому человеку.

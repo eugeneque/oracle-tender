@@ -329,6 +329,13 @@ def test_coerce_shape_unwraps_bare_list_and_stringified_field():
     }
     assert _coerce_shape('[{"items": [{"text": "a"}]}]', Wrapper) == {"items": [{"text": "a"}]}
     assert _coerce_shape('{"items": [{"items": [], "text": "x"}]}', Wrapper) == {"items": [{"items": [], "text": "x"}]}
+    # Объект в массиве из одного элемента (17.12.2026, Qwen 3.8: ProtocolsAnswer, RelevanceAnswer — ~500 отказов
+    # за неделю на боевом): разворачивается, если все ключи — поля схемы.
+    assert _coerce_shape('[{"summary": "s", "participate": true}]', Two) == {"summary": "s", "participate": True}
+    assert Two.model_validate(_coerce_shape('[{"summary": "s", "participate": false}]', Two)).participate is False
+    # Чужие ключи или несколько элементов — как есть: ошибку покажет валидация, а не тихая подмена.
+    assert _coerce_shape('[{"summary": "s", "other": 1}]', Two) == [{"summary": "s", "other": 1}]
+    assert _coerce_shape('[{"summary": "a"}, {"summary": "b"}]', Two) == [{"summary": "a"}, {"summary": "b"}]
 
 
 def test_spending_limit_is_not_retried_and_says_what_to_do(monkeypatch):
