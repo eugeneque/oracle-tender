@@ -80,6 +80,8 @@ import { TenderEventsJournal, newEventsDot } from "./tender-detail/TenderEventsJ
 import { TenderGuaranteesRegistry } from "./tender-detail/TenderGuaranteesRegistry";
 import { TenderOverviewTab, WinnerBlock } from "./tender-detail/TenderOverviewTab";
 import { PositionsSummary, TenderRequirementsTab } from "./tender-detail/TenderRequirementsTab";
+import { TenderUnresolvedTab } from "./tender-detail/TenderUnresolvedTab";
+import { unresolvedRequirements } from "./tender-detail/unresolved";
 import { TagChip } from "./tags/TagChip";
 import { BitrixUploadButton } from "./tender-detail/BitrixUploadButton";
 import { ShareTenderButton } from "./tender-detail/ShareTenderButton";
@@ -113,6 +115,7 @@ type TabKey =
   | "application"
   | "card"
   | "requirements"
+  | "unresolved"
   | "lots"
   | "changes"
   | "protocols"
@@ -337,6 +340,8 @@ export function TenderDetailPanel({
   // нашёл ни одного требования. `undefined` — ещё не спрашивали, `null` — не запускался.
   const [analysisJob, setAnalysisJob] = useState<BackgroundJob | null | undefined>(undefined);
   const [matrix, setMatrix] = useState<ComplianceMatrix | null>(null);
+  // Счётчик вкладки «Требования» до загрузки матрицы (раздел 228); с матрицей — по ней.
+  const [unresolvedCount, setUnresolvedCount] = useState<number | null>(null);
   const [history, setHistory] = useState<TenderHistoryEntry[] | null>(null);
 
   const [runningAction, setRunningAction] = useState<JobKindKey | null>(null);
@@ -572,6 +577,19 @@ export function TenderDetailPanel({
     setMatrix(await api.get<ComplianceMatrix>(`/tenders/${tender.id}/compliance`));
   }, [tender.id]);
 
+  const loadUnresolvedCount = useCallback(async () => {
+    try {
+      const { count } = await api.get<{ count: number }>(`/tenders/${tender.id}/requirements/unresolved-count`);
+      setUnresolvedCount(count);
+    } catch {
+      setUnresolvedCount(null);
+    }
+  }, [tender.id]);
+
+  useEffect(() => {
+    void loadUnresolvedCount();
+  }, [loadUnresolvedCount]);
+
   const loadHistory = useCallback(async () => {
     setHistory(await api.get<TenderHistoryEntry[]>(`/tenders/${tender.id}/history`));
   }, [tender.id]);
@@ -619,7 +637,7 @@ export function TenderDetailPanel({
   useEffect(() => {
     if (activeTab === "requirements" && requirements === null) void loadRequirements();
     if (activeTab === "requirements" && analysisJob === undefined) void loadAnalysisJob();
-    if (activeTab === "compliance" && matrix === null) void loadMatrix();
+    if ((activeTab === "compliance" || activeTab === "unresolved") && matrix === null) void loadMatrix();
     // Требования нужны и на вкладке «Конкуренция»: по их количеству она объясняет, почему
     // матрица пуста — «нечего сопоставлять» или «расчёт ещё не запускали».
     if (activeTab === "compliance" && requirements === null) void loadRequirements();
@@ -852,7 +870,8 @@ export function TenderDetailPanel({
         setScore(await api.get<AiProfileScore | null>(`/tenders/${tender.id}/ai-score`));
         await loadExtra();
         if (activeTab === "requirements" || activeTab === "compliance") await loadRequirements();
-        if (activeTab === "compliance") await loadMatrix();
+        if (activeTab === "compliance" || activeTab === "unresolved") await loadMatrix();
+        void loadUnresolvedCount();
       } else if (job.kind === "tender_analysis") {
         // Анализ сразу достраивает матрицу — прежняя в памяти карточки устарела.
         setMatrix(null);
@@ -861,6 +880,7 @@ export function TenderDetailPanel({
         setActiveTab("compliance");
       } else if (job.kind === "tender_evaluation") {
         await loadMatrix();
+        void loadUnresolvedCount();
         setActiveTab("compliance");
       } else if (job.kind === "ai_feedback") {
         // Пересмотр по замечанию: новое заключение и ответ модели — в ленте «Комментарии».
@@ -882,7 +902,7 @@ export function TenderDetailPanel({
       setRequirements(null);
       setMatrix(null);
       if (activeTab === "requirements" || activeTab === "compliance") await loadRequirements();
-      if (activeTab === "compliance") await loadMatrix();
+      if (activeTab === "compliance" || activeTab === "unresolved") await loadMatrix();
     };
 
     const interval = setInterval(async () => {
@@ -909,6 +929,7 @@ export function TenderDetailPanel({
     jobId,
     runningAction,
     tender.id,
+    loadUnresolvedCount,
     activeTab,
     applyTender,
     loadRequirements,
@@ -1062,9 +1083,15 @@ export function TenderDetailPanel({
     { key: "overview", label: "Основное" },
     { key: "documents", label: "Документы", badge: documents?.length },
     { key: "extra", label: "Дополнительно" },
-    // «Требования» — в «Ещё» (замечание тендерного специалиста 16.12.2026: «всё расписано в
-    // «Конкуренции»»). Сверяемые с приборами требования там и показаны, по строке на каждое;
-    // полный перечень (услуги, участник, поставка) нужен редко — для проверки разбора.
+    // «Требования» — очередь нераспознанного (созвон 17.12.2026, раздел 228): то, что разбор
+    // не определил или не отнёс к параметру, специалист разбирает здесь. Полный перечень
+    // (услуги, участник, поставка) — в «Ещё → Все требования» (16.12.2026: «всё расписано в
+    // «Конкуренции»»).
+    {
+      key: "unresolved",
+      label: "Требования",
+      badge: matrix ? unresolvedRequirements(matrix).length : unresolvedCount ?? undefined,
+    },
     { key: "compliance", label: "Конкуренция" },
     { key: "calculation", label: "Расчёт" },
     // Кто и когда работал с закупкой, версии разбора, просмотры (раздел 197) — последней.
@@ -1738,6 +1765,22 @@ export function TenderDetailPanel({
                           : documents.filter((document) => document.has_text).length,
                     }
               }
+            />
+          ))}
+
+        {activeTab === "unresolved" &&
+          (matrix === null ? (
+            <SkeletonBlocks rows={4} blockClassName="h-24" />
+          ) : (
+            <TenderUnresolvedTab
+              tenderId={tender.id}
+              matrix={matrix}
+              onMatrixChange={(next) => {
+                setMatrix(next);
+                setUnresolvedCount(unresolvedRequirements(next).length);
+              }}
+              readOnly={readOnly}
+              onShowAll={() => setActiveTab("requirements")}
             />
           ))}
 

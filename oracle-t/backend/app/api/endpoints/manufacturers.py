@@ -246,6 +246,16 @@ def get_characteristics(
     return characteristic_extraction.list_characteristics(db, product_id)
 
 
+@router.get("/catalog/meter-parameters")
+def list_meter_parameters(_user: User = Depends(get_current_user)) -> list[dict]:
+    """Перечень «Параметров для ПУ» (номер и название) — для отнесения требования к параметру
+    во вкладке «Требования» (раздел 228)."""
+
+    from app.seed.meter_parameters import METER_PARAMETERS
+
+    return [{"no": item.no, "name": item.name} for item in METER_PARAMETERS if item.no > 0]
+
+
 @router.get("/products/{product_id}/meter-parameters", response_model=list[MeterParameterOut])
 def get_meter_parameters(
     product_id: uuid.UUID,

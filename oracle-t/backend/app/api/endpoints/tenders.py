@@ -20,6 +20,7 @@ from app.models.user import User
 from app.schemas.job import BackgroundJobOut
 from app.schemas.tender import (
     ComplianceReviewCreate,
+    RequirementTriageCreate,
     CustomerInnOriginOut,
     AiFeedbackCreate,
     AiFeedbackPrecedentUpdate,
@@ -739,6 +740,53 @@ def withdraw_compliance_review(
     try:
         compliance_review_service.withdraw(db, tender, review_id, user)
     except compliance_review_service.ReviewError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    return get_compliance_matrix(db, tender)
+
+
+@router.get("/{tender_id}/requirements/unresolved-count")
+def unresolved_requirements_count(
+    tender_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+) -> dict:
+    """Счётчик вкладки «Требования» — без загрузки матрицы (раздел 228)."""
+
+    from app.services import requirement_triage_service
+
+    tender = _get_subject_or_404(db, tender_id)
+    return {"count": requirement_triage_service.unresolved_count(db, tender.id)}
+
+
+@router.post("/{tender_id}/requirements/{requirement_id}/triage", response_model=ComplianceMatrixOut)
+def triage_requirement(
+    tender_id: uuid.UUID,
+    requirement_id: uuid.UUID,
+    payload: RequirementTriageCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ComplianceMatrixOut:
+    """Решение по нераспознанному требованию (17.12.2026, раздел 228): отнести к параметру,
+    «соответствуют все» или «не о приборе». В ответе — матрица целиком: решение меняет ячейки
+    и проценты."""
+
+    from app.services import requirement_triage_service
+
+    tender = _get_subject_or_404(db, tender_id)
+    try:
+        requirement_triage_service.decide(
+            db,
+            tender,
+            requirement_id,
+            decision=payload.decision,
+            parameter_no=payload.parameter_no,
+            kind=payload.kind,
+            comment=payload.comment,
+            actor=user,
+        )
+    except (requirement_triage_service.TriageError, compliance_review_service.ReviewError) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc

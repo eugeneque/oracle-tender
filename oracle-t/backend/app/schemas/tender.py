@@ -211,6 +211,29 @@ class ComplianceReviewCreate(BaseModel):
     comment: str | None = None
 
 
+class RequirementTriageCreate(BaseModel):
+    """Решение по нераспознанному требованию (раздел 228): `parameter` / `meets_all` / `not_product`."""
+
+    decision: str
+    parameter_no: int | None = None
+    kind: str | None = None
+    comment: str | None = None
+
+
+class RequirementTriageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    requirement_id: uuid.UUID | None
+    decision: str
+    parameter_no: int | None
+    kind: str | None
+    comment: str | None
+    requirement_text: str
+    user_name: str | None = None
+    created_at: datetime
+
+
 class ComplianceEntryOut(BaseModel):
     """Ячейка матрицы соответствия. `manufacturer_name`/`brand_name` подставляются сервисом:
     матрица всегда показывается по производителям, и отдавать голые идентификаторы значило бы
@@ -285,6 +308,8 @@ class ComplianceMatrixOut(BaseModel):
     win_percentages: list[WinPercentageOut]
     # Разбивка по позициям закупки; пусто, если позиция одна или требования не привязаны.
     groups: list[ComplianceGroupOut] = Field(default_factory=list)
+    # Решения специалистов по нераспознанным требованиям (раздел 228).
+    triage: list[RequirementTriageOut] = Field(default_factory=list)
 
 
 class RelevanceUpdate(BaseModel):

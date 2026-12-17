@@ -102,7 +102,11 @@ def create(
     reason: str | None,
     comment: str | None,
     actor: User,
+    recalculate: bool = True,
 ) -> ComplianceVerdictReview:
+    """`recalculate=False` — пакет исправлений («Соответствуют все», раздел 228): процент
+    пересчитывает вызывающий, один раз на производителя, и фиксирует сам."""
+
     if kind not in {item.value for item in ReviewKind}:
         raise ReviewError("Неизвестный вид оценки")
     requirement = db.get(Requirement, requirement_id)
@@ -191,7 +195,8 @@ def create(
         entry.confidence = Decimal("1.000")
         entry.needs_human_review = False
         db.flush()
-        compliance_service.recalculate_manufacturer(db, tender, manufacturer)
+        if recalculate:
+            compliance_service.recalculate_manufacturer(db, tender, manufacturer)
 
     who = manufacturer.brand_name or manufacturer.legal_name
     log_action(
@@ -211,6 +216,9 @@ def create(
         ),
         user_id=actor.id,
     )
+    if not recalculate:
+        db.flush()
+        return review
     db.commit()
     db.refresh(review)
     return review

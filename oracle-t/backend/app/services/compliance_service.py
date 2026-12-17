@@ -2750,9 +2750,17 @@ def apply_human_reviews(
     return len(overrides)
 
 
-def recalculate_manufacturer(db: Session, tender: Tender, manufacturer: Manufacturer) -> None:
+_FIND_REFERENCE = object()
+
+
+def recalculate_manufacturer(
+    db: Session, tender: Tender, manufacturer: Manufacturer, *, reference=_FIND_REFERENCE
+) -> None:
     """Процент и итог производителя по сохранённым ячейкам — без обращения к модели: после
-    исправления или отзыва одного вердикта пересчитывать всю матрицу незачем."""
+    исправления или отзыва одного вердикта пересчитывать всю матрицу незачем.
+
+    `reference` — эталон ТЗ, найденный вызывающим (`find_reference`), когда пересчитываются
+    сразу несколько производителей: поиск эталона перебирает каталог и стоит около секунды."""
 
     requirements = [
         item
@@ -2786,10 +2794,8 @@ def recalculate_manufacturer(db: Session, tender: Tender, manufacturer: Manufact
                 confidence=float(entry.confidence or 0),
             )
         )
-    manufacturers = list(db.scalars(select(Manufacturer)))
-    reference = find_reference(
-        requirements, manufacturers, db=db, named_text=tender_named_text(db, tender)
-    )
+    if reference is _FIND_REFERENCE:
+        reference = tender_reference(db, tender, requirements)
     _calculate_percentage(
         db,
         tender,
@@ -2800,6 +2806,21 @@ def recalculate_manufacturer(db: Session, tender: Tender, manufacturer: Manufact
         if reference is not None and reference.manufacturer.id == manufacturer.id
         else None,
     )
+
+
+def tender_reference(db: Session, tender: Tender, requirements: list[Requirement] | None = None):
+    """Эталон ТЗ закупки по требованиям к товару — для пересчёта процентов без модели."""
+
+    if requirements is None:
+        requirements = [
+            item
+            for item in db.scalars(
+                select(Requirement).where(Requirement.tender_id == tender.id).order_by(Requirement.created_at)
+            )
+            if item.kind == RequirementKind.PRODUCT.value
+        ]
+    manufacturers = list(db.scalars(select(Manufacturer)))
+    return find_reference(requirements, manufacturers, db=db, named_text=tender_named_text(db, tender))
 
 
 def _labelled(requirement: Requirement, limit: int) -> str:

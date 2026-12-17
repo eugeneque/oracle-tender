@@ -929,6 +929,11 @@ def _replace_requirements(
 
     seen: set[str] = set(kept_texts)
     known_groups = set(CHARACTERISTIC_GROUPS)
+    # Решения специалистов по похожим требованиям других закупок (вкладка «Требования»,
+    # раздел 228): параметр и «не о приборе» применяются кодом к почти той же формулировке.
+    from app.services.requirement_triage_service import Learned
+
+    learned = Learned(db)
     # Одна позиция — одна подпись: фрагменты называют её по-разному («1. ВШУ с однофазным
     # ПУ», «Позиция 1»), а матрица группирует требования по подписи. Берётся первая
     # встреченная — обычно из спецификации, она в начале документации.
@@ -966,10 +971,18 @@ def _replace_requirements(
         # Неизвестный вид — «к товару»: так требование хотя бы попадёт в матрицу, а не
         # исчезнет; для закупок на поставку это к тому же почти всегда верно.
         kind = item.kind if item.kind in _KIND_VALUES else RequirementKind.PRODUCT.value
+        taught = learned.match(text_value)
+        if taught is not None and taught.decision == "not_product" and taught.kind:
+            kind = taught.kind
+            position = None
+        elif taught is not None and taught.decision == "parameter":
+            kind = RequirementKind.PRODUCT.value
         group = item.group_name.strip() if item.group_name else ""
         parameter_no = None
         if kind == RequirementKind.PRODUCT.value:
             parameter_no = item.parameter_no if item.parameter_no in PARAMETERS_BY_NO else None
+            if taught is not None and taught.parameter_no in PARAMETERS_BY_NO:
+                parameter_no = taught.parameter_no
             # Правила кода (реле, ПП 719, Astra) не должны зависеть от того, проставила ли
             # модель номер: узнаём такие параметры и по формулировке.
             if parameter_no is None:

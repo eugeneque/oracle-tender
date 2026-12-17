@@ -1179,6 +1179,28 @@ export interface ComplianceMatrix {
   win_percentages: WinPercentageRow[];
   /** Разбивка по позициям; пусто, если позиция одна. */
   groups?: ComplianceGroup[];
+  /** Решения специалистов по нераспознанным требованиям (вкладка «Требования», раздел 228). */
+  triage?: RequirementTriage[];
+}
+
+export type TriageDecision = "parameter" | "meets_all" | "not_product";
+
+export interface RequirementTriage {
+  id: string;
+  requirement_id: string | null;
+  decision: TriageDecision;
+  parameter_no: number | null;
+  kind: RequirementKind | null;
+  comment: string | null;
+  requirement_text: string;
+  user_name: string | null;
+  created_at: string;
+}
+
+/** Параметр файла «Параметры для ПУ» — для отнесения требования (раздел 228). */
+export interface MeterParameterRef {
+  no: number;
+  name: string;
 }
 
 /**

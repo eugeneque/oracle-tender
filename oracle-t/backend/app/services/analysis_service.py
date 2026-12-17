@@ -32,6 +32,7 @@ from app.schemas.tender import (
     ComplianceGroupResultOut,
     ComplianceMatrixOut,
     RequirementOut,
+    RequirementTriageOut,
     WinPercentageOut,
 )
 from app.services import compliance_review_service
@@ -133,7 +134,25 @@ def get_compliance_matrix(db: Session, tender: Tender) -> ComplianceMatrixOut:
         entries=entries,
         win_percentages=percentages,
         groups=_position_groups(db, tender, requirements, entries),
+        triage=_triage(db, tender),
     )
+
+
+def _triage(db: Session, tender: Tender) -> list[RequirementTriageOut]:
+    """Решения специалистов по требованиям этой закупки (раздел 228) — с именем автора."""
+
+    from app.models.user import User
+    from app.services import requirement_triage_service
+
+    decisions = requirement_triage_service.current_for_tender(db, tender.id)
+    users = {
+        user.id: user.full_name or user.username
+        for user in db.scalars(select(User).where(User.id.in_({d.user_id for d in decisions.values() if d.user_id})))
+    } if decisions else {}
+    return [
+        RequirementTriageOut.model_validate(item).model_copy(update={"user_name": users.get(item.user_id)})
+        for item in decisions.values()
+    ]
 
 
 def _position_groups(
