@@ -175,20 +175,28 @@ def matches_keyword(tokens: list[str], keyword: str) -> bool:
 def _fits_window(positions: list[list[int]], distance: int) -> bool:
     """Есть ли комбинация вхождений, укладывающаяся в окно из `distance` слов.
 
-    Жадный проход вместо перебора всех сочетаний: для каждого вхождения первого термина
-    берётся ближайшее подходящее вхождение остальных. На длине ключа в 2–6 слов этого
-    достаточно, а перебор рос бы произведением списков позиций.
+    Наименьшее окно, где встретился каждый термин, — скользящим окном по отсортированным
+    вхождениям (линейно, без перебора сочетаний). До 17.12.2026 был жадный проход «ближайшее
+    к вхождению первого термина», и он ошибался, когда ближайшее лежало по другую сторону от
+    остальных слов: окно выходило шире допустимого, и закупка не отбиралась, хотя подходящая
+    комбинация в названии была.
     """
 
-    for start in positions[0]:
-        chosen = [start]
-        for places in positions[1:]:
-            nearest = min(places, key=lambda place: abs(place - start), default=None)
-            if nearest is None:
-                return False
-            chosen.append(nearest)
-        if max(chosen) - min(chosen) <= distance:
-            return True
+    events = sorted((place, term) for term, places in enumerate(positions) for place in places)
+    need = len(positions)
+    counts = [0] * need
+    covered = 0
+    left = 0
+    for place, term in events:
+        counts[term] += 1
+        covered += counts[term] == 1
+        while covered == need:
+            first_place, first_term = events[left]
+            if place - first_place <= distance:
+                return True
+            counts[first_term] -= 1
+            covered -= counts[first_term] == 0
+            left += 1
     return False
 
 

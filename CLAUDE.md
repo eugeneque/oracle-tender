@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0156_heat_point_exclusions`), докстринг миграции объясняет «зачем».
+  (последняя — `0157_proximity_window_rematch`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -134,6 +134,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   по моделям типа закупки (`registry_records_service.model_records`/`suitable`, годная — действует и ≥ 113 баллов),
   «не соответствует» модели при годной записи у подходящей модели правит `compliance_service.apply_registry_records`,
   эталон ТЗ запись в реестре не подтверждает; раздел 209.
+- Отбор (17.12.2026): окно «(слова)~N» — наименьшее со всеми терминами (`relevance_service._fits_window`), повтор
+  ответа ИИ-отбора — по названию и коду ОКПД2 (`ai_relevance_service.cache_key`), общие профили по умолчанию —
+  всегда «любой» (`tender_filters`), «срок подачи с/по» — московские сутки; 232-РУ ↔ записи 32-РУ — так задумано
+  (`registry_polling._type_aliases`); раздел 210.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

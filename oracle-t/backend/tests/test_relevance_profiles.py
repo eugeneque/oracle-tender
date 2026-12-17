@@ -597,3 +597,28 @@ def test_concurrent_requests_do_not_collide(client, admin_token):
     [thread.start() for thread in threads]
     [thread.join() for thread in threads]
     assert errors == []
+
+
+def test_default_profiles_always_combine_with_any(client, admin_token):
+    """Общие профили — альтернативы: «все», оставшееся от выбора личных профилей, не должно
+    требовать совпадения со всеми общими сразу (17.12.2026) — иначе список пуст."""
+
+    response = client.get(
+        "/tenders/funnel?feed=standard&relevance_profile_default=true&relevance_profile_mode=all",
+        headers=_auth(admin_token),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["profiles_mode"] == "any"
+
+
+def test_proximity_window_finds_combination_on_either_side():
+    """«~N» — наименьшее окно со всеми словами, а не «ближайшее к первому слову» (17.12.2026):
+    ближайший к «замене» «прибор» стоит слева, а подходящая тройка — справа."""
+
+    from app.services.relevance_service import matches_keyword, tokenize
+
+    tokens = tokenize("Работы по приборам освещения: замена и поверка приборов учета")
+    assert matches_keyword(tokens, "(замен* прибор* учет*)~4")
+    assert not matches_keyword(tokens, "(замен* прибор* учет*)~2")
+    # Порядок слов по-прежнему не важен.
+    assert matches_keyword(tokenize("учета приборов замена"), "(замен* прибор* учет*)~2")

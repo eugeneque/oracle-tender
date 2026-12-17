@@ -395,7 +395,8 @@ function CategoryBody({ category, ...props }: TenderFiltersDrawerProps & { categ
           <Hint>Какие собранные закупки показывать: ключевые слова и коды ОКПД2. Можно выбрать несколько.</Hint>
           {group("Общие — действуют по умолчанию", shared, "Общих профилей нет.")}
           {group("Личные", personal, "Своих профилей пока нет — создайте в «Управлять профилями».")}
-          {props.selectedProfileIds.length > 1 && (
+          {/* Общие профили по умолчанию — альтернативы, сочетаются только «любым» (17.12.2026). */}
+          {!props.isDefaultProfileSelection && props.selectedProfileIds.length > 1 && (
             <div className="mb-3 mt-3 flex items-center gap-3">
               <span className="text-[13px] text-zinc-400">Сочетать на одной площадке:</span>
               <Segmented

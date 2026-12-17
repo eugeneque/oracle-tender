@@ -656,3 +656,40 @@ def test_poll_source_saves_in_batches(db_session, monkeypatch):
         select(Tender.title).where(Tender.source_id == source.id, Tender.external_id == "B-1")
     )
     assert title == "Тендер 1 (уточнено)"
+
+
+def test_tenders_deadline_range_uses_moscow_days(client, admin_token):
+    """Границы «срока подачи с/по» — московские сутки (17.12.2026): срок «20.12 в 01:00 МСК»
+    в UTC — 19.12, и по UTC закупка не находилась фильтром «с 20.12»."""
+
+    from zoneinfo import ZoneInfo
+
+    day = date.today() + timedelta(days=10)
+    db = SessionLocal()
+    try:
+        source = Source(
+            key=f"deadlinemsk_{uuid.uuid4().hex[:8]}", name="Тест", url="https://example.test",
+            type="etp_federal_commercial",
+        )
+        db.add(source)
+        db.commit()
+        db.refresh(source)
+        early = _make_tender(
+            db, source, external_id="MSK-1", title="Срок в час ночи",
+            deadline=datetime.combine(day, datetime.min.time(), tzinfo=ZoneInfo("Europe/Moscow")) + timedelta(hours=1),
+        )
+        early_id = str(early.id)
+    finally:
+        db.close()
+
+    def found(date_from: date, date_to: date) -> bool:
+        response = client.get(
+            "/tenders",
+            params={"deadline_from": date_from.isoformat(), "deadline_to": date_to.isoformat(), "limit": 200},
+            headers=_auth_headers(admin_token),
+        )
+        assert response.status_code == 200
+        return early_id in {t["id"] for t in response.json()["items"]}
+
+    assert found(day, day)
+    assert not found(day - timedelta(days=1), day - timedelta(days=1))

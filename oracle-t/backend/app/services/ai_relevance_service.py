@@ -260,37 +260,57 @@ def rule_answer(tender: Tender) -> RelevanceAnswer | None:
 
 
 def _title_key():
-    """Выражение SQL для того же ключа, что `normalize_title` (без замены «ё»: в названиях
-    закупок её почти не бывает, а повторы приходят с одной площадки побайтно)."""
+    """Выражение SQL для того же ключа, что `normalize_title`, — с заменой «ё» (17.12.2026):
+    без неё у названия с «ё» ключи Python и SQL расходились, и повтор снова уходил модели."""
 
-    return func.btrim(func.regexp_replace(func.lower(Tender.title), r"\s+", " ", "g"))
+    return func.btrim(
+        func.regexp_replace(func.replace(func.lower(Tender.title), "ё", "е"), r"\s+", " ", "g")
+    )
 
 
-def _cached_answers(db: Session, tenders: list[Tender]) -> dict[str, RelevanceAnswer]:
-    """Ответы, уже полученные для закупок с тем же названием.
+def cache_key(tender: Tender) -> tuple[str, str]:
+    """Ключ повтора: название и код ОКПД2 закупки.
+
+    Модель видит не только название, но и код (`_tender_text`), а правило по коду решает
+    безликие названия (`rule_answer`). До 17.12.2026 повтор искался по одному названию, и
+    «Поставка оборудования» с кодом газовых счётчиков получала прошлый ответ «да» с причиной
+    «код ОКПД2 26.51.63.130 — счётчики электроэнергии» от другой закупки — и наоборот, чужое
+    «нет» прятало закупку с нашим кодом."""
+
+    return normalize_title(tender.title), tender.okpd2_code or ""
+
+
+def _cached_answers(db: Session, tenders: list[Tender]) -> dict[tuple[str, str], RelevanceAnswer]:
+    """Ответы, уже полученные для закупок с тем же названием и кодом ОКПД2.
 
     Каждая четвёртая закупка в потоке повторяет название уже проверенной (переторжка, лоты,
     одна закупка на нескольких площадках): спрашивать модель второй раз о том же тексте —
     платить за тот же ответ.
     """
 
-    keys = {normalize_title(item.title) for item in tenders if item.title}
-    if not keys:
+    titles = {cache_key(item)[0] for item in tenders if item.title}
+    if not titles:
         return {}
     key = _title_key()
     rows = db.execute(
-        select(key, Tender.ai_relevant, Tender.ai_relevance_confidence, Tender.ai_relevance_reason)
+        select(
+            key,
+            func.coalesce(Tender.okpd2_code, ""),
+            Tender.ai_relevant,
+            Tender.ai_relevance_confidence,
+            Tender.ai_relevance_reason,
+        )
         .where(
-            key.in_(keys),
+            key.in_(titles),
             Tender.ai_relevance_checked_at.is_not(None),
             Tender.ai_relevant.is_not(None),
         )
         .order_by(Tender.ai_relevance_checked_at.desc())
     ).all()
-    cached: dict[str, RelevanceAnswer] = {}
-    for title_key, relevant, confidence, reason in rows:
+    cached: dict[tuple[str, str], RelevanceAnswer] = {}
+    for title_key, okpd2, relevant, confidence, reason in rows:
         cached.setdefault(
-            title_key,
+            (title_key, okpd2),
             RelevanceAnswer(is_relevant=relevant, confidence=confidence or 0, reason=reason or ""),
         )
     return cached
@@ -356,7 +376,7 @@ def check_batch(
     shortcuts = not tender_ids
     cached = _cached_answers(db, tenders) if shortcuts else {}
     for tender in tenders:
-        key = normalize_title(tender.title)
+        key = cache_key(tender)
         answer = rule_answer(tender) if shortcuts else None
         if answer is not None:
             _store(tender, answer)
@@ -367,7 +387,7 @@ def check_batch(
             result.from_cache += 1
         else:
             answer = check_tender(db, tender)
-            if answer is not None and key:
+            if answer is not None and key[0]:
                 cached[key] = answer
         if answer is None:
             result.failed += 1

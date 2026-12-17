@@ -206,7 +206,11 @@ def tender_filters(  # noqa: PLR0913 - фильтры раздела 5.6 ТЗ, �
             db, relevance_profile, include_defaults=relevance_profile_default
         ),
         hide_ai_rejected=hide_ai_rejected,
-        relevance_profiles_mode=relevance_profile_mode,
+        # Общие профили — альтернативы («счётчики», «поверка», «бренд»…), закупке подходит один
+        # из них. «Все» поверх них требовало совпасть со всеми девятью сразу, и список пустел
+        # (17.12.2026: режим «все», выбранный для двух личных профилей, сохранялся и после
+        # «По умолчанию»). С общими профилями режим всегда «любой».
+        relevance_profiles_mode="any" if relevance_profile_default else relevance_profile_mode,
         # Явный выбор профилей — строгий по площадкам; «общие по умолчанию» — нет.
         relevance_profiles_strict=bool(relevance_profile) and not relevance_profile_default,
         win_percentage_min=win_percentage_min,

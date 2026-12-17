@@ -258,3 +258,32 @@ def test_ai_selected_tenders_come_first_by_default(db_session, monkeypatch):
     )
 
     assert [item.id for item in found][:2] == [picked.id, plain.id]
+
+
+def test_cache_respects_okpd2_and_yo(db_session, monkeypatch):
+    """Повтор названия берёт прошлый ответ только при том же коде ОКПД2 (17.12.2026): модель и
+    правило решают безликое название по коду. «Ё» в названии повтору не мешает."""
+
+    marker = uuid.uuid4().hex[:8]
+    calls: list[str] = []
+
+    def fake(db, **kwargs):
+        calls.append(kwargs["user_text"])
+        return RelevanceAnswer(is_relevant=False, confidence=80, reason=f"Ответ {len(calls)}.")
+
+    monkeypatch.setattr(ai_relevance_service, "run_structured", fake)
+    first = _tender(db_session, f"Объект {marker}: работы по учёту")
+    first.okpd2_code = "43.21.10.110"
+    ai_relevance_service.check_batch(db_session, tender_ids=[first.id])
+    assert len(calls) == 1
+
+    same = _tender(db_session, f"Объект {marker}: работы по учёту")
+    same.okpd2_code = "43.21.10.110"
+    other_code = _tender(db_session, f"Объект {marker}: работы по учёту")
+    other_code.okpd2_code = "71.12.19.100"
+    db_session.commit()
+    ai_relevance_service.check_batch(db_session, limit=500)
+
+    mine = [text for text in calls[1:] if marker in text]
+    assert len(mine) == 1 and "71.12.19.100" in mine[0]  # другой код — снова модель
+    assert same.ai_relevance_reason == "Ответ 1."  # тот же код и «ё» — повтор

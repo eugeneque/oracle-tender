@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Callable
+from zoneinfo import ZoneInfo
 
 from loguru import logger
 from sqlalchemy import Date, String, and_, case, cast, func, or_, select, true, union_all
@@ -44,6 +45,9 @@ from app.models.tender import RelevanceStatus, Tender, TenderStatus
 from app.services import notification_service
 from app.services import ai_relevance_service, eis_card_dates, relevance_service
 from app.services.audit import log_action
+
+# Сутки фильтров по датам — московские: так их видит пользователь в карточке.
+_MSK = ZoneInfo("Europe/Moscow")
 
 _UPDATABLE_FIELDS = (
     "title",
@@ -1318,13 +1322,16 @@ def _build_conditions(filters: TenderFilters) -> list:
         conditions.append(Tender.publish_date >= filters.publish_date_from)
     if filters.publish_date_to:
         conditions.append(Tender.publish_date <= filters.publish_date_to)
+    # Границы суток — по Москве, как у «минуток» и в карточке (17.12.2026): по UTC закупка со
+    # сроком «20.12 в 01:00» (это 19.12 в UTC) не находилась фильтром «срок подачи с 20.12» и
+    # попадала в «по 19.12».
     if filters.deadline_from:
         conditions.append(
-            Tender.application_end >= datetime.combine(filters.deadline_from, time.min, tzinfo=timezone.utc)
+            Tender.application_end >= datetime.combine(filters.deadline_from, time.min, tzinfo=_MSK)
         )
     if filters.deadline_to:
         conditions.append(
-            Tender.application_end <= datetime.combine(filters.deadline_to, time.max, tzinfo=timezone.utc)
+            Tender.application_end <= datetime.combine(filters.deadline_to, time.max, tzinfo=_MSK)
         )
     if filters.price_min is not None:
         conditions.append(Tender.price >= filters.price_min)

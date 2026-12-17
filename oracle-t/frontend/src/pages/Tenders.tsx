@@ -453,7 +453,9 @@ function buildFilterParams(filters: TendersFilters): URLSearchParams {
     if (filters.relevanceProfileIds === null) params.set("relevance_profile_default", "true");
     else for (const id of filters.relevanceProfileIds) params.append("relevance_profile", id);
   }
-  const profileCount = filters.relevanceProfileIds === null ? 2 : filters.relevanceProfileIds.length;
+  // Режим сочетания — только для явного выбора: общие профили по умолчанию всегда «любой»
+  // (иначе «все», оставшееся от выбора личных профилей, требовало совпасть со всеми общими).
+  const profileCount = filters.relevanceProfileIds === null ? 0 : filters.relevanceProfileIds.length;
   if (!sharedSection && profileCount > 1)
     params.set("relevance_profile_mode", filters.relevanceProfileMode);
   if (filters.winPercentMin)
