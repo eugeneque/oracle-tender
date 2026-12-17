@@ -155,8 +155,12 @@ def _tokens(raw: str, book: codes.Codebook) -> list[tuple[codes.Group, bool]]:
         near = (i > 0 and decoded[i - 1]) or (i + 1 < len(groups) and decoded[i + 1]) or not any(decoded)
         # «Нет» в «Нет модификации» после замены похожих букв — «HET»: кода без единой латинской буквы нет
         latin = re.search(r"[A-Za-z]", (raw or "")[g.start:g.start + len(g.text)]) is not None
+        # название модели и отметка протокола («CE207», «107S», «SPDS») — не коды: разбор так и читает их, это не находка
+        # (17.12.2026, раздел 213: такие группы занимали верх отчёта миллионами поверок)
+        named = g.text in book.names or codes._model_word(g.text, book) or codes._protocol_word(g.text, book)
         suspicious = (
-            not g.codes and near and latin and _CODE_LIKE.match(g.text) is not None and _NOT_CODE.match(g.text) is None
+            not g.codes and near and latin and not named
+            and _CODE_LIKE.match(g.text) is not None and _NOT_CODE.match(g.text) is None
         )
         out.append((g, suspicious))
     return out

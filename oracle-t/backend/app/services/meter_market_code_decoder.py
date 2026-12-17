@@ -36,12 +36,15 @@ _COUNT = re.compile(r"^\d+[X×]")  # «2×RS485»
 
 # Каналы в подписи интерфейса — те же, что в таблице кодов (раздел 122).
 _CHANNELS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"RS-?485", re.I), "RS"),
-    (re.compile(r"RS-?232", re.I), "RS-232"),
+    # «EIA 485», «EIA-232» — те же интерфейсы под названием стандарта (Ленэлектро, НЕВА МТ; раздел 213)
+    (re.compile(r"RS-?485|EIA[- ]?485", re.I), "RS"),
+    (re.compile(r"RS-?232|EIA[- ]?232", re.I), "RS-232"),
     (re.compile(r"(?<![A-Za-z])CAN(?![A-Za-z])"), "CAN"),
     (re.compile(r"NB[- ]?IoT", re.I), "NB-IoT"),
     (re.compile(r"NB[- ]?Fi", re.I), "NB-Fi"),
-    (re.compile(r"GSM|GPRS|сотов\w*\s+связ", re.I), "GSM"),
+    # «сотовый 2G (GPRS) модем», «3G (UMTS)», «коммуникатор 3G» — сотовая связь, в отчёте — GSM (РОКИП, ТЕ/СЭБ;
+    # раздел 213): скобки «(GPRS)» вырезаются до поиска, и «2G» оставался без канала. 4G — LTE (ниже).
+    (re.compile(r"GSM|GPRS|UMTS|сотов\w*\s+связ|(?<![\w(])[23]G(?![\w)])", re.I), "GSM"),
     (re.compile(r"(?<![A-Za-z])LTE(?![A-Za-z])|(?<![\w(])4G(?!\w)"), "LTE"),
     (re.compile(r"LoRa", re.I), "LoRaWAN"),
     (re.compile(r"LPWAN", re.I), "LPWAN"),
@@ -49,7 +52,7 @@ _CHANNELS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"Bluetooth", re.I), "Bluetooth"),
     (re.compile(r"Wi-?Fi", re.I), "Wi-Fi"),
     (re.compile(r"Ethernet", re.I), "Ethernet"),
-    (re.compile(r"PLC", re.I), "PLC"),
+    (re.compile(r"PLC|(?<![A-Za-z])PLRF(?![A-Za-z])", re.I), "PLC"),  # «комбинированный модем PLRF» — PLC и радио
     (re.compile(r"M-?Bus|М-шин", re.I), "M-Bus"),
     (re.compile(r"(?<![A-Za-z])USB(?![A-Za-z])"), "USB"),
     # «MOD/n — универсальный интерфейс для подключения сменного модуля связи» у МИРТЕК: в отчёте «mod»
@@ -62,8 +65,13 @@ _CHANNELS: tuple[tuple[re.Pattern[str], str], ...] = (
     # «mod» латиницей в значении — так аналитик вводит код в «Расшифровке кодов» («M — mod»).
     (re.compile(r"(?<![A-Za-z])mod(?![A-Za-z])", re.I), "mod"),
 )
-_EXPLICIT_RF = re.compile(r"(?<![A-Za-z])RF(?![A-Za-z0-9])")
-_RADIO = re.compile(r"433|868|радиоинтерфейс|радиоканал|радиомодем", re.I)
+_EXPLICIT_RF = re.compile(r"(?<![A-Za-z])(?:RF|PLRF)(?![A-Za-z0-9])")
+# «модем ISM М-4.01 (430 МГц)», «(860 МГц)» у ТЕ/СЭБ/ПСЧ, «Интерфейс — радио» у Пульсара — тоже радиоканал (раздел 213)
+_RADIO = re.compile(
+    r"433|868|(?<!\d)4[23]0\s*МГц|(?<!\d)8[67]0\s*МГц|(?<![A-Za-z])ISM(?![A-Za-z])|"
+    r"радио(?:интерфейс|канал|модем|модул|связ|(?![а-яё]))",
+    re.I,
+)
 _RADIO_2400 = re.compile(r"2400\s*МГц|2,4\s*ГГц", re.I)
 # «в дополнительных функциях — …», «в протоколе обмена — …»: роль кода в другой позиции обозначения.
 _ROLE = re.compile(r"^\s*(?:в\s+)?([^—–:]{2,60}?)\s*(?:\([^)]*\))?\s*[—–]\s*(.+)$", re.I | re.S)
@@ -123,6 +131,10 @@ class Code:
     # раздел 211): роль кода задаёт позиция. В первой буквенной группе («ARTM2») — не интерфейс, в остальных
     # («PBR.L2») — интерфейс, даже рядом с кодами функций (P, B). Пусто — у значения нет роли «в начале кода».
     leading: str = ""
+    # Код-заполнитель «BX — Bluetooth (X — исполнение модема)», у которого та же буква — отдельный код («B — базовое
+    # исполнение») — НЕВА СТ4, раздел 213. Читается только в позиции модуля — после «-», как в описании типа
+    # («НЕВА СТ4 … XXX – XX»): «B1SPIO22-G3E» — базовое исполнение (RS-485) и GSM, а не Bluetooth.
+    shadowed: bool = False
 
     @property
     def interface(self) -> bool:
@@ -254,10 +266,29 @@ def _phase_of(meaning: str) -> tuple[str | None, str]:
     return None, ""
 
 
-def _pattern(code: str) -> re.Pattern[str] | None:
+# Значение объясняет заглавную X кода как заполнитель: «GX — GSM-модем (X — исполнение модема)», «GSMХ — … (Х —
+# исполнение модема)», «IOXX — … первая цифра — входы, вторая — выходы», «X1X2X3X4X5 — пять цифр после интерфейсов»
+# (17.12.2026, раздел 213). Без такого слова заглавная X — буква кода («X — улучшенный корпус» у Меркурия).
+_PLACEHOLDER_MEANING = re.compile(r"(?:^|[(;,\s])[XХ]{1,2}\s*[—–-]|цифр", re.I)
+
+
+_PLACEHOLDER_HEAD = re.compile(r"(.*?[A-ZА-Я0-9])[XХ]+")
+
+
+def _pattern(code: str, meaning: str = "") -> re.Pattern[str] | None:
     raw = code.strip()
     if not raw or raw.startswith("(нет") or raw in {"n", "n×", "nx"} or re.search(r"[а-яё]{3,}", raw):
         return None
+    # Заполнители номера заглавной X (латиница или кириллица) — только если значение так и говорит (раздел 213): у НЕВА
+    # «BCSPIO22-G3E» и «RF5PC», у РОКИП «4GR1OS00200» коды искались буквально («GX», «X1X2X3X4X5») и группа целиком не
+    # читалась — вместе с интерфейсом и исполнением.
+    if _PLACEHOLDER_MEANING.search(meaning):
+        if re.fullmatch(r"(?:[XХ]\d)+", raw):  # «X1X2X3X4X5» — пять цифр подряд
+            return re.compile(rf"\d{{{len(raw) // 2}}}")
+        if re.search(r"(?<=[A-ZА-Я0-9])[XХ]+$", raw):
+            head, run = re.match(r"(.*?)([XХ]+)$", raw).groups()
+            digits = r"\d{1,2}" if len(run) == 1 else rf"\d{{{len(run)}}}"
+            return re.compile(re.escape(normalize(head)) + digits)
     # «M(n)»: без номера — базовая модель («нет символа (n) — базовая модель корпуса» у ФОБОС), номер необязателен
     optional = re.fullmatch(r"(.*[A-Za-zА-Яа-я])\(n\)", raw)
     if optional:
@@ -266,12 +297,18 @@ def _pattern(code: str) -> re.Pattern[str] | None:
     # связи, y — конструктивная особенность» (Милур), «AxRx» (Ленэлектро): строчные x — необязательные цифры, y — буква
     # исполнения, её не читаем (иначе «H11Z» съел бы и «Z» — радиоинтерфейс). До 15.12.2026 такие коды искались буквально
     # («BX», «GXXY») и не находились ни в одном обозначении — запись аналитика молча не работала (раздел 192).
-    if re.search(r"(?<=[A-ZА-Я0-9])x+y?(?=[A-ZА-Я]|$)", raw):
-        pieces = re.split(r"(?<=[A-ZА-Я0-9])(x+)y?(?=[A-ZА-Я]|$)", raw)
+    # Кириллическая «х» — то же, что латинская x: «GSх — GSM-модем; х — номер модели», «Dх — DIN-рейка» у Ленэлектро
+    # (раздел 213; до этого «OR4GS1NB1», «D6» не читались, интерфейс и исполнение по коду терялись).
+    if re.search(r"(?<=[A-ZА-Я0-9])[xх]+y?(?=[A-ZА-Я]|$)", raw):
+        pieces = re.split(r"(?<=[A-ZА-Я0-9])([xх]+)y?(?=[A-ZА-Я]|$)", raw)
         pattern = ""
         for index, piece in enumerate(pieces):
             pattern += rf"\d{{0,{len(piece)}}}" if index % 2 else re.escape(normalize(piece))
         return re.compile(pattern)
+    # «xO — количество выходов телемеханики» (Матрица): число перед кодом необязательно
+    lead = re.fullmatch(r"[xх]([A-ZА-Я][A-Za-zА-Яа-я0-9]*)", raw)
+    if lead:
+        return re.compile(r"\d{0,2}" + re.escape(normalize(lead.group(1))))
     # n — номер: «G/n», «(n)», «Vn», «RF433/n»
     marked = re.sub(r"(?<=[/(])n(?=\)|$)|(?<=[A-ZА-Я])n$", "\x00", raw)
     parts = [re.escape(normalize(p)) for p in marked.split("\x00")]
@@ -303,6 +340,8 @@ class Codebook:
     # «XXX (последняя группа) — обозначение встроенного модуля связи … PL03, GS01» (Энергомера): код модуля
     # из справочника главнее букв позиции интерфейса (14.12.2026, раздел 190). Пусто — такой записи нет.
     module_group: str = ""
+    # «XX/XX — два модуля через «/»» (НЕВА СП111/СП311): «G3/R4» — GSM и RS-485 (раздел 213). Пусто — записи нет.
+    module_pair: str = ""
 
     def __bool__(self) -> bool:
         return bool(self.codes)
@@ -316,13 +355,19 @@ class Codebook:
         return [c for c in self.codes if not _INNER_SEPARATOR.search(c.code.strip())]
 
     @cached_property
+    def unshadowed(self) -> list[Code]:
+        """`plain` без кодов-заполнителей с той же буквой отдельным кодом (`Code.shadowed`, раздел 213)."""
+
+        return [c for c in self.plain if not c.shadowed]
+
+    @cached_property
     def unbracketed(self) -> list[Code]:
         """Коды `plain`, где номер после буквы можно написать без скобок или косой черты: «M(n)» ловит «M1»,
         «G(2)» — «G2», «G/n» — «G1». Скобки у тока «5(80)А» и «RF2400/n» не трогаем: перед ними цифра."""
 
         loose, changed = [], False
         for c in self.plain:
-            pattern = _UNSLASH.sub("/?", _UNBRACKET.sub(_unbracket, c.pattern.pattern))
+            pattern = _OPTIONAL_NUMBER.sub(r"(?:/\\d+)?", _UNSLASH.sub("/?", _UNBRACKET.sub(_unbracket, c.pattern.pattern)))
             changed = changed or pattern != c.pattern.pattern
             loose.append(replace(c, pattern=re.compile(pattern)) if pattern != c.pattern.pattern else c)
         return loose if changed else []  # нечего ослаблять — запасное чтение ничего не даст
@@ -356,6 +401,9 @@ _UNBRACKET = re.compile(r"(?<=[A-Za-zА-Яа-я])(\(\?:)?\\\((\\d\+|\d+)\\\)")
 
 # «G/\d+» или «G/2» — косая черта перед номером сразу после буквы
 _UNSLASH = re.compile(r"(?<=[A-Za-zА-Яа-я])/(?=\\d\+|\d)")
+# «F2400/\d+» в конце шаблона: номер модификации модуля поверитель часто не пишет («КАСКАД-11-…-S485-F2400-HKMOQ1V3»,
+# 96 тыс. поверок; «МИРТЕК-12-РУ-…-RF433»): «/n» необязателен (раздел 213)
+_OPTIONAL_NUMBER = re.compile(r"(?<=\d)/\\d\+$")
 
 
 def _unbracket(match: re.Match[str]) -> str:
@@ -446,6 +494,9 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
             tail = re.split(r"например", meaning, maxsplit=1, flags=re.I)[1]
             book.names = book.names | {normalize(w) for w in re.findall(r"(?<![A-Za-z0-9])[A-Za-z]{3,}(?![A-Za-z0-9])", tail)}
             continue
+        if re.fullmatch(r"[XХ]+\s*/\s*[XХ]+", code.strip()):
+            book.module_pair = f"{code.strip()} — {meaning.strip()}"
+            continue
         absent = re.match(r"^\(\s*нет\s+символ\w*\s+([A-Za-zА-Яа-я/,\s]+?)\s*\)$", code.strip(), re.I)
         if absent:
             design, _ = _design_of(meaning)
@@ -453,7 +504,7 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
             if design and letters and all(len(l) <= 3 for l in letters):
                 book.design_absence.append(DesignAbsence(letters, design, f"{code.strip()} — {meaning.strip()}"))
             continue
-        pattern = _pattern(code)
+        pattern = _pattern(code, meaning)
         if pattern is None:
             continue
         # «MOD/n … (для модификации 1 номер допускается не указывать)» — в написании просто «MOD»
@@ -481,6 +532,12 @@ def codebook(entries: Iterable[tuple[str, str]], notation: str | None = None) ->
         book.codes.append(Code(code.strip(), meaning.strip(), pattern, channels, ambiguous, pure, absence,
                                design, design_text, phase, phase_text, extra, vague, verbatim,
                                roles=roles, design_role=_role_key(design_text) if design else "", leading=leading))
+    exact = {normalize(c.code) for c in book.codes if not c.family}
+    book.codes = [
+        replace(c, shadowed=True) if c.family and _PLACEHOLDER_HEAD.fullmatch(c.code) and
+        normalize(_PLACEHOLDER_HEAD.fullmatch(c.code).group(1)) in exact else c
+        for c in book.codes
+    ]
     # длинные коды раньше: «131RAL» раньше «131», «Z1B» раньше «Z»
     book.codes.sort(key=lambda c: -len(c.pattern.pattern))
     return book
@@ -609,6 +666,8 @@ def _fix_typos(token: str) -> list[str]:
     """Те же исправления ввода поверителем, что у таблицы кодов (раздел 122)."""
 
     token = _COUNT.sub("", token)
+    # «исполнение "ХК"» (ЭМИС), «"МИРТЕК-12-РУ…» — кавычки вокруг кода не часть кода (раздел 213)
+    token = token.strip('"«»“”„')
     token = re.sub(r"^RF2400(\d)$", r"RF2400/\1", token)
     glued = re.match(r"^(RF\d{3,4}/\d+)(P\d)$", token)
     return list(glued.groups()) if glued else [token] if token else []
@@ -699,6 +758,28 @@ def _read_counted(token: str, book: Codebook) -> tuple[tuple[Code, ...], tuple[s
     return tuple(original.get(id(c), c) for c in found), tuple(original[id(c)].code for c in found if id(c) in original)
 
 
+# Буквы в скобках внутри группы: «OR(GN)S», «OR(GR4G)S» у Ротека («(X) — в скобках — сочетание модулей связи»),
+# «OR(-)S» — модуля нет (раздел 213). Скобки с цифрами («5(80)», «M(1)») сюда не входят — это ток и номера.
+_LETTER_BRACKETS = re.compile(r"\(([A-Z][A-Z0-9]*)?\)|^\)|\($")
+
+
+def _read_loose(token: str, book: Codebook) -> tuple[tuple[Code, ...], str]:
+    """Последнее запасное чтение (раздел 213): скобки с буквами внутри группы и пара модулей «XX/XX» («G3/R4» у НЕВА СП —
+    два модуля, если справочник типа так пишет). Строгое чтение и опечатки — раньше."""
+
+    if "(" in token or ")" in token:
+        bare = _LETTER_BRACKETS.sub(lambda m: m.group(1) or "", token)
+        if bare and bare != token and "(" not in bare and ")" not in bare:
+            codes = _read(bare, book.plain)
+            if codes:
+                return codes, f"«{token}» прочитано без скобок как «{bare}»"
+    if book.module_pair and token.count("/") == 1:
+        parts = [_read(part, book.plain) for part in token.split("/")]
+        if all(parts):
+            return parts[0] + parts[1], ""
+    return (), ""
+
+
 _NUMBERED = re.compile(r"(.*[A-Z])([1-9])")
 
 
@@ -752,6 +833,11 @@ def _swappable(value: str, masked: str, book: Codebook) -> list[tuple[int, int, 
     return found
 
 
+# Служебные слова написаний из букв, похожих на латинские (раздел 213): «Нет модификации» читалось кодами H + E + T, и у
+# Матрицы такое написание получало интерфейс LTE. Коды, набранные кириллицей («ОИБ», «РОИБ» у Пульсара), не трогаем.
+_SERVICE_WORDS = frozenset({"НЕТ", "ИСП", "БЕЗ", "ВСЕ"})
+
+
 def groups(raw: str | None, book: Codebook) -> list[Group]:
     """Группы написания по порядку, каждая — с найденными кодами справочника."""
 
@@ -776,7 +862,14 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
         masked = masked[:start] + " " * (end - start) + masked[end:]
     plain = book.plain
     previous: str | None = None
+    original = (raw or "").upper()
     for match in re.finditer(r"[^-\s,;.]+", masked):
+        # позиция модуля — после «-» («BSPIO22-G3E»): только там читаются и коды-заполнители `shadowed` (раздел 213)
+        plain = book.plain if match.start() > 0 and value[match.start() - 1] in "-/" else book.unshadowed
+        if original[match.start():match.end()].strip('"«»“”„') in _SERVICE_WORDS:
+            found.append(Group(match.group(0), (), match.start()))  # «Нет модификации» — слово, не коды H + E + T
+            previous = match.group(0)
+            continue
         for token in _fix_typos(match.group(0)):
             if previous == "RF" and re.fullmatch(r"\d{3,4}(/\d+)?", token):  # «RF-868/1»
                 found.pop()
@@ -801,6 +894,8 @@ def groups(raw: str | None, book: Codebook) -> list[Group]:
             counted: tuple[str, ...] = ()
             if not codes:
                 codes, counted = _read_counted(token, book)
+            if not codes:
+                codes, fixed = _read_loose(token, book)
             found.append(Group(token, codes, match.start(), fixed, counted=counted))
     found.sort(key=lambda g: g.start)
     # Одиночная буква — код, только если перед ней уже есть расшифрованная группа или сразу за ней идёт
