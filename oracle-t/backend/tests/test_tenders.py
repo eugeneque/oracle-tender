@@ -207,6 +207,54 @@ def test_tenders_hide_expired(client, admin_token):
     assert no_deadline_id in ids  # неизвестный срок — не скрываем
 
 
+def test_collecting_bids_after_deadline_is_shown_as_evaluation(client, admin_token):
+    """17.12.2026, копия боевой базы: у 43 тыс. закупок «Сбор заявок» при сроке подачи, прошедшем больше трёх
+    дней назад. Статус берётся с площадки при сборе и потом обновляется только у закупок под наблюдением.
+    После срока подачи список, фильтр, счётчики и Excel показывают «Оценку»; хранимый статус не меняется."""
+
+    db = SessionLocal()
+    try:
+        source = Source(
+            key=f"shownstatus_{uuid.uuid4().hex[:8]}", name="Тест", url="https://example.test",
+            type="etp_federal_commercial",
+        )
+        db.add(source)
+        db.commit()
+        db.refresh(source)
+        closed = _make_tender(
+            db, source, external_id="S-1", title="Приём закончился",
+            deadline=datetime.now(timezone.utc) - timedelta(days=40),
+        )
+        open_ = _make_tender(
+            db, source, external_id="S-2", title="Приём идёт",
+            deadline=datetime.now(timezone.utc) + timedelta(days=3),
+        )
+        unknown = _make_tender(db, source, external_id="S-3", title="Срок неизвестен")
+        closed_id, open_id, unknown_id = str(closed.id), str(open_.id), str(unknown.id)
+        assert closed.status == "collecting_bids" and closed.shown_status == "evaluation"
+    finally:
+        db.close()
+
+    headers = _auth_headers(admin_token)
+    params = {"source": source.key, "limit": 50}
+    items = {t["id"]: t for t in client.get("/tenders", params=params, headers=headers).json()["items"]}
+    assert items[closed_id]["status"] == "evaluation"
+    assert items[open_id]["status"] == "collecting_bids"
+    assert items[unknown_id]["status"] == "collecting_bids"  # срок неизвестен — статус площадки
+
+    collecting = client.get("/tenders", params={**params, "tender_status": "collecting_bids"}, headers=headers).json()
+    assert {t["id"] for t in collecting["items"]} == {open_id, unknown_id}
+    assert collecting["status_counts"] == {"collecting_bids": 2}
+    evaluation = client.get("/tenders", params={**params, "tender_status": "evaluation"}, headers=headers).json()
+    assert {t["id"] for t in evaluation["items"]} == {closed_id}
+
+    db = SessionLocal()
+    try:
+        assert db.get(Tender, uuid.UUID(closed_id)).status == "collecting_bids"  # хранимый — как у площадки
+    finally:
+        db.close()
+
+
 def test_hide_expired_drops_finished_tenders_without_deadline(client, admin_token):
     """Площадки массово отдают закупки без срока подачи, и почти все они уже завершены.
     Проверка одной только даты пропускала их в выдачу, и при включённой галочке в списке

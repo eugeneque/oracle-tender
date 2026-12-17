@@ -724,7 +724,7 @@ _SORTABLE_COLUMNS: dict[str, object] = {
     "price": Tender.price,
     "title": Tender.title,
     "customer_name": Tender.customer_name,
-    "status": Tender.status,
+    "status": Tender.shown_status,
     "okpd2_code": Tender.okpd2_code,
     "tender_type": Tender.tender_type,
     "relevance_status": Tender.relevance_status,
@@ -1401,7 +1401,8 @@ def _build_conditions(filters: TenderFilters) -> list:
     if filters.meter_kinds:
         conditions.append(Tender.meter_kinds.overlap(filters.meter_kinds))
     if filters.statuses:
-        conditions.append(Tender.status.in_(filters.statuses))
+        # Статус на сегодня (раздел 223): «Сбор заявок» после срока подачи — уже «Оценка».
+        conditions.append(Tender.shown_status.in_(filters.statuses))
     if filters.relevance_statuses:
         conditions.append(Tender.relevance_status.in_(filters.relevance_statuses))
     if filters.stages:
@@ -1515,7 +1516,7 @@ def count_tenders_by_status(db: Session, *, filters: TenderFilters | None = None
     называет колонку «Без статуса».
     """
 
-    query = select(Tender.status, func.count()).select_from(Tender).group_by(Tender.status)
+    query = select(Tender.shown_status, func.count()).select_from(Tender).group_by(Tender.shown_status)
     conditions = _build_conditions(filters or TenderFilters())
     if conditions:
         query = query.where(and_(*conditions))
@@ -1649,7 +1650,7 @@ def get_tender_stats(db: Session, feed: str | None = None) -> dict:
     conditions = [condition] if condition is not None else []
     total = db.scalar(select(func.count()).select_from(Tender).where(*conditions)) or 0
     rows = db.execute(
-        select(Tender.status, func.count()).where(*conditions).group_by(Tender.status)
+        select(Tender.shown_status, func.count()).where(*conditions).group_by(Tender.shown_status)
     ).all()
     by_status = {(status or "unknown"): count for status, count in rows}
     return {"total": total, "by_status": by_status}

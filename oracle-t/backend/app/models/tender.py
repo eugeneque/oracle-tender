@@ -1,6 +1,6 @@
 import enum
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
     case,
     func,
 )
@@ -294,6 +295,36 @@ class Tender(Base):
         """
 
         return STAGE_TO_RELEVANCE.get(self.stage, RelevanceStatus.NEW.value)
+
+    @hybrid_property
+    def shown_status(self) -> str | None:
+        """Статус закупки на сегодня — для списка, карточки, фильтра, счётчиков и Excel (17.12.2026, раздел 223).
+
+        Статус приходит с площадки в момент сбора и дальше обновляется только у закупок под наблюдением.
+        На копии боевой базы у 43 тыс. закупок стоял «Сбор заявок», хотя срок подачи прошёл больше трёх
+        дней назад (у 25 тыс. — больше месяца): фильтр «Сбор заявок» и табличный вид показывали давно
+        закрытые процедуры. После срока подачи заявки не принимаются, следующий этап любой процедуры —
+        рассмотрение («Оценка»). Хранимый `status` не меняется: по нему отслеживание сравнивает слепки.
+        """
+
+        if (
+            self.status == TenderStatus.COLLECTING_BIDS.value
+            and self.application_end is not None
+            and self.application_end < datetime.now(timezone.utc)
+        ):
+            return TenderStatus.EVALUATION.value
+        return self.status
+
+    @shown_status.inplace.expression
+    @classmethod
+    def _shown_status_expression(cls):
+        return case(
+            (
+                and_(cls.status == TenderStatus.COLLECTING_BIDS.value, cls.application_end < func.now()),
+                TenderStatus.EVALUATION.value,
+            ),
+            else_=cls.status,
+        )
 
     @relevance_status.inplace.expression
     @classmethod

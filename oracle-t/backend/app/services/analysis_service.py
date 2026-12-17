@@ -341,6 +341,8 @@ def attach_analysis_fields(
         # Алиас поверх `stage`: колонки в БД нет, а внешний контракт поле по-прежнему
         # отдаёт (раздел 7 ТЗ), и `__table__.columns` его уже не даст.
         data["relevance_status"] = tender.relevance_status
+        # Статус на сегодня (раздел 223) — его читает `TenderOut.status`.
+        data["shown_status"] = tender.shown_status
         analysed_id = subject_of.get(tender.id, tender.id)
         data["win_percentage"] = percentages.get(analysed_id)
         overall, verdict, decision = scores.get(analysed_id, (None, None, None))

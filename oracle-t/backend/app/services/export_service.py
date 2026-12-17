@@ -245,7 +245,7 @@ def _tender_row(
     responsible, manager = responsibles.get(organizer_code, (None, None))
 
     return [
-        STATUS_LABELS.get(tender.status or "", tender.status),
+        STATUS_LABELS.get(tender.shown_status or "", tender.shown_status),
         tender.application_start.replace(tzinfo=None) if tender.application_start else None,
         tender.application_end.replace(tzinfo=None) if tender.application_end else None,
         _days_left(tender.application_end),

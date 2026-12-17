@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, computed_field
 
 from app.schemas.job import BackgroundJobOut
 
@@ -43,7 +43,8 @@ class TenderOut(BaseModel):
     customer_inn: str | None
     organizer_name: str | None
     procurement_method: str | None
-    status: str | None
+    # Статус на сегодня (`Tender.shown_status`, раздел 223): «Сбор заявок» после срока подачи — «Оценка».
+    status: str | None = Field(validation_alias=AliasChoices("shown_status", "status"))
     price: Decimal | None
     currency: str
     application_start: datetime | None
