@@ -469,6 +469,28 @@ def test_type_alias_from_sibling_models():
     assert aliases == {si_type.id: {"МИРТЕК-12-РУ"}}
 
 
+def test_vladivostok_mirtek_types_use_registry_names_without_model_codes(db_session):
+    """На боевом «Обозначение по реестру» у МИРТЕК пустое у всех моделей (17.12.2026): МИРТЕК-232-РУ-D37
+    всё равно получает запись «МИРТЕК-32-РУ-D37-2» — по номеру ГРСИ типа 67661-17, — а чужой корпус нет."""
+
+    marker = uuid.uuid4().hex[:6]
+    manufacturer = Manufacturer(legal_name=f"ООО «МИРТЕК» {marker}", brand_name="МИРТЕК")
+    db_session.add(manufacturer)
+    db_session.flush()
+    si_type = SiType(manufacturer_id=manufacturer.id, si_code="67661-17", notation="МИРТЕК-232-РУ")
+    db_session.add(si_type)
+    db_session.flush()
+    product = Product(manufacturer_id=manufacturer.id, model_name="МИРТЕК-232-РУ-D37", si_type_id=si_type.id)
+    db_session.add(product)
+    db_session.flush()
+
+    keys = next(k for k in registry_polling._product_keys(db_session) if k.product.id == product.id)
+    row, prepared = _prepared("Счетчики электрической энергии трехфазные многофункциональные МИРТЕК-32-РУ-D37-2")
+    assert registry_polling._best_row(keys, prepared) is row
+    _, other = _prepared("Счетчики электрической энергии трехфазные многофункциональные МИРТЕК-32-РУ-SP37-2")
+    assert registry_polling._best_row(keys, other) is None
+
+
 def _family_keys(model_name: str, model_code: str, type_name: str, brand: str = "Пульсар"):
     manufacturer = Manufacturer(legal_name=f"ООО «{brand}»", brand_name=brand)
     type_patterns = [registry_polling._designation_pattern(type_name)]

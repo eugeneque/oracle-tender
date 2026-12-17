@@ -74,7 +74,9 @@ POLL_RUNNING = "running"
 # до данных только следующим опросом — замечание 20.11.2026 «с РПП пока беда» смотрело старые привязки.
 # 6 — 16.12 (автозапись, сохранённая формой без правок, снова автоматическая — `is_auto_record`;
 # марка и организация сравниваются без учёта регистра — `_fold`, НАРТИС-И100-W113).
-MATCH_RULES_VERSION = 6
+# 7 — 17.12 (МИРТЕК-212/232-РУ ищутся как 12/32-РУ по номеру ГРСИ типа, а не только по
+# «Обозначению по реестру» соседних моделей — `_REGISTRY_TYPE_ALIASES`).
+MATCH_RULES_VERSION = 7
 # После неудачного опроса (реестр не ответил) при перезапусках не долбить его снова и снова.
 _RETRY_AFTER_ERROR_HOURS = 6
 
@@ -202,6 +204,19 @@ def _split_body(designation: str | None) -> tuple[str, str] | None:
     return (match.group(1), match.group(2)) if match else None
 
 
+# Типы, исполнения которых в реестрах записаны под обозначением другого типа, — по номеру ГРСИ
+# (17.12.2026). Владивостокские МИРТЕК-212-РУ (67662-17) и МИРТЕК-232-РУ (67661-17) в ГИСП и ЗАК
+# записаны как «МИРТЕК-12-РУ-…» и «МИРТЕК-32-РУ-…» (замечание 12.11.2026; в поверках «МИРТЕК-32-РУ-…»
+# тоже лежит под 67661-17, см. `meter_market_code_decoder.MIRTEK_MODELS`). Вывод по соседним моделям
+# ниже держится на «Обозначении по реестру», а на боевом оно у МИРТЕК пустое у всех моделей
+# (диагностика 14.12 и 17.12.2026): у МИРТЕК-232-РУ-D37/SP31/W32 записей не было, хотя у
+# МИРТЕК-32-РУ-D37 — действующая на 114 баллов.
+_REGISTRY_TYPE_ALIASES: dict[str, tuple[str, ...]] = {
+    "67662-17": ("МИРТЕК-12-РУ",),
+    "67661-17": ("МИРТЕК-32-РУ",),
+}
+
+
 def _type_aliases(products: list[Product], si_types: dict[uuid.UUID, SiType]) -> dict[uuid.UUID, set[str]]:
     """Обозначение, под которым модели типа записаны в реестрах, если оно отличается от
     обозначения типа: тип ФГИС «МИРТЕК-212-РУ» (владивостокский завод), а исполнения —
@@ -211,6 +226,10 @@ def _type_aliases(products: list[Product], si_types: dict[uuid.UUID, SiType]) ->
     ПП 719, ни в ЗАК (замечание 12.11.2026)."""
 
     aliases: dict[uuid.UUID, set[str]] = {}
+    for si_type in si_types.values():
+        known = _REGISTRY_TYPE_ALIASES.get((si_type.si_code or "").strip())
+        if known:
+            aliases.setdefault(si_type.id, set()).update(known)
     for product in products:
         si_type = si_types.get(product.si_type_id) if product.si_type_id else None
         if not si_type or not si_type.notation or not product.model_code:
