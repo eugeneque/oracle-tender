@@ -316,3 +316,22 @@ def test_channels_named_by_standard_or_frequency():
     }
     for meaning, expected in cases.items():
         assert decoder._channels(meaning)[0] == expected, meaning
+
+
+def test_features_stated_yes_or_no_decide_channels():
+    """«Признак: Есть/Нет» в значении — по ответу (17.12.2026): у СЭБ-1ТМ.04.44 «внешнее питание RS-485: Нет;
+    радиомодем: Нет» давало «интерфейс: RS, RF». «RS-485: 2» — число портов, канал есть."""
+
+    def channels(code: str, meaning: str) -> tuple[str, ...]:
+        return decoder._parse_meaning(code, meaning)[0]
+
+    split = "наружная установка (Split); оптический интерфейс; реле: Есть; второй датчик тока: Есть"
+    assert channels("СЭБ-1ТМ.04.40", f"{split}; внешнее питание RS-485: Есть; радиомодем: Нет") == ("RS",)
+    assert channels("СЭБ-1ТМ.04.44", f"{split}; внешнее питание RS-485: Нет; радиомодем: Нет") == ()
+    assert channels("СЭБ-1ТМ.04.04", "внутренняя установка; оптический интерфейс; реле: Нет; внешнее питание RS-485: Нет; "
+                    "радиомодем: Есть") == ("RF",)
+    assert channels("ПСЧ-4ТМ.06.01", "Счётчик внутренней установки; ток 5(10) А; реле: нет; радиомодем: нет; RS-485: 2") == ("RS",)
+    assert channels("ТЕ3000.02", "Ток 5(10) А; класс 0,2S/0,5; интерфейс Ethernet: нет") == ()
+    # Исполнение по-прежнему читается из той же строки.
+    book = decoder.codebook([("СЭБ-1ТМ.04.44", f"{split}; внешнее питание RS-485: Нет; радиомодем: Нет")], "СЭБ-1ТМ.04")
+    assert book.codes[0].design == "split"

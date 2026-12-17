@@ -78,6 +78,12 @@ _ROLE = re.compile(r"^\s*(?:в\s+)?([^—–:]{2,60}?)\s*(?:\([^)]*\))?\s*[—�
 _INTERFACE_ROLE = re.compile(r"интерфейс|коммуникацион|модул\w*\s+связи|связ", re.I)
 _ABSENCE = re.compile(r"нет\s+символа\s+([A-Za-zА-Яа-я0-9]+)\s*[—–-]\s*([^)]*)", re.I)
 _NEGATIVE = re.compile(r"(?<!\w)без\s+\w*", re.I)
+# Признак, заданный «да/нет» после двоеточия: «внешнее питание RS-485: Нет; радиомодем: Есть» (описания типа
+# СЭБ-1ТМ.0x НЗиФ, 17.12.2026). «Нет» — канала нет, «Есть» — признак есть, значение — его название.
+_STATED = re.compile(
+    r"^(?P<subject>[^:]{2,80}?)\s*:\s*(?:(?P<yes>есть|да|имеется|присутствует)|(?P<no>нет|отсутствует|не\s+имеется))\s*\.?$",
+    re.I,
+)
 
 
 def normalize(value: str) -> str:
@@ -168,6 +174,20 @@ def _without_examples(meaning: str) -> str:
     return _EXAMPLES.sub(drop, meaning)
 
 
+def _stated_parts(parts: list[str]) -> list[str]:
+    """Части «признак: Есть/Нет» — по ответу. До 17.12.2026 из «внешнее питание RS-485: Нет; радиомодем: Нет»
+    брались названия каналов, и у СЭБ-1ТМ.04.44 стояло «интерфейс: RS, RF» при обоих «Нет»."""
+
+    kept: list[str] = []
+    for part in parts:
+        match = _STATED.match(part)
+        if match is None:
+            kept.append(part)
+        elif match.group("yes"):
+            kept.append(match.group("subject").strip())
+    return kept
+
+
 def _parse_meaning(code: str, meaning: str) -> tuple[tuple[str, ...], bool, bool, tuple[str, ...], str]:
     absence: tuple[str, ...] = ()
     for letter, tail in _ABSENCE.findall(meaning):
@@ -176,6 +196,9 @@ def _parse_meaning(code: str, meaning: str) -> tuple[tuple[str, ...], bool, bool
             absence = found
     body = _without_examples(_ABSENCE.sub("", meaning))
     parts = [p.strip() for p in body.split(";") if p.strip()]
+    if any(_STATED.match(p) for p in parts):
+        parts = _stated_parts(parts)
+        body = "; ".join(parts)
     roles = [(_ROLE.match(p), p) for p in parts]
     labelled = [(m.group(1), m.group(2)) for m, _ in roles if m and len(parts) > 1]
     if len(parts) > 1 and len(labelled) == len(parts):

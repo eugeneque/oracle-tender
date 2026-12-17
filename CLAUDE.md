@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0158_codebook_placeholders`), докстринг миграции объясняет «зачем».
+  (последняя — `0159_codebook_stated_features`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -145,6 +145,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Проверка разбора по всем производителям (17.12.2026): заполнители «GX (X — …)»/«х»/«X1X2X3X4X5» (`_PLACEHOLDER_MEANING`),
   модуль с буквой отдельного кода — только после «-» (`Code.shadowed`), запасные чтения `_read_loose` (скобки, «XX/XX»),
   каналы «EIA 485»/«2G/3G»/«ISM»/«PLRF», `_SERVICE_WORDS`; миграция 0158 пересчитывает; раздел 213.
+- «Признак: Есть/Нет» в значении «Расшифровки кодов» (17.12.2026, СЭБ-1ТМ.04 и ещё 8 типов НЗиФ/ТЕ): «Нет» — каналов нет,
+  «Есть» — название признака (`code_decoder._stated_parts`), миграция 0159 пересчитывает; раздел 214.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка
