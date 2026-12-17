@@ -3,6 +3,7 @@ from app.models.ai_usage import AiUsageRecord
 from app.models.user_action import UserAction
 from app.models.tender_view import TenderView
 from app.models.compliance_review import ComplianceVerdictReview, ReviewKind, ReviewReason
+from app.models.compliance_verdict_cache import ComplianceVerdictCache
 from app.models.ai_profile import (
     AiProfileScore,
     EvidenceType,
@@ -122,6 +123,7 @@ from app.models.upper_software import UpperSoftwareDevice, UpperSoftwareProductL
 from app.models.user import User
 
 __all__ = [
+    "ComplianceVerdictCache",
     "MeterMarketGroup",
     "MeterMarketGroupMember",
     "MeterMarketLoad",

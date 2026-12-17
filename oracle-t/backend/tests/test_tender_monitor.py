@@ -441,6 +441,43 @@ def test_new_documents_queue_full_review_and_bitrix_push(db_session, monkeypatch
     assert len(queued) == 2  # выключено настройкой
 
 
+def test_positions_relabelled_by_new_review_are_not_a_change():
+    """Раздел 225 (32616607415): повторный разбор разложил те же позиции по лотам и
+    перенумеровал — это не изменение спецификации. Другое количество — изменение."""
+
+    old = {
+        "1. Трансформатор тока (коэффициент трансформации 30/5)": "48",
+        "1. Прибор учета электрической энергии однофазный 5-80А": "52585",
+        "1. Прибор учета электрической энергии трехфазный 5-10А": "1242",
+    }
+    new = {
+        "1. Прибор учета электрической энергии однофазный 5-80А": "52585",
+        "1. Прибор учёта электрической энергии трехфазный 5-10А (лот 3)": "1242",
+        "2. Трансформатор тока (коэффициент трансформации 30/5) (лот 4)": "48",
+    }
+    assert diff_snapshots(_snap(positions=old), _snap(positions=new)) == []
+    changed = {**new, "2. Трансформатор тока (коэффициент трансформации 30/5) (лот 4)": "50"}
+    (change,) = diff_snapshots(_snap(positions=old), _snap(positions=changed))
+    assert change["event_type"] == "TECHNICAL_REQUIREMENT_CHANGED"
+
+
+def test_positions_event_does_not_queue_another_review(db_session, monkeypatch):
+    """Позиции — итог разбора: их изменение не ставит следующий разбор (петля, раздел 225)."""
+
+    tender = _tender(db_session)
+    db_session.add(BitrixDealLink(tender_id=tender.id, deal_id=1985))
+    db_session.flush()
+    queued: list[dict] = []
+    monkeypatch.setattr("app.core.jobs.enqueue", lambda db, **kw: queued.append(kw))
+    monkeypatch.setattr(monitor, "analysis_outdated_events", lambda db, t, among=None: list(among or []))
+    event = TenderEvent(
+        tender_id=tender.id, event_id=f"e-{uuid.uuid4().hex}", event_type="TECHNICAL_REQUIREMENT_CHANGED",
+        field_key="positions", title="Изменился состав или количество позиций", detected_at=datetime.now(timezone.utc),
+    )
+    monitor._schedule_reanalysis(db_session, tender, [event])
+    assert queued == []
+
+
 def test_push_after_review_sends_full_snapshot_as_deal_owner(db_session, admin_user, monkeypatch):
     tender = _tender(db_session)
     db_session.add(BitrixDealLink(tender_id=tender.id, deal_id=1984, pushed_by_id=admin_user.id))

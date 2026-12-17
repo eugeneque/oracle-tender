@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0165_currency_upper`), докстринг миграции объясняет «зачем».
+  (последняя — `0166_compliance_verdict_cache`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -169,6 +169,10 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Ответ модели в массиве из одного объекта (`[{…}]`, Qwen 3.8) разворачивается `routerai_client._coerce_shape`; закупка,
   по которой ИИ-отбор не получил ответа, уходит в конец очереди (`tenders.ai_relevance_failed_at`, `RETRY_AFTER`) —
   иначе пачка останавливалась на ней же (затор с 12.12.2026); раздел 221.
+- Расход ИИ (17.12.2026, раздел 225): память ответов матрицы по отпечатку входа (`compliance_verdict_cache`, таблица
+  `compliance_verdict_cache`, 30 дней), позиции в слепке отслеживания — по составу без номера/лота, событие позиций
+  не ставит повторный разбор; пауза разбора протоколов после неудачи (`payload["failed"]`); расход вне задач — к
+  закупке через `ai_context.about_tender`. Анализ и предложения (RAG и др.) — `oracle-t/AI_OPTIMIZATION.md`.
 - Учёт токенов ИИ — `ai_usage_service` (пишут клиенты моделей), окно контекста моделей —
   `ai_provider_service.get_model_limits`/`input_budget_chars`; см. раздел 52 ARCHITECTURE.md.
 - Центр уведомлений в шапке — `GET /activity` (`activity_service`, задания планировщика —

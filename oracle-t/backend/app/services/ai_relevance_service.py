@@ -324,14 +324,17 @@ RETRY_AFTER = timedelta(hours=6)
 def check_tender(db: Session, tender: Tender) -> RelevanceAnswer | None:
     """Спрашивает модель об одном тендере и сохраняет ответ. `None` — проверить не удалось."""
 
+    from app.services.ai_context import about_tender
+
     try:
-        answer = run_structured(
-            db,
-            system_prompt=SYSTEM_PROMPT,
-            user_text=_tender_text(tender),
-            response_model=RelevanceAnswer,
-            temperature=0.0,
-        )
+        with about_tender(tender.id):
+            answer = run_structured(
+                db,
+                system_prompt=SYSTEM_PROMPT,
+                user_text=_tender_text(tender),
+                response_model=RelevanceAnswer,
+                temperature=0.0,
+            )
     except Exception as exc:  # noqa: BLE001 - сбой модели не должен ронять разбор пачки
         logger.warning(f"ИИ-отбор тендера {tender.external_id} не удался: {exc}")
         tender.ai_relevance_failed_at = datetime.now(timezone.utc)

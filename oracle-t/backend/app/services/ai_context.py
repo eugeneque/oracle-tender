@@ -114,3 +114,30 @@ def forcing_provider(provider: str | None) -> Iterator[None]:
         yield
     finally:
         _forced_provider.reset(token)
+
+
+# --- о какой закупке обращение (17.12.2026, раздел 225) -------------------------------
+
+_tender_id: contextvars.ContextVar[uuid.UUID | None] = contextvars.ContextVar(
+    "ai_tender_id", default=None
+)
+
+
+def current_tender_id() -> uuid.UUID | None:
+    """Закупка, о которой сейчас спрашивают модель; вне `about_tender` — `None`."""
+
+    return _tender_id.get()
+
+
+@contextmanager
+def about_tender(tender_id: uuid.UUID | None) -> Iterator[None]:
+    """Учёт расхода (`ai_usage_records.tender_id`) относит обращения внутри блока к этой
+    закупке. Нужно там, где закупку не даёт фоновая задача: проверка отслеживания (разбор
+    протоколов) и ИИ-отбор по расписанию — раньше их расход в отчёте «по закупкам» был
+    ничейным (на боевом — 10 % расхода за месяц)."""
+
+    token = _tender_id.set(tender_id)
+    try:
+        yield
+    finally:
+        _tender_id.reset(token)

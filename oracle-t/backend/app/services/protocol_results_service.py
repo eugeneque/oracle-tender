@@ -32,9 +32,11 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pydantic
+from loguru import logger
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -45,6 +47,8 @@ from app.models.tender_document import DocumentClass, TenderDocument
 from app.models.tender_protocol_results import TenderProtocolResults
 from app.models.user import User
 from app.services.ai_client import fit_chars, run_structured
+from app.services.ai_context import about_tender
+from app.services.ai_provider_service import AiNotConfiguredError, AiQuotaExceededError
 from app.services.audit import log_action
 from app.services.contract_conditions_service import parse_number
 
@@ -550,13 +554,15 @@ def extract(db: Session, tender: Tender, *, actor: User | None = None) -> dict[s
         return {"protocols": 0, "participants": 0}
     reserved = len(_SYSTEM_PROMPT) + 500
     text = protocols_text(documents, fit_chars(db, DESIRED_CHARS, reserved=reserved))
-    answer = run_structured(
-        db,
-        system_prompt=_SYSTEM_PROMPT,
-        user_text=f"ЗАКУПКА: {tender.title}\nНМЦК: {tender.price or 'не указана'}\n\nПРОТОКОЛЫ:\n{text}",
-        response_model=ProtocolsAnswer,
-        temperature=0.0,
-    )
+    # Расход — к закупке и вне фоновой задачи: из мониторинга и по кнопке (раздел 225).
+    with about_tender(tender.id):
+        answer = run_structured(
+            db,
+            system_prompt=_SYSTEM_PROMPT,
+            user_text=f"ЗАКУПКА: {tender.title}\nНМЦК: {tender.price or 'не указана'}\n\nПРОТОКОЛЫ:\n{text}",
+            response_model=ProtocolsAnswer,
+            temperature=0.0,
+        )
     payload = normalize(answer, ours=our_inns(db))
     payload["documents"] = sorted(doc.source_url or str(doc.id) for doc in documents)
     record = _record(db, tender, create=True)
@@ -583,18 +589,56 @@ def extract(db: Session, tender: Tender, *, actor: User | None = None) -> dict[s
     return {"protocols": len(payload["protocols"]), "participants": len(payload["participants"])}
 
 
+# Пауза после неудачного разбора того же набора протоколов (17.12.2026, раздел 225). Без неё
+# мониторинг повторял запрос при каждой проверке закупки (раз в 30 минут): на боевом за неделю
+# 669 неудачных разборов ProtocolsAnswer по ~8 тыс. токенов — 29 % расхода на ИИ.
+FAILED_RETRY_AFTER = timedelta(hours=12)
+
+
 def refresh_if_new(db: Session, tender: Tender) -> bool:
     """Для мониторинга: разбирает протоколы, только если появился протокол, которого не было
-    при прошлом разборе (каждый разбор — запрос к модели)."""
+    при прошлом разборе (каждый разбор — запрос к модели).
+
+    Неудача запоминается в записи итогов (`payload["failed"]`: когда и какой набор файлов) —
+    прежний итог при этом не трогается. Тот же набор после неудачи спрашивается снова только
+    через `FAILED_RETRY_AFTER`; новый файл протокола — сразу. Ручной разбор (`extract`) паузу
+    не соблюдает."""
 
     documents = _protocol_documents(db, tender)
     if not documents:
         return False
     record = _record(db, tender)
-    known = set((record.payload or {}).get("documents") or []) if record else set()
-    if {doc.source_url or str(doc.id) for doc in documents} <= known:
+    payload = (record.payload or {}) if record else {}
+    current = sorted(doc.source_url or str(doc.id) for doc in documents)
+    if set(current) <= set(payload.get("documents") or []):
         return False
-    extract(db, tender)
+    failed = payload.get("failed") or {}
+    if failed.get("documents") == current:
+        try:
+            failed_at = datetime.fromisoformat(failed["at"])
+        except (KeyError, TypeError, ValueError):
+            failed_at = None
+        if failed_at is not None and datetime.now(timezone.utc) - failed_at < FAILED_RETRY_AFTER:
+            return False
+    try:
+        extract(db, tender)
+    except (AiQuotaExceededError, AiNotConfiguredError):
+        # Деньги кончились или модель выключена — это не про протоколы, пауза не нужна.
+        raise
+    except Exception:
+        # Сбой — почти всегда ответ модели, до записи в базу; без отката: прежние шаги
+        # проверки вызывающий уже зафиксировал, а в тестах откат снял бы саму закупку.
+        try:
+            record = _record(db, tender, create=True)
+            record.payload = {
+                **(record.payload or {}),
+                "failed": {"at": datetime.now(timezone.utc).isoformat(), "documents": current},
+            }
+            db.add(record)
+            db.commit()
+        except Exception as exc:  # noqa: BLE001 - пометка вторична, наверх уходит исходный сбой
+            logger.warning(f"Неудача разбора протоколов {tender.external_id} не записана: {exc}")
+        raise
     return True
 
 
@@ -603,7 +647,8 @@ def get_results(db: Session, tender: Tender) -> dict[str, Any]:
 
     record = _record(db, tender)
     empty: dict[str, Any] = {"documents": [], "protocols": [], "participants": [], "lots": [], "rounds": []}
-    return {**empty, **(record.payload if record else {})}
+    stored = {key: value for key, value in (record.payload or {}).items() if key != "failed"} if record else {}
+    return {**empty, **stored}
 
 
 def our_result(db: Session, tender: Tender) -> str | None:

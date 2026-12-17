@@ -269,6 +269,15 @@ def _routerai_model(settings: AiProviderSettings | None, provider: str) -> str:
     return (settings.deepseek_model if settings else None) or DEFAULT_DEEPSEEK_MODEL
 
 
+def model_identity(db: Session, provider: str) -> str:
+    """Провайдер с моделью — для отпечатков входа (память ответов матрицы, раздел 225):
+    смена модели у RouterAI в «Моделях ИИ» должна давать новые ответы, а не прежние из памяти."""
+
+    if provider in ROUTERAI_PROVIDERS:
+        return f"{provider}:{_routerai_model(db.get(AiProviderSettings, _SINGLETON_ID), provider)}"
+    return provider
+
+
 def get_routerai_credentials(
     db: Session, provider: str = PROVIDER_DEEPSEEK
 ) -> tuple[str, str, str]:

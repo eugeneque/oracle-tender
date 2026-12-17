@@ -288,3 +288,65 @@ def test_procedure_status_is_separate_from_result_status(db_session, client, mon
     assert fields["procedure_status"] == "FAILED" and fields["result_status"] == "PENDING"
     tender.status = "cancelled"
     assert bitrix_ai_service.build_deal_fields(db_session, tender)["procedure_status"] == "CANCELLED"
+
+
+def test_refresh_if_new_pauses_after_failure(db_session, client, monkeypatch):
+    """Неудачный разбор того же набора протоколов не повторяется при каждой проверке
+    отслеживания (раздел 225): пауза `FAILED_RETRY_AFTER`, новый протокол — сразу, прежний
+    итог не теряется, пометка о неудаче наружу не отдаётся."""
+
+    from datetime import datetime, timedelta, timezone
+
+    import pytest
+
+    tender = _tender(db_session)
+    monkeypatch.setattr(service, "run_structured", lambda *a, **k: _answer(participants=[_part()]))
+    assert service.refresh_if_new(db_session, tender) is True
+    before = service.get_results(db_session, tender)
+
+    calls = []
+
+    def broken(*a, **k):
+        calls.append(1)
+        raise ValueError("ответ модели не по схеме")
+
+    monkeypatch.setattr(service, "run_structured", broken)
+    _protocol(db_session, tender, "Протокол переторжки.pdf")
+    with pytest.raises(ValueError):
+        service.refresh_if_new(db_session, tender)
+    assert service.refresh_if_new(db_session, tender) is False  # та же неудача — без модели
+    assert len(calls) == 1
+    after = service.get_results(db_session, tender)
+    assert "failed" not in after
+    assert after["participants"] == before["participants"]
+
+    # Пауза прошла — спрашиваем снова.
+    record = service._record(db_session, tender)
+    old = (datetime.now(timezone.utc) - service.FAILED_RETRY_AFTER - timedelta(minutes=1)).isoformat()
+    record.payload = {**record.payload, "failed": {**record.payload["failed"], "at": old}}
+    db_session.flush()
+    with pytest.raises(ValueError):
+        service.refresh_if_new(db_session, tender)
+    assert len(calls) == 2
+
+    # Ещё один новый протокол — без паузы.
+    _protocol(db_session, tender, "Протокол подведения итогов (ред. 2).pdf")
+    monkeypatch.setattr(service, "run_structured", lambda *a, **k: calls.append(1) or _answer())
+    assert service.refresh_if_new(db_session, tender) is True
+    assert len(calls) == 3
+    assert "failed" not in service._record(db_session, tender).payload
+
+
+def test_protocol_usage_is_attributed_to_tender(db_session, client, monkeypatch):
+    """Расход разбора протоколов вне фоновой задачи относится к закупке (раздел 225)."""
+
+    from app.services import ai_context
+
+    tender = _tender(db_session)
+    seen = []
+    monkeypatch.setattr(
+        service, "run_structured", lambda *a, **k: seen.append(ai_context.current_tender_id()) or _answer()
+    )
+    service.extract(db_session, tender)
+    assert seen == [tender.id]
+    assert ai_context.current_tender_id() is None

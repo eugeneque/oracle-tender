@@ -37,7 +37,7 @@ from app.models.job import BackgroundJob
 from app.models.log import LogLevel
 from app.models.tender import Tender
 from app.models.user import User
-from app.services.ai_context import current_job_id, current_user_id
+from app.services.ai_context import current_job_id, current_tender_id, current_user_id
 from app.services.ai_log_service import STATUS_ACTIONS, log_ai_event
 from app.services.ai_provider_service import CHARS_PER_TOKEN, provider_label
 
@@ -231,7 +231,7 @@ def record_call(
                     user_id=current_user_id(),
                     job_id=job_id,
                     job_kind=job.kind if job else None,
-                    tender_id=job.tender_id if job else None,
+                    tender_id=current_tender_id() or (job.tender_id if job else None),
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     cached_tokens=usage.cached_tokens,

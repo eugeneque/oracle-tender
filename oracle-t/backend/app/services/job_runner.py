@@ -213,6 +213,8 @@ def _run_evaluation(
         parts.append(f"через руководство пользователя: {outcome.manual_fallback_used}")
     if outcome.prejudged:
         parts.append(f"решено кодом без модели: {outcome.prejudged}")
+    if outcome.from_memory:
+        parts.append(f"ответы модели из памяти: {outcome.from_memory}")
     parts.extend(outcome.messages)
 
     return "; ".join(parts)

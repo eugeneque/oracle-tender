@@ -31,6 +31,7 @@ import hashlib
 import re
 import time
 import uuid
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -899,7 +900,7 @@ def _card_changes(old: dict[str, Any], new: dict[str, Any], found: list[dict[str
 
     # Позиции спецификации (пп. 53, 55): состав и количество после нового разбора документации.
     old_pos, new_pos = old.get("positions"), new.get("positions")
-    if old_pos and new_pos and old_pos != new_pos:
+    if old_pos and new_pos and _positions_content(old_pos) != _positions_content(new_pos):
         diff = []
         for label in list(old_pos) + [k for k in new_pos if k not in old_pos]:
             if old_pos.get(label) != new_pos.get(label):
@@ -921,6 +922,27 @@ def _card_changes(old: dict[str, Any], new: dict[str, Any], found: list[dict[str
             data={"changes": diff[:50]}, **lot_scope,
             note=f"Позиций добавлено {added}, убрано {removed}, изменено количество у {changed} — по разбору спецификации."))
     return out
+
+
+_POSITION_LOT_RE = re.compile(r"\s*\(лот \S+\)$")
+_POSITION_NO_RE = re.compile(r"^\s*\d+(?:\.\d+)*\.\s*")
+
+
+def _positions_content(positions: dict[str, str]) -> Counter:
+    """Состав спецификации без номеров позиций и подписей лотов: наименование и количество.
+
+    Позиции — результат разбора документации моделью (`tender_positions`), и повторный разбор
+    той же документации нумерует и раскладывает их по лотам по-разному. На боевом 32616607415
+    (17.12.2026, раздел 225) одни и те же 12 позиций с теми же количествами то были «(лот 4)», то
+    без лота — и каждая проверка отслеживания давала «Изменился состав или количество позиций» в
+    Bitrix24. Событие — только когда изменилось наименование или количество."""
+
+    content: Counter = Counter()
+    for label, quantity in positions.items():
+        name = _POSITION_NO_RE.sub("", _POSITION_LOT_RE.sub("", label))
+        name = " ".join(name.lower().replace("ё", "е").split())
+        content[(name, str(quantity or "").strip())] += 1
+    return content
 
 
 def _key_of(label: str) -> str:
@@ -1387,6 +1409,10 @@ def _schedule_reanalysis(db: Session, tender: Tender, events: list[TenderEvent])
 
     if not get_settings().monitor_auto_reanalyze:
         return
+    # Позиции спецификации выдаёт сам разбор: их изменение — следствие повторного разбора, а не
+    # повод для следующего. Иначе выходила петля (раздел 225): разбор → позиции разложены
+    # по-другому → событие → снова разбор; на боевом 32616607415 — три полных разбора за час.
+    events = [e for e in events if e.field_key != "positions"]
     if not any(e.event_type in REANALYSIS_EVENTS for e in events):
         return
     try:

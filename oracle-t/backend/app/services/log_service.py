@@ -290,6 +290,10 @@ def purge_old_entries(db: Session, *, retention_days: int = RETENTION_DAYS) -> i
         db.execute(delete(Notification).where(Notification.created_at < cutoff)).rowcount or 0
     )
     removed_jobs = _purge_finished_jobs(db, cutoff)
+    # Память ответов матрицы старше срока не читается — и не хранится (раздел 225).
+    from app.services import compliance_verdict_cache
+
+    compliance_verdict_cache.purge(db)
     removed_actions = (
         db.execute(
             delete(UserAction).where(

@@ -322,6 +322,8 @@ class ComplianceOutcome:
     # модели перекрыто исправлением и сколько прецедентов из других закупок ушло в запросы.
     human_overrides: int = 0
     precedents_used: int = 0
+    # Ячейки, ответ модели по которым взят из памяти (`compliance_verdict_cache`, раздел 225).
+    from_memory: int = 0
     messages: list[str] = field(default_factory=list)
 
     def unanswered_text(self) -> str | None:
@@ -817,18 +819,25 @@ def astra_facts(manufacturer: Manufacturer) -> list[str]:
 
 
 
+def _requirement_line(requirement: Requirement, label: str | None = None) -> str:
+    """Строка требования в запросе модели — без номера. По ней же — отпечаток для памяти
+    ответов (`compliance_verdict_cache`): что модель видит, то и сравнивается."""
+
+    text = requirement.normalized_text or requirement.text
+    if lost_numbers(requirement.text, requirement.normalized_text):
+        # Сокращение потеряло часть условий — модель видит и формулировку ТЗ
+        # (22.10.2026: «не менее 100А» пропало, и D17 с 80 А «соответствовал»).
+        text = f"{text} (в ТЗ: {requirement.text[:300]})"
+    hint = parameter_hint(_parameter_of(requirement))
+    prefix = f"(позиция «{label[:80]}») " if label is not None else ""
+    return f"{prefix}{text}" + (f" {hint}" if hint else "")
+
+
 def _requirements_block(requirements: list[Requirement], labels: list[str] | None = None) -> str:
-    lines = []
-    for index, requirement in enumerate(requirements, start=1):
-        text = requirement.normalized_text or requirement.text
-        if lost_numbers(requirement.text, requirement.normalized_text):
-            # Сокращение потеряло часть условий — модель видит и формулировку ТЗ
-            # (22.10.2026: «не менее 100А» пропало, и D17 с 80 А «соответствовал»).
-            text = f"{text} (в ТЗ: {requirement.text[:300]})"
-        hint = parameter_hint(_parameter_of(requirement))
-        prefix = f"(позиция «{labels[index - 1][:80]}») " if labels else ""
-        lines.append(f"{index}. {prefix}{text}" + (f" {hint}" if hint else ""))
-    return "\n".join(lines)
+    return "\n".join(
+        f"{index}. {_requirement_line(requirement, labels[index - 1] if labels else None)}"
+        for index, requirement in enumerate(requirements, start=1)
+    )
 
 
 def evaluate_tender(
@@ -1055,6 +1064,7 @@ def _evaluate_in_parallel(
             outcome.prejudged += local_outcome.prejudged
             outcome.decided_by_rules += local_outcome.decided_by_rules
             outcome.precedents_used += local_outcome.precedents_used
+            outcome.from_memory += local_outcome.from_memory
             outcome.messages.extend(local_outcome.messages)
             finish(manufacturer, verdicts)
             done += 1
@@ -1333,10 +1343,15 @@ def _ask_plans(
     факты у модели те же, позиция подписана у каждого требования. Группа без пары — как
     раньше, с позицией в шапке запроса."""
 
+    from app.services import compliance_verdict_cache as memory
+
     buckets: dict[tuple[str, str], list[_GroupPlan]] = {}
     for plan in plans:
         if plan.asked:
             buckets.setdefault((plan.context, plan.manual_context), []).append(plan)
+    fingerprint = None
+    if buckets:
+        fingerprint = (memory.model_fingerprint(db), memory.reviews_fingerprint(db))
     for (context, manual_context), group in buckets.items():
         items = [(plan, index) for plan in group for index in plan.asked]
         labels = None
@@ -1344,11 +1359,48 @@ def _ask_plans(
         if len(group) > 1:
             labels = [plan.position or "общие требования" for plan, _ in items]
             position = None
-        answered = _ask_in_batches(
-            db, manufacturer, [plan.requirements[index - 1] for plan, index in items], context, outcome,
-            position=position, tender_id=tender_id, manual_context=manual_context, labels=labels,
+        # Память ответов (17.12.2026, раздел 225): то, о чём модель уже отвечала при том же
+        # входе, берётся из неё, — спрашиваются только остальные.
+        keys = [
+            memory.cache_key(
+                system_prompt=_SYSTEM_PROMPT,
+                model=fingerprint[0],
+                reviews=fingerprint[1],
+                manufacturer=manufacturer,
+                context=context,
+                manual_context=manual_context,
+                position=position,
+                requirement_line=_requirement_line(plan.requirements[index - 1], labels[number] if labels else None),
+            )
+            for number, (plan, index) in enumerate(items)
+        ]
+        remembered = memory.lookup(db, keys)
+        missing = [number for number, key in enumerate(keys) if key not in remembered]
+        answered_missing = (
+            _ask_in_batches(
+                db, manufacturer, [items[number][0].requirements[items[number][1] - 1] for number in missing],
+                context, outcome, position=position, tender_id=tender_id, manual_context=manual_context,
+                labels=[labels[number] for number in missing] if labels else None,
+            )
+            if missing
+            else {}
         )
-        for number, (plan, index) in enumerate(items, start=1):
+        fresh: dict[str, RequirementVerdict] = {}
+        answered: dict[int, RequirementVerdict] = {}
+        for local, number in enumerate(missing, start=1):
+            verdict = answered_missing.get(local)
+            if verdict is not None:
+                answered[number] = verdict
+                fresh[keys[number]] = verdict
+        for number, key in enumerate(keys):
+            if key in remembered:
+                try:
+                    answered[number] = RequirementVerdict(number=0, **remembered[key])
+                except pydantic.ValidationError:
+                    continue
+                outcome.from_memory += 1
+        memory.store(db, manufacturer.id, fresh)
+        for number, (plan, index) in enumerate(items):
             verdict = answered.get(number)
             if verdict is None:
                 continue
@@ -2959,7 +3011,8 @@ def _log(
         f"не спрашивалось (решает правило): {outcome.decided_by_rules}; "
         f"требуют проверки человеком: {outcome.needs_review}; "
         f"исправлено специалистами: {outcome.human_overrides}; "
-        f"прецедентов в запросах: {outcome.precedents_used}"
+        f"прецедентов в запросах: {outcome.precedents_used}; "
+        f"ответов модели из памяти: {outcome.from_memory}"
     )
     if outcome.unanswered_text():
         details = f"Внимание, {outcome.unanswered_text()}; {details}"
