@@ -147,6 +147,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   каналы «EIA 485»/«2G/3G»/«ISM»/«PLRF», `_SERVICE_WORDS`; миграция 0158 пересчитывает; раздел 213.
 - «Признак: Есть/Нет» в значении «Расшифровки кодов» (17.12.2026, СЭБ-1ТМ.04 и ещё 8 типов НЗиФ/ТЕ): «Нет» — каналов нет,
   «Есть» — название признака (`code_decoder._stated_parts`), миграция 0159 пересчитывает; раздел 214.
+- Новая версия при открытой вкладке (17.12.2026): номер сборки `__BUILD_ID__` + `version.json`, сверка в
+  `nav/updatePulse.ts` → «Вышла новая версия · Обновить»; `index.html` с `no-cache` (`install.sh nginx_index_no_cache`
+  правит действующий сайт при обновлении); раздел 215.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

@@ -966,6 +966,12 @@ server {
         try_files \$uri =404;
     }
 
+    # index.html ссылается на файлы сборки по хешам — его самого кэшировать нельзя: без заголовка браузер
+    # держит прежний по эвристике и после обновления открывает старую версию (раздел 215).
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+    }
+
     location / {
         try_files \$uri \$uri/ /index.html;
     }
@@ -1052,11 +1058,33 @@ publish_static() {
   $SUDO chmod -R a+rX "$WEB_ROOT"
 }
 
+# Сайты, поставленные до раздела 215, отдают index.html без Cache-Control. Файл целиком не переписываем (certbot),
+# а вставляем один блок перед «location / {» нашего шаблона; nginx -t не прошёл — возвращаем как было.
+nginx_index_no_cache() {
+  local site
+  for site in "/etc/nginx/sites-available/$NGINX_SITE.conf" "/etc/nginx/conf.d/$NGINX_SITE.conf"; do
+    [ -f "$site" ] || continue
+    grep -q 'location = /index.html' "$site" && return 0
+    grep -q '^    location / {$' "$site" || return 0
+    $SUDO cp "$site" "$site.before-index-cache"
+    $SUDO sed -i 's|^    location / {$|    location = /index.html {\n        add_header Cache-Control "no-cache";\n    }\n\n    location / {|' "$site"
+    if $SUDO nginx -t; then
+      $SUDO systemctl reload nginx
+      $SUDO rm -f "$site.before-index-cache"
+    else
+      $SUDO mv "$site.before-index-cache" "$site"
+      return 1
+    fi
+    return 0
+  done
+}
+
 # Обновление: новая статика и перезапуск backend. Юнит systemd и сайт nginx не
 # переписываются — в сайте может стоять HTTPS, который certbot дописал в тот же файл.
 step_services_update() {
   step "Перезапуск"
   task "новая статика интерфейса ($WEB_ROOT)" publish_static
+  soft "index.html без кэша браузера (nginx)" nginx_index_no_cache
   soft "обновление из интерфейса (oracle-t-update-web.path)" write_web_update_units
   task "перезапуск backend" $SUDO systemctl restart "$SERVICE_NAME"
   step_end

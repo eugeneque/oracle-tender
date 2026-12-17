@@ -55,7 +55,7 @@ function ProgressRing({ value, tone }: { value: number; tone: "active" | "done" 
 export function UpdateProgress() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
-  const { pulse, offline, witnessed, dismissed } = useUpdatePulse(true);
+  const { pulse, offline, witnessed, dismissed, stale } = useUpdatePulse(true);
   const active = isUpdateActive(pulse) || offline;
   const [now, setNow] = useState(() => Date.now());
 
@@ -68,8 +68,11 @@ export function UpdateProgress() {
   // Итог показываем, только если саму установку застали в этой вкладке: иначе после
   // каждого входа висело бы «обновление установлено» недельной давности.
   const finished = !active && witnessed && !dismissed && pulse !== null && pulse.state !== "idle";
-  const succeeded = finished && pulse?.state === "success";
-  const visible = active || finished;
+  // Установку не застали (вкладка была закрыта, ставили из консоли или ночью), но сборка на сервере уже другая —
+  // тот же блок «Обновить», без крестика: пока страницу не перезагрузят, правки новой версии не видны (раздел 215).
+  const outdated = !active && !finished && stale;
+  const succeeded = (finished && pulse?.state === "success") || outdated;
+  const visible = active || finished || outdated;
 
   let label: string;
   let hint: string;
@@ -80,6 +83,11 @@ export function UpdateProgress() {
     value = queued ? 0.04 : estimate(pulse?.started_at ?? null, now);
     label = queued ? "Готовим обновление" : offline ? "Sova перезапускается" : "Устанавливается обновление";
     hint = "Новая версия Sova ставится на сервер. На пару минут система может не отвечать — данные не потеряются.";
+  } else if (outdated) {
+    value = 1;
+    tone = "done";
+    label = "Вышла новая версия";
+    hint = "На сервере установлена новая версия Sova, а эта вкладка открыта на прежней. Перезагрузите страницу — данные не потеряются.";
   } else if (succeeded) {
     value = 1;
     tone = "done";

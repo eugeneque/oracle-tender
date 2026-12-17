@@ -24,9 +24,11 @@ export interface UpdatePulseSnapshot {
   witnessed: boolean;
   /** Итог показан и закрыт пользователем. */
   dismissed: boolean;
+  /** На сервере другая сборка интерфейса, чем в этой вкладке: открыта старая версия (раздел 215). */
+  stale: boolean;
 }
 
-let snapshot: UpdatePulseSnapshot = { pulse: null, offline: false, witnessed: false, dismissed: false };
+let snapshot: UpdatePulseSnapshot = { pulse: null, offline: false, witnessed: false, dismissed: false, stale: false };
 const listeners = new Set<() => void>();
 let timer: number | null = null;
 let subscribers = 0;
@@ -47,8 +49,33 @@ function schedule() {
   timer = window.setTimeout(() => void refreshUpdatePulse(), busy ? ACTIVE_POLL_MS : IDLE_POLL_MS);
 }
 
+/**
+ * Вкладка на старой сборке? (17.12.2026, раздел 215). Аналитик после обновления сервера не видел правок: вкладка была
+ * открыта с утра, а переходы внутри приложения новых файлов не загружают. `version.json` лежит рядом с index.html новой
+ * сборки; `no-store` — мимо кэша браузера. Нет файла или сети — молчим: это не повод звать перезагружаться.
+ */
+async function checkBuild(): Promise<void> {
+  if (__BUILD_ID__ === "dev" || snapshot.stale) return;
+  try {
+    const response = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!response.ok) return;
+    const { build } = (await response.json()) as { build?: unknown };
+    if (typeof build === "string" && build && build !== __BUILD_ID__) emit({ stale: true });
+  } catch {
+    /* сервер перезапускается или файла нет (сборка до раздела 215) — проверим в следующий раз */
+  }
+}
+
+// Вкладку держали в фоне, пока ставили обновление, — сверяемся сразу, как к ней вернулись, не дожидаясь опроса.
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && subscribers > 0) void checkBuild();
+  });
+}
+
 /** Перечитать сейчас — например, сразу после нажатия «Установить» на странице обновления. */
 export async function refreshUpdatePulse(): Promise<void> {
+  void checkBuild();
   try {
     const pulse = await api.get<SystemUpdatePulse>("/system/update/pulse");
     const active = isUpdateActive(pulse);
