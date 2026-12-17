@@ -362,3 +362,20 @@ def test_numbered_interface_code_without_number():
     assert iface.decode_with_codebook("Меркурий 234 ARTM2-03 PBR.G", exact, None).label == "RS, GSM"
     # буква, у которой нет кода-заполнителя, по-прежнему не читается
     assert not [g for g in decoder.groups("Меркурий 234 ARTM2-03 PBR.Z", book) if g.text == "Z" and g.codes]
+
+
+def test_seb_feature_table_matches_manual():
+    """СЭБ-1ТМ.04/.04Т — таблица 1 РЭ «Варианты исполнения» (аналитик 17.12.2026, раздел 217): у .04/.05 есть внешнее
+    питание RS-485 и нет радиомодема, у .40–.43 — наоборот. В начальном справочнике столбцы были перепутаны."""
+
+    import json
+    import pathlib
+
+    seed = json.loads((pathlib.Path(__file__).parents[1] / "alembic/versions/data/0124_code_dictionary.json").read_text("utf-8"))
+    expected = {"04": "RS", "05": "RS", "40": "RF", "41": "RF", "42": "RF", "43": "RF"}
+    for mit in ("84811-22", "82236-21"):
+        book = decoder.codebook([tuple(row) for row in seed[mit]])
+        for code in book.codes:
+            suffix = code.code.rsplit(".", 1)[-1]
+            if code.code.startswith("СЭБ") and suffix.isdigit():
+                assert code.channels == ((expected[suffix],) if suffix in expected else ()), (mit, code.code)
