@@ -455,6 +455,11 @@ def _run_manual_links_repair_job() -> None:
         repaired = product_manual_ingest.repair_wrong_manual_links(db)
         if repaired:
             logger.info(f"Ссылки на руководство не о приборе сняты у {repaired} моделей")
+        # Найденные поиском и уже прочитанные — по титулу документа (17.12.2026, модуль связи
+        # GS01 вместо руководства CE207).
+        rechecked = product_manual_ingest.recheck_read_found_manuals(db)
+        if rechecked:
+            logger.info(f"Руководства не о счётчике (по титулу) сняты у {rechecked} моделей")
     except Exception as exc:  # noqa: BLE001 - сбой не должен ронять планировщик
         db.rollback()
         logger.warning(f"Проверка ссылок на руководства после обновления не удалась: {exc}")

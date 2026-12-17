@@ -85,6 +85,7 @@ def select_products_for_context(
     named_text: str = "",
     only_wanted_kinds: bool = False,
     active_only: bool = False,
+    pp719_only: bool = True,
 ) -> list[ScoredProduct]:
     """Модели производителя, наиболее отвечающие требованиям закупки, — не более `limit`.
 
@@ -116,6 +117,8 @@ def select_products_for_context(
     products = list(db.scalars(query.order_by(Product.model_name)))
     if not products:
         return []
+    if pp719_only:
+        products = pp719_competitors(db, manufacturer, products, named_text)
 
     by_product: dict[object, list[ProductCharacteristic]] = {}
     for characteristic in db.scalars(
@@ -163,6 +166,26 @@ def select_products_for_context(
         if fitting:
             return fitting[:limit]
     return _cover_kinds(scored, limit, wanted_kinds)
+
+
+def pp719_competitors(
+    db: Session, manufacturer: Manufacturer, products: list[Product], named_text: str = ""
+) -> list[Product]:
+    """Модели, которыми производитель конкурирует в закупке (замечание Акулова 17.12.2026, раздел
+    227): исполнения с действующей записью ПП 719 и проходным баллом текущего года
+    (`registry_records_service.pp719_ok`), плюс модели, прямо названные в документации (эталон ТЗ
+    сверяется всегда). У Энергомеры в каталоге ~220 исполнений, в ГИСП — 15 корпусов: остальные
+    модели в карточке производителя только мешали — модель выбирала исполнение без записи и
+    «не проходила» по реестру. Производитель без единой такой записи (реестр к его моделям ещё не
+    сопоставлен) остаётся со всеми моделями: пробел справочника не должен убирать его из матрицы."""
+
+    from app.services.registry_records_service import pp719_compliant_ids
+
+    compliant = pp719_compliant_ids(db, [p.id for p in products])
+    if not compliant:
+        return products
+    named = {p.id for p in named_products(db, manufacturer, named_text)} if named_text else set()
+    return [p for p in products if p.id in compliant or p.id in named]
 
 
 def named_products(db: Session, manufacturer: Manufacturer, named_text: str) -> list[Product]:

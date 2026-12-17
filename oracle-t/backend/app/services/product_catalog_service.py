@@ -350,6 +350,10 @@ def list_products_out(db: Session, manufacturer_id: uuid.UUID) -> list[ProductOu
     for product_id, field_name, value in rows:
         by_product.setdefault(product_id, {})[field_name] = value
 
+    from app.services import product_family, registry_records_service
+
+    families = product_family.family_keys(products)
+    pp719 = registry_records_service.pp719_records(db, [p.id for p in products])
     result: list[ProductOut] = []
     for product in products:
         form = product_form_factor.classify(
@@ -364,6 +368,10 @@ def list_products_out(db: Session, manufacturer_id: uuid.UUID) -> list[ProductOu
         out.meter_kinds = meter_kind.product_kinds_from_values(
             product, by_product.get(product.id, {})
         )
+        out.family = families.get(product.id)
+        record = pp719.get(product.id)
+        out.pp719 = registry_records_service.pp719_ok(record)
+        out.pp719_score = record.score if record is not None else None
         result.append(out)
     return result
 

@@ -312,9 +312,12 @@ def _decode_modification(
     # (замечание 13.10.2026), МИРТЕК-12-РУ-SP17 — «80 А» вместо своих 100 А.
     if product.data_source != ProductDataSource.FGIS.value:
         return 0
+    codes = designation_codes_block(si_type.description_type_text)
     text = (
         "Структура условного обозначения типа (легенда из реестра средств измерений):\n"
         f"{si_type.allowed_modifications}\n\n"
+        + (f"Значения кодов из «Описания типа»:\n{codes}\n\n" if codes else "")
+        + 
         "Условное обозначение конкретного исполнения прибора, которое нужно расшифровать по "
         f"легенде выше: {product.registry_modification}\n"
         "Расшифруй сегменты обозначения в характеристики прибора. Записывай значение, а не код: "
@@ -339,7 +342,46 @@ def _decode_modification(
             item.value, product.registry_modification, item.field_name
         )
     ]
-    return _apply(db, product, decoded)
+    return _apply(db, product, decode_accuracy_codes(decoded, si_type.description_type_text))
+
+
+# Значения кодов стоят в тексте описания типа рядом с рисунком структуры: «Класс точности: 1 – 1 по
+# активной энергии; 7 – 1/1…; 8 – 1/2…» перед подписью «Рисунок 1 – Структура условного обозначения»
+# (CE207, 72632-18). В `allowed_modifications` — только сама структура («Y - Класс точности»), и
+# модель вместо класса записывала код: «8», «7» (замечание Акулова 17.12.2026).
+_STRUCTURE_MENTION_RE = re.compile(r"структур\w*\s+условн\w+\s+обозначени", re.IGNORECASE)
+_STRUCTURE_CAPTION_RE = re.compile(r"^\s*рисунок\s+\d+\s*[–—-]\s*структур", re.IGNORECASE)
+
+
+def designation_codes_block(description_text: str | None, *, max_lines: int = 120) -> str:
+    """Текст между упоминанием структуры обозначения и подписью её рисунка — коды и их смысл."""
+
+    lines = (description_text or "").splitlines()
+    caption = next((i for i, line in enumerate(lines) if _STRUCTURE_CAPTION_RE.match(line)), None)
+    if caption is None:
+        return ""
+    start = next((i for i, line in enumerate(lines[:caption]) if _STRUCTURE_MENTION_RE.search(line)), None)
+    if start is None or caption - start > max_lines:
+        start = max(0, caption - 60)
+    return "\n".join(line for line in lines[start:caption] if line.strip())
+
+
+def decode_accuracy_codes(items: list, description_text: str | None) -> list:
+    """Код из обозначения («8» в классе точности, «4» в напряжении) → значение по описанию типа
+    («1/2», «230 В»); код класса, которого в описании нет, не записывается
+    (`normalise_accuracy_class` его отбросит)."""
+
+    tables: dict[str, dict[str, str]] = {}
+    for item in items:
+        if item.field_name not in characteristic_values.CODED_FIELDS:
+            continue
+        table = tables.setdefault(
+            item.field_name, characteristic_values.designation_code_table(item.field_name, description_text)
+        )
+        meaning = table.get((item.value or "").strip())
+        if meaning:
+            item.value = meaning
+    return items
 
 
 def mark_description_changed(si_type: SiType, *, new_version: str | None) -> None:
@@ -349,3 +391,43 @@ def mark_description_changed(si_type: SiType, *, new_version: str | None) -> Non
     si_type.description_type_version = new_version
     si_type.description_type_text = None
     si_type.description_type_changed_at = datetime.now(timezone.utc)
+
+
+# Код обозначения вместо значения: класс точности 4–9 (классов таких нет), напряжение из одной
+# цифры (вольт таких нет).
+_CODE_AS_VALUE = {"Класс точности": r"^\s*[4-9]\s*$", "Номинальное напряжение": r"^\s*[1-9]\s*$"}
+
+
+def repair_accuracy_codes(db: Session) -> tuple[int, int]:
+    """Разово (миграция 0168): класс точности и напряжение, записанные кодом обозначения («7»,
+    «8», «4»), — в значение по описанию типа модели; без перевода — снимается. Подтверждённые
+    человеком не трогаются. Возвращает (переведено, снято)."""
+
+    fixed = dropped = 0
+    tables: dict = {}
+    for field_name, pattern in _CODE_AS_VALUE.items():
+        rows = db.execute(
+            select(ProductCharacteristic, SiType)
+            .join(Product, Product.id == ProductCharacteristic.product_id)
+            .outerjoin(SiType, SiType.id == Product.si_type_id)
+            .where(
+                ProductCharacteristic.field_name == field_name,
+                ProductCharacteristic.verified_by_user.is_(False),
+                ProductCharacteristic.value.op("~")(pattern),
+            )
+        ).all()
+        for characteristic, si_type in rows:
+            key = (field_name, si_type.id if si_type else None)
+            if key not in tables:
+                tables[key] = characteristic_values.designation_code_table(
+                    field_name, si_type.description_type_text if si_type else None
+                )
+            meaning = tables[key].get(characteristic.value.strip())
+            if meaning:
+                characteristic.value = meaning
+                fixed += 1
+            else:
+                db.delete(characteristic)
+                dropped += 1
+    db.flush()
+    return fixed, dropped

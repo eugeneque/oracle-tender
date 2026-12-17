@@ -1,12 +1,13 @@
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, require_tender_admin
 from app.db.network_gate import released_during_network
 from app.db.session import get_db
-from app.models.manufacturer import CharacteristicSource, Product, ProductCharacteristic, SiType
+from app.models.manufacturer import CharacteristicSource, Manufacturer, Product, ProductCharacteristic, SiType
 from app.models.user import User
 from app.schemas.manufacturer import (
     CatalogAutofillStatusOut,
@@ -35,6 +36,12 @@ from app.schemas.manufacturer import (
     CatalogSyncOutcomeOut,
     DescriptionIngestOutcomeOut,
     DiscoveryOutcomeOut,
+    FamilyApplyOut,
+    FamilyCharacteristicUpsert,
+    FamilyExecutionOut,
+    FamilyOverviewOut,
+    FamilyRequest,
+    FamilyValueOut,
     ModificationsOutcomeOut,
     ProductDocumentationOut,
     UnknownFieldOut,
@@ -61,6 +68,7 @@ from app.services import (
     product_sources,
     catalog_site_sync,
     product_catalog_service,
+    product_family,
     registry_modifications,
     si_type_linking,
 )
@@ -269,6 +277,68 @@ def put_characteristic(
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
+
+def _family_products(db: Session, product_ids: list[uuid.UUID]) -> list[Product]:
+    products = list(db.scalars(select(Product).where(Product.id.in_(product_ids)))) if product_ids else []
+    if not products:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Исполнения записи не найдены")
+    if len({p.manufacturer_id for p in products}) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Исполнения записи — от разных производителей"
+        )
+    return products
+
+
+@router.post("/catalog/family", response_model=FamilyOverviewOut)
+def post_family_overview(
+    payload: FamilyRequest,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Запись «серия + корпус» (раздел 227): общее для всех исполнений и таблица исполнений."""
+
+    overview = product_family.family_overview(db, _family_products(db, payload.product_ids), payload.key)
+    return FamilyOverviewOut(
+        key=overview.key,
+        executions=[
+            FamilyExecutionOut(
+                id=item.product.id,
+                model_name=item.product.model_name,
+                designation=item.designation,
+                status=item.product.status,
+                review_status=item.product.review_status,
+                pp719=item.pp719,
+                differences=item.differences,
+            )
+            for item in overview.executions
+        ],
+        common=[FamilyValueOut(**vars(v)) for v in overview.common],
+        differing=[FamilyValueOut(**vars(v)) for v in overview.differing],
+        si_codes=overview.si_codes,
+        pp719_min_score=overview.pp719_min_score,
+    )
+
+
+@router.put("/catalog/family/characteristics", response_model=FamilyApplyOut)
+def put_family_characteristic(
+    payload: FamilyCharacteristicUpsert,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_tender_admin),
+):
+    """Одно значение всем исполнениям записи — чтобы не заполнять каждое (замечание 17.12.2026)."""
+
+    products = _family_products(db, payload.product_ids)
+    if not payload.value.strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Пустое значение не записывается")
+    try:
+        applied = product_family.set_for_family(
+            db, products, group_name=payload.group_name, field_name=payload.field_name,
+            value=payload.value.strip(), actor=admin,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+    return FamilyApplyOut(applied=applied)
 
 
 @router.post("/products/{product_id}/characteristics/similar", response_model=SimilarModelsOut)

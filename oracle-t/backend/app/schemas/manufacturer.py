@@ -121,6 +121,13 @@ class ProductOut(BaseModel):
     # Типы прибора из одиннадцати (файл «Параметры для ПУ», `services/meter_kind.py`) —
     # только если фазность и включение определены; пусто — не определено.
     meter_kinds: list[str] = []
+    # Запись каталога «серия + корпус» (раздел 227): «CE207 R7», «Пульсар 1Т»; `None` — модель
+    # стоит отдельно (`product_family.family_keys`).
+    family: str | None = None
+    # Соответствует ПП 719 в текущем году: действующая запись ГИСП с проходным баллом года
+    # (`registry_records_service.pp719_ok`, замечание Акулова 17.12.2026).
+    pp719: bool = False
+    pp719_score: float | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -517,3 +524,49 @@ class CatalogRepairOut(BaseModel):
     products_affected: int
     manufacturers_to_refresh: list[str]
     examples: list[str]
+
+
+class FamilyRequest(BaseModel):
+    """Исполнения одной записи «серия + корпус» (раздел 227)."""
+
+    key: str
+    product_ids: list[uuid.UUID]
+
+
+class FamilyValueOut(BaseModel):
+    group_name: str
+    field_name: str
+    value: str
+    count: int
+
+
+class FamilyExecutionOut(BaseModel):
+    id: uuid.UUID
+    model_name: str
+    designation: str
+    status: str
+    review_status: str = "ok"
+    pp719: dict | None = None
+    differences: list[tuple[str, str]] = []
+
+
+class FamilyOverviewOut(BaseModel):
+    key: str
+    executions: list[FamilyExecutionOut]
+    common: list[FamilyValueOut]
+    differing: list[FamilyValueOut]
+    si_codes: list[str]
+    pp719_min_score: int
+
+
+class FamilyCharacteristicUpsert(BaseModel):
+    """Одно значение всем исполнениям записи (ручной ввод, как правка в карточке модели)."""
+
+    product_ids: list[uuid.UUID]
+    group_name: str
+    field_name: str
+    value: str
+
+
+class FamilyApplyOut(BaseModel):
+    applied: int

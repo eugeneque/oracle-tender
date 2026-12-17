@@ -231,8 +231,39 @@ export interface Product {
   mountings: ProductMounting[];
   /** Типы прибора из одиннадцати (файл «Параметры для ПУ»); [] — не определено. */
   meter_kinds: string[];
+  /** Запись каталога «серия + корпус» («CE207 R7», «Пульсар 1Т»), раздел 227; null — модель отдельно. */
+  family?: string | null;
+  /** Соответствует ПП 719 в текущем году (действующая запись ГИСП с проходным баллом года). */
+  pp719?: boolean;
+  pp719_score?: number | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface FamilyValue {
+  group_name: string;
+  field_name: string;
+  value: string;
+  count: number;
+}
+
+export interface FamilyExecution {
+  id: string;
+  model_name: string;
+  designation: string;
+  status: string;
+  review_status: string;
+  pp719: { record_number: string | null; score: number | null; valid_to: string | null; ok: boolean } | null;
+  differences: [string, string][];
+}
+
+export interface FamilyOverview {
+  key: string;
+  executions: FamilyExecution[];
+  common: FamilyValue[];
+  differing: FamilyValue[];
+  si_codes: string[];
+  pp719_min_score: number;
 }
 
 export type CharacteristicSource =

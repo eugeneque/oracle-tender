@@ -42,6 +42,7 @@ from app.models.manufacturer import (
 )
 from app.models.user import User
 from app.services.ai_client import AiQuotaExceededError
+from app.services import manual_documents
 from app.services.audit import log_action
 from app.services.document_extraction import extract_text, sniff_extension
 
@@ -225,6 +226,15 @@ def ingest_manuals(
             if not text:
                 outcome.failed += 1
                 outcome.failure_reason = reason
+                continue
+            problem = manual_documents.title_page_problem(text)
+            if problem:
+                # Не руководство на прибор (модуль связи, программа) — ссылка снимается вместе с
+                # прочитанным из неё, обход и поиск дальше найдут настоящее (17.12.2026).
+                _unlink_manual(db, product, url, problem)
+                db.commit()
+                outcome.failed += 1
+                outcome.failure_reason = problem
                 continue
 
             outcome.processed += 1
@@ -488,7 +498,7 @@ def repair_wrong_manual_links(db: Session) -> int:
 
     from app.adapters.manufacturer_catalog import PROFILES
     from app.models.catalog_queue import CatalogQueueReason
-    from app.services import catalog_queue_service, catalog_site_sync, manual_documents
+    from app.services import catalog_queue_service, catalog_site_sync
 
     group_name, field_name = MANUAL_FIELD
     links = db.scalars(
@@ -530,6 +540,73 @@ def repair_wrong_manual_links(db: Session) -> int:
         if key:
             catalog_queue_service.enqueue(db, adapter_key=key, reason=CatalogQueueReason.MANUAL, run_now=False)
     return len(wrong)
+
+
+def _unlink_manual(db: Session, product: Product, url: str, why: str) -> bool:
+    """Снимает ссылку на руководство `url` у модели (если её не вносил и не подтверждал человек)
+    вместе с прочитанными из неё значениями. `False` — ссылку человек оставил, она не трогается."""
+
+    group_name, field_name = MANUAL_FIELD
+    link = db.scalar(
+        select(ProductCharacteristic).where(
+            ProductCharacteristic.product_id == product.id,
+            ProductCharacteristic.group_name == group_name,
+            ProductCharacteristic.field_name == field_name,
+        )
+    )
+    if link is not None and (link.verified_by_user or link.source == CharacteristicSource.MANUAL_ENTRY.value):
+        return False
+    if link is not None and link.value == url:
+        db.delete(link)
+    if product.manual_read_url == url or product.manual_read_url is None:
+        _drop_manual_values(db, product)
+        product.manual_read_url = None
+    log_action(
+        db,
+        component=COMPONENT,
+        action=f"repair_manual_link:{product.id}",
+        result="success",
+        level=LogLevel.INFO,
+        details=f"{product.model_name}: ссылка на руководство ({url}) снята — {why}",
+    )
+    db.flush()
+    return True
+
+
+def recheck_read_found_manuals(db: Session) -> int:
+    """Разово после обновления (17.12.2026): руководства, найденные поиском в интернете и уже
+    прочитанные, скачиваются заново и проверяются по титулу (`manual_documents.title_page_problem`).
+    Ссылки сайта производителя не перепроверяются — их подпись проверена при обходе. Возвращает
+    число снятых ссылок."""
+
+    group_name, field_name = MANUAL_FIELD
+    rows = db.execute(
+        select(ProductCharacteristic, Product)
+        .join(Product, Product.id == ProductCharacteristic.product_id)
+        .where(
+            ProductCharacteristic.group_name == group_name,
+            ProductCharacteristic.field_name == field_name,
+            ProductCharacteristic.source == CharacteristicSource.WEB_SEARCH.value,
+            ProductCharacteristic.verified_by_user.is_(False),
+            Product.manual_read_url == ProductCharacteristic.value,
+        )
+    ).all()
+    targets = [(product.id, link.value) for link, product in rows]
+    db.commit()  # сеть — без открытой транзакции (раздел 200)
+    removed = 0
+    texts: dict[str, str | None] = {}
+    with httpx.Client(
+        headers={"User-Agent": DEFAULT_USER_AGENT}, timeout=REQUEST_TIMEOUT_SECONDS, follow_redirects=True
+    ) as client:
+        for product_id, url in targets:
+            if url not in texts:
+                texts[url] = _download_text(client, url)[0]
+            problem = manual_documents.title_page_problem(texts[url])
+            product = db.get(Product, product_id)
+            if problem and product is not None and _unlink_manual(db, product, url, problem):
+                removed += 1
+            db.commit()
+    return removed
 
 
 def manual_values_count(db: Session, product: Product) -> int:

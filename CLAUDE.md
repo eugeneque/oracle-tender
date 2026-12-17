@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0167_drop_platform_test_notices`), докстринг миграции объясняет «зачем».
+  (последняя — `0168_akulov_registry_accuracy`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -159,6 +159,11 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Новая версия при открытой вкладке (17.12.2026): номер сборки `__BUILD_ID__` + `version.json`, сверка в
   `nav/updatePulse.ts` → «Вышла новая версия · Обновить»; `index.html` с `no-cache` (`install.sh nginx_index_no_cache`
   правит действующий сайт при обновлении); раздел 215.
+- Замечания Акулова 17.12.2026: запись ГИСП — своего корпуса Энергомеры и своей организации (`registry_polling` v8:
+  `_corpus_ok`, `_match_specificity`), тип СИ по виду букв (`si_type_linking._prefer_visual`), коды класса точности/
+  напряжения из описания типа (`characteristic_values.designation_code_table`), титул руководства
+  (`manual_documents.title_page_problem`), запись «серия + корпус» (`product_family`, `FamilyDrawer.tsx`), фильтр и
+  конкуренты по ПП 719 (`registry_records_service.pp719_ok`, `product_relevance.pp719_competitors`); миграция 0168; раздел 227.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

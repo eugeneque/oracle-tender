@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { ChevronRight, Info } from "lucide-react";
+import { Info, Layers } from "lucide-react";
 
 import type { Product, ProductMounting, SiType } from "../../api/types";
 import { distinctDisplayNames } from "../../utils/format";
@@ -79,35 +79,22 @@ function columnsOf(p: Product): ColumnKey[] {
 // Корпус Энергомеры в обозначении: «CE207 R7.849.2.OA…» → «CE207 R7», «CE208 C4.846…» → «CE208 C4»,
 // «CE101 R5.1 145» → «CE101 R5.1» (R5.1 — свой корпус). Латинская и кириллическая «CE/СЕ».
 const CORPUS_RE = /((?:C|С)(?:E|Е)\s?\d{3}[MМ]?)[\s-]+([A-ZА-Я]{1,2}\d{1,2}(?:\.\d(?!\d))?)(?=[.\s]|$)/i;
-// Меньше трёх исполнений прятать под плашку незачем: пара читается и так.
+// Запасной ключ (без `family` с сервера): меньше трёх исполнений под плашку не прятать.
 const MIN_GROUP = 3;
 
 // Группа плашки (замечание тендерного специалиста 16.12.2026): у Энергомеры и Пульсара в
 // ячейке десятки исполнений одной модели — «CE207 R7…» ×7, «Пульсар 1Т …» ×50, — длинные
 // названия мешали найти нужный корпус. Группа — корпус Энергомеры или общая модель
 // (`model_code`), внутри — исполнения с интерфейсами.
+//
+// С 17.12.2026 (замечание Акулова, раздел 227) ключ записи считает сервер (`Product.family`), плашка
+// открывает запись «серия + корпус» (`FamilyDrawer`), а не раскрывает список исполнений в ячейке.
 function groupKeyOf(p: Product, sharedCodes: Set<string>): string | null {
+  if (p.family) return p.family;
   const corpus = CORPUS_RE.exec(p.model_code ?? "") ?? CORPUS_RE.exec(p.model_name);
   if (corpus) return `${corpus[1].toUpperCase().replace(/\s+/g, "")} ${corpus[2].toUpperCase()}`;
   const code = p.model_code?.trim();
   return code && sharedCodes.has(code) ? code : null;
-}
-
-// Название исполнения внутри группы — без повторения ключа: «.849.2.OA.QUVLF SPDs» под «CE207 R7».
-function childLabel(label: string, key: string): string {
-  const flat = (text: string) => text.toUpperCase().replace(/[СC]/g, "C").replace(/[ЕE]/g, "E").replace(/\s+/g, "");
-  const head = flat(key);
-  let taken = 0;
-  let consumed = 0;
-  while (consumed < label.length && taken < head.length) {
-    const ch = flat(label[consumed]);
-    if (ch && ch !== head[taken]) return label;
-    taken += ch.length;
-    consumed += 1;
-  }
-  if (taken < head.length) return label;
-  const rest = label.slice(consumed).replace(/^[\s.,-]+/, "");
-  return rest || label;
 }
 
 type CellEntry = { kind: "one"; product: Product } | { kind: "group"; key: string; products: Product[] };
@@ -116,15 +103,19 @@ export function ProductMatrix({
   products,
   siTypes,
   selectedProductId,
+  selectedFamily = null,
   onSelect,
+  onSelectFamily,
 }: {
   products: Product[];
   siTypes: SiType[];
   selectedProductId: string | null;
+  selectedFamily?: string | null;
   onSelect: (productId: string) => void;
+  /** Запись «серия + корпус»: ключ и все её исполнения в выдаче (не только из этой ячейки). */
+  onSelectFamily: (key: string, products: Product[]) => void;
 }) {
   const siCodeById = useMemo(() => new Map(siTypes.map((s) => [s.id, s.si_code])), [siTypes]);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const labels = useMemo(() => distinctDisplayNames(products.map((p) => p.model_name)), [products]);
   const labelOf = (p: Product) => labels.get(p.model_name) ?? p.model_name;
   const byName = (a: Product, b: Product) => labelOf(a).localeCompare(labelOf(b), "ru");
@@ -216,6 +207,7 @@ export function ProductMatrix({
             <span className="block font-mono text-[10px] text-zinc-500">
               {siCode ?? "без кода СИ"}
               {familyIds.has(p.id) && <span className="font-sans"> · вся серия</span>}
+              {p.pp719 && <span className="font-sans text-emerald-400/80"> · ПП 719</span>}
             </span>
           </span>
           {needsReview && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" aria-label="нужно проверить" />}
@@ -233,77 +225,81 @@ export function ProductMatrix({
       else entries.push({ kind: "one", product: p });
     }
     for (const [key, members] of groups) {
-      if (members.length >= MIN_GROUP) entries.push({ kind: "group", key, products: members });
+      if (members.length >= (members[0].family ? 2 : MIN_GROUP)) entries.push({ kind: "group", key, products: members });
       else members.forEach((product) => entries.push({ kind: "one", product }));
     }
     const nameOf = (e: CellEntry) => (e.kind === "one" ? labelOf(e.product) : e.key);
     return entries.sort((a, b) => nameOf(a).localeCompare(nameOf(b), "ru"));
   };
 
-  const toggle = (key: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  // Все исполнения записи в выдаче: «CE207 R7» стоит и в «DIN-рейке», и в «Щите», а среди снятых —
+  // свои; запись показывает их вместе.
+  const familyMembers = useMemo(() => {
+    const byKey = new Map<string, Product[]>();
+    for (const p of products) {
+      const key = groupKeyOf(p, sharedCodes);
+      if (key) (byKey.get(key) ?? byKey.set(key, []).get(key)!).push(p);
+    }
+    return byKey;
+  }, [products, sharedCodes]);
 
-  // `cell` — группа раскрывается в своей ячейке: «CE207 R7» стоит и в «DIN-рейке», и в «Щите».
-  const renderGroup = (cell: string, key: string, members: Product[]) => {
-    const id = `${cell}|${key}`;
-    // Группа выбранной модели раскрыта всегда: по ссылке «?p=…» карточка открыта, и её плашка видна.
-    const open = expanded.has(id) || members.some((p) => p.id === selectedProductId);
-    const codes = [...new Set(members.map((p) => (p.si_type_id ? siCodeById.get(p.si_type_id) : null)).filter(Boolean))];
+  const renderGroup = (key: string, members: Product[]) => {
+    const all = familyMembers.get(key) ?? members;
+    const codes = [...new Set(all.map((p) => (p.si_type_id ? siCodeById.get(p.si_type_id) : null)).filter(Boolean))];
+    const compliant = all.filter((p) => p.pp719).length;
+    const selected = selectedFamily === key || all.some((p) => p.id === selectedProductId);
     return (
-      <div key={`group:${key}`} className="flex flex-col gap-1">
-        <button
-          onClick={() => toggle(id)}
-          aria-expanded={open}
-          className="flex w-full items-center gap-2 rounded-lg border border-white/[0.08] px-2.5 py-1.5 text-left text-xs transition-colors hover:border-white/15 hover:bg-white/[0.04]"
-        >
-          <ChevronRight size={13} className={`shrink-0 text-zinc-500 transition-transform ${open ? "rotate-90" : ""}`} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-zinc-200">
-              {key} <span className="text-zinc-500">· {members.length} исп.</span>
-            </span>
-            <span className="block truncate font-mono text-[10px] text-zinc-500">
-              {codes.length ? codes.join(", ") : "без кода СИ"}
-            </span>
+      <button
+        key={`group:${key}`}
+        onClick={() => onSelectFamily(key, all)}
+        className={`flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${
+          selected ? "border-indigo-500/40 bg-indigo-500/10" : "border-white/[0.08] hover:border-white/15 hover:bg-white/[0.04]"
+        }`}
+        title={`Запись ${key}: ${all.length} исп. — общее и отличия исполнений`}
+      >
+        <Layers size={13} className="shrink-0 text-zinc-500" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-zinc-200">
+            {key} <span className="text-zinc-500">· {all.length} исп.</span>
           </span>
-          {members.some((p) => p.review_status === "needs_review") && (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" aria-label="нужно проверить" />
-          )}
-        </button>
-        {open && (
-          <div className="ml-2 flex flex-col gap-1 border-l border-white/[0.08] pl-2">
-            {members.map((p) => renderChip(p, childLabel(labelOf(p), key), true))}
-          </div>
+          <span className="block truncate font-mono text-[10px] text-zinc-500">
+            {codes.length ? codes.join(", ") : "без кода СИ"}
+            {compliant > 0 && (
+              <span className="font-sans text-emerald-400/80">
+                {" "}
+                · ПП 719: {compliant}/{all.length}
+              </span>
+            )}
+          </span>
+        </span>
+        {all.some((p) => p.review_status === "needs_review") && (
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400" aria-label="нужно проверить" />
         )}
-      </div>
+      </button>
     );
   };
 
-  const renderEntries = (cell: string, items: Product[]) =>
-    entriesOf(items).map((e) => (e.kind === "one" ? renderChip(e.product) : renderGroup(cell, e.key, e.products)));
+  const renderEntries = (items: Product[]) =>
+    entriesOf(items).map((e) => (e.kind === "one" ? renderChip(e.product) : renderGroup(e.key, e.products)));
 
-  const renderList = (cell: string, items: Product[]) => {
+  const renderList = (items: Product[]) => {
     const active = items.filter((p) => p.status !== "discontinued");
     const discontinued = items.filter((p) => p.status === "discontinued");
     if (!items.length) return <span className="text-[11px] text-zinc-600">—</span>;
     return (
       <div className="flex flex-col gap-1.5">
-        {renderEntries(cell, active)}
+        {renderEntries(active)}
         {discontinued.length > 0 && (
           <>
             <div className="mt-2 text-[11px] text-zinc-600">Сняты с производства · {discontinued.length}</div>
-            {renderEntries(`${cell}:off`, discontinued)}
+            {renderEntries(discontinued)}
           </>
         )}
       </div>
     );
   };
 
-  const renderCell = (row: RowKey, col: ColumnKey) => renderList(`${row}:${col}`, cells.get(`${row}:${col}`) ?? []);
+  const renderCell = (row: RowKey, col: ColumnKey) => renderList(cells.get(`${row}:${col}`) ?? []);
 
   return (
     <div className="overflow-x-auto">
@@ -353,7 +349,7 @@ export function ProductMatrix({
               className="border-b border-l border-white/[0.06] px-3 py-3"
               style={{ gridColumn: `span ${Math.max(columns.length, 1)}` }}
             >
-              <div className="max-w-[24rem]">{renderList("hv", hvProducts)}</div>
+              <div className="max-w-[24rem]">{renderList(hvProducts)}</div>
             </div>
           </div>
         )}

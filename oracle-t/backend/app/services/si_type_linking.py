@@ -212,6 +212,40 @@ def _candidates_for(key: str, si_types: list[SiType]) -> list[tuple[SiType, int]
     return found
 
 
+def _visual_keys(si_type: SiType) -> set[str]:
+    """Ключи типа по виду букв (кириллица → похожая латиница), без транслитерации."""
+
+    return {
+        designation_homoglyph_slug(variant)
+        for variant in notation_variants(si_type.notation)
+        if len(designation_homoglyph_slug(variant)) >= MIN_DESIGNATION_LENGTH
+    }
+
+
+def _visual_match_length(product: Product, si_type: SiType) -> int:
+    """Длина самого длинного ключа типа, который стоит в обозначении модели по виду букв."""
+
+    own = [designation_homoglyph_slug(source) for source in (product.model_code, product.article, product.model_name) if source]
+    return max((len(key) for key in _visual_keys(si_type) if any(key in slug for slug in own)), default=0)
+
+
+def _prefer_visual(best: list[SiType], product: Product) -> list[SiType]:
+    """Из равных по длине кандидатов — те, что совпали с обозначением модели по виду букв
+    длиннее остальных, а не через транслитерацию.
+
+    Тип 95882-25 «M2M-1С» (кириллическая «С») транслитерацией даёт `m2m1s` — столько же, сколько
+    «М2М-1S» типа 79474-20 «М2М-1 и М2М-1S». При равной длине выигрывал более свежий номер, и
+    M2M-1S оказался привязан к «M2M-1С», а через тип получил чужую запись ГИСП (замечание Акулова
+    17.12.2026). По виду букв «M2M-1S» совпадает с «М2М-1S» целиком, с «M2M-1С» — только «M2M-1»."""
+
+    if len(best) < 2:
+        return best
+    lengths = {id(si_type): _visual_match_length(product, si_type) for si_type in best}
+    top = max(lengths.values())
+    visual = [si_type for si_type in best if top and lengths[id(si_type)] == top]
+    return visual or best
+
+
 def pick_si_type_for_product(product: Product, si_types: list[SiType]) -> LinkDecision:
     """Какой тип СИ соответствует модели. Чистая функция — тестируется без БД.
 
@@ -276,6 +310,9 @@ def _decide(key: str, si_types: list[SiType], product: Product) -> LinkDecision 
     if not candidates:
         return None
 
+    longest = max(length for _, length in candidates)
+    preferred = set(map(id, _prefer_visual([s for s, n in candidates if n == longest], product)))
+    candidates = [(s, n) for s, n in candidates if n < longest or id(s) in preferred]
     return _pick_best(candidates, product)
 
 
@@ -502,3 +539,40 @@ def drop_foreign_brand_results(db: Session, manufacturer: Manufacturer, results:
                 continue
         kept.append(result)
     return kept
+
+
+def _visually_matches(product: Product, si_type: SiType) -> bool:
+    keys = {
+        designation_homoglyph_slug(source)
+        for source in (product.model_code, product.article, product.model_name)
+        if source
+    }
+    return any(key.startswith(visual) for key in keys for visual in _visual_keys(si_type))
+
+
+def repair_transliterated_links(db: Session) -> int:
+    """Перепривязывает модели, связанные с типом только через транслитерацию, когда есть тип,
+    совпадающий по виду букв (17.12.2026, M2M-1S → «М2М-1 и М2М-1S» вместо «M2M-1С»). Ручные
+    решения не страдают: трогается только модель, чей тип с её обозначением не совпадает по виду
+    букв, а новое решение автоматики однозначно. Возвращает число перепривязанных моделей."""
+
+    types_by_maker: dict[uuid.UUID, list[SiType]] = {}
+    repaired = 0
+    for product in db.scalars(select(Product).where(Product.si_type_id.is_not(None))):
+        current = db.get(SiType, product.si_type_id)
+        if current is None or _visually_matches(product, current):
+            continue
+        si_types = types_by_maker.setdefault(product.manufacturer_id, electricity_meter_types(db, product.manufacturer_id))
+        decision = pick_si_type_for_product(product, si_types)
+        if decision.si_type is None or decision.si_type.id == current.id:
+            continue
+        if not _visually_matches(product, decision.si_type):
+            continue
+        logger.info(
+            f"Код СИ модели «{product.model_name}»: {current.si_code} «{current.notation}» → "
+            f"{decision.si_type.si_code} «{decision.si_type.notation}» (совпадение по виду букв)"
+        )
+        product.si_type_id = decision.si_type.id
+        repaired += 1
+    db.flush()
+    return repaired

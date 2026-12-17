@@ -183,6 +183,11 @@ def normalise_accuracy_class(value: str) -> str | None:
     вместо самих классов, и карточка показывала номера ГОСТ как класс точности."""
 
     text = value.strip()
+    # Одна цифра больше 3 — не класс, а код класса из условного обозначения: «CE207 R7.849…»
+    # получил «8» (по описанию типа «8 — 1/2 по активной/реактивной энергии», замечание Акулова
+    # 17.12.2026). Перевод кода — `accuracy_code_table`; здесь такое значение просто не класс.
+    if re.fullmatch(r"\d", text) and int(text) > 3:
+        return None
     # Коды сравниваются по латинице (замена похожих букв), словесная запись — по исходному
     # тексту: после замены «активной» перестало бы быть кириллицей.
     folded = text.translate(_HOMOGLYPHS)
@@ -295,6 +300,69 @@ def _lists_maximum_currents(text: str) -> bool:
 # С 16.12.2026 — и класс точности: «31819.21/31819.23» (номера стандартов вместо класса, NP71), и
 # номинальный ток, в который записаны максимальные токи («10; 80; 100; 120 А», КПЗ M2M-3).
 STALE_CHECKED_FIELDS = NUMERIC_FIELDS | {_ACCURACY_FIELD}
+
+
+# Перечень кодов класса точности в «Описании типа»: заголовок «Класс точности:» и строки
+# «7– 1/1 по активной/реактивной энергии;» (CE207, 72632-18). Строка без «код –» заканчивает перечень.
+_ACCURACY_HEADING_RE = re.compile(r"^\s*класс\w*\s+точност\w*[^:]{0,40}:\s*$", re.IGNORECASE)
+_MEANING_CLASS_RE = re.compile(r"\d(?:[.,]\d)?S?(?:\s*/\s*\d(?:[.,]\d)?S?)?(?![\d.,])", re.IGNORECASE)
+_CODE_LINE_RE = re.compile(r"^\s*([0-9A-Za-zА-Яа-я]{1,4})\s*[–—-]\s*(.+?)[;.]?\s*$")
+
+
+_VOLTAGE_HEADING_RE = re.compile(r"^\s*номинальн\w*\s+(?:фазн\w*\s+)?напряжени\w*[^:]{0,40}:\s*$", re.IGNORECASE)
+_MEANING_VOLTAGE_RE = re.compile(r"\d+(?:[.,]\d+)?(?:\s*/\s*\d+(?:[.,]\d+)?)?\s*В(?![а-яА-Я])")
+
+
+def _accuracy_meaning(text: str) -> str | None:
+    # «1/2 по активной/реактивной энергии», «1 по активной энергии» — класс в начале.
+    lead = _MEANING_CLASS_RE.match(text)
+    meaning = lead and normalise_accuracy_class(lead.group(0).replace(" ", ""))
+    return meaning if meaning and accuracy_class_is_valid(meaning) else None
+
+
+def _voltage_meaning(text: str) -> str | None:
+    match = _MEANING_VOLTAGE_RE.match(text.strip())
+    return re.sub(r"\s+", " ", match.group(0)) if match else None
+
+
+# Поля, которые структура условного обозначения задаёт кодом: заголовок перечня и чтение значения.
+_CODED_FIELDS = {
+    _ACCURACY_FIELD: (_ACCURACY_HEADING_RE, _accuracy_meaning),
+    "Номинальное напряжение": (_VOLTAGE_HEADING_RE, _voltage_meaning),
+}
+CODED_FIELDS = frozenset(_CODED_FIELDS)
+
+
+def designation_code_table(field_name: str, description_text: str | None) -> dict[str, str]:
+    """Коды поля из структуры условного обозначения в «Описании типа»: для класса точности —
+    {«7»: «1/1», «8»: «1/2»}, для напряжения — {«4»: «230 В»}.
+
+    Модель, расшифровывая обозначение исполнения по одной структуре («Y — класс точности»),
+    записывала сам код: «CE207 R7.849.2…» — класс «8», «CE207 R10.749…» — «7», напряжение — «4»
+    (замечание Акулова 17.12.2026). Значения кодов стоят в тексте описания типа рядом с рисунком."""
+
+    if field_name not in _CODED_FIELDS:
+        return {}
+    heading_re, meaning_of = _CODED_FIELDS[field_name]
+    table: dict[str, str] = {}
+    lines = (description_text or "").splitlines()
+    for index, line in enumerate(lines):
+        if not heading_re.match(line):
+            continue
+        for following in lines[index + 1 : index + 12]:
+            match = _CODE_LINE_RE.match(following)
+            if not match:
+                break
+            meaning = meaning_of(match.group(2))
+            if meaning:
+                table.setdefault(match.group(1), meaning)
+    return table
+
+
+def accuracy_code_table(description_text: str | None) -> dict[str, str]:
+    """Коды класса точности из структуры условного обозначения (`designation_code_table`)."""
+
+    return designation_code_table(_ACCURACY_FIELD, description_text)
 
 
 def shown_value(field_name: str, value: str) -> str:

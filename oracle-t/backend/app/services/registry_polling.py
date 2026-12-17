@@ -55,7 +55,7 @@ from app.models.registry_record import (
 from app.models.user import User
 from app.seed.meter_parameters import ROSSETI_ZAK_URL
 from app.services.audit import log_action
-from app.services.registry_records_service import PP719_MIN_SCORE
+from app.services.registry_records_service import pp719_min_score
 
 COMPONENT = "registry_polling"
 
@@ -76,7 +76,10 @@ POLL_RUNNING = "running"
 # марка и организация сравниваются без учёта регистра — `_fold`, НАРТИС-И100-W113).
 # 7 — 17.12 (МИРТЕК-212/232-РУ ищутся как 12/32-РУ по номеру ГРСИ типа, а не только по
 # «Обозначению по реестру» соседних моделей — `_REGISTRY_TYPE_ALIASES`).
-MATCH_RULES_VERSION = 7
+# 8 — 17.12 (замечания Акулова: корпус Энергомеры «CE207 R7» сверяется с корпусом модели —
+# `_series_corpora`; запись своей организации лучше записи контрактного производителя; строка
+# с точным обозначением модели лучше строки, где за ним приклеена буква — «M2M-1» ≠ «M2M-1С»).
+MATCH_RULES_VERSION = 8
 # После неудачного опроса (реестр не ответил) при перезапусках не долбить его снова и снова.
 _RETRY_AFTER_ERROR_HOURS = 6
 
@@ -153,6 +156,9 @@ class _ProductKeys:
     variants: set[str] = field(default_factory=set)
     # Марка производителя модели — для пояснения записи на контрактного производителя.
     brand: str = ""
+    # Серия и корпус Энергомеры («CE207», «R10») — у модели исполнения «CE207 R10.749.2.OA.QUVLF».
+    # Строка ГИСП «СЕ207 R7» — запись другого корпуса (замечание 17.12.2026, см. `_series_corpora`).
+    series_corpus: tuple[str, str] | None = None
 
 
 def _designation_pattern(designation: str) -> re.Pattern[str] | None:
@@ -195,6 +201,49 @@ def _body_pattern(type_designation: str) -> re.Pattern[str] | None:
     if base is None:
         return None
     return re.compile(base.pattern.removesuffix("(?![0-9])") + _BODY_AFTER_TYPE)
+
+
+# Корпус Энергомеры отделён от серии пробелом: «СЕ207 R7», «CE208 С4», «CE101 R5.1 145», «CE102M S7».
+# Правило корпуса МИРТЕК (`_BODY_AFTER_TYPE`: SP/D/W сразу за обозначением типа) его не видит, и строка
+# «СЕ207 R7» считалась записью про весь тип CE207: CE207 R10.749.2.OA.QUVLF получал № 10446049 корпуса
+# R7, CE208 C4 — запись S7, CE307 C36 — запись R34 (замечание Акулова 17.12.2026). Текст уже прошёл
+# `_fold`: «С», «Е» — латиница. Дробная часть корпуса — одна цифра («R5.1»), «.849» — уже исполнение.
+_SERIES_CORPUS_RE = re.compile(
+    r"(?<![0-9A-ZА-Я])(CE\d{3}M?)[\s\-‐‑–]?([A-Z]{1,2}\d{1,2}(?:\.\d(?![0-9]))?)(?![0-9A-ZА-Я])"
+)
+
+
+def _series_corpora(folded: str) -> set[tuple[str, str]]:
+    """Пары «серия — корпус» Энергомеры в тексте: «СЕ308 C36» → {("CE308", "C36")}."""
+
+    return {(m.group(1), m.group(2)) for m in _SERIES_CORPUS_RE.finditer(folded or "")}
+
+
+def _corpus_ok(keys: "_ProductKeys", folded_raw: str) -> bool:
+    """Строка реестра, где у серии модели назван другой корпус, — не её запись. Строка без
+    корпуса у этой серии («Счетчики CE207») по-прежнему относится ко всему типу."""
+
+    if keys.series_corpus is None:
+        return True
+    named = {corpus for series, corpus in _series_corpora(folded_raw) if series == keys.series_corpus[0]}
+    return not named or keys.series_corpus[1] in named
+
+
+def _match_specificity(keys: "_ProductKeys", folded_raw: str) -> int:
+    """Насколько точно строка называет саму модель: 2 — своё обозначение и дальше не буква
+    («M2M-1» в «…однофазный M2M-1»), 1 — своё обозначение с приклеенной буквой («M2M-1» внутри
+    «M2M-1S», «M2M-1С» — это другие модели КПЗ), 0 — только обозначение типа. Нужна, когда
+    строк несколько с одинаковыми сроком и баллами: раньше выигрывала первая по порядку, и
+    M2M-1S получал запись M2M-1С (замечание 17.12.2026)."""
+
+    best = 0
+    for pattern in keys.own_patterns:
+        for match in pattern.finditer(folded_raw):
+            following = folded_raw[match.end() : match.end() + 1]
+            best = max(best, 1 if following.isalpha() else 2)
+            if best == 2:
+                return best
+    return best
 
 
 def _split_body(designation: str | None) -> tuple[str, str] | None:
@@ -301,6 +350,7 @@ def _product_keys(db: Session) -> list[_ProductKeys]:
         bases = {own[0]} if own else set()
         bases.update(type_names)
         manufacturer = manufacturers.get(product.manufacturer_id)
+        corpora = _series_corpora(_fold(product.model_code)) or _series_corpora(_fold(product.model_name))
         keys.append(
             _ProductKeys(
                 product=product,
@@ -312,6 +362,8 @@ def _product_keys(db: Session) -> list[_ProductKeys]:
                 own_patterns=own_patterns,
                 variants=variants,
                 brand=(manufacturer.brand_name or manufacturer.legal_name or "") if manufacturer else "",
+                # Одна пара — корпус модели; несколько разных — непонятно, чей, проверка выключена.
+                series_corpus=next(iter(corpora)) if len(corpora) == 1 else None,
             )
         )
     return keys
@@ -333,9 +385,11 @@ def _row_bodies(keys: _ProductKeys, folded_raw: str) -> set[str]:
 
 
 def _best_row(keys: _ProductKeys, rows: list[tuple[RegistryRow, str, str]]) -> RegistryRow | None:
-    found: list[RegistryRow] = []
+    found: list[tuple[RegistryRow, bool, int]] = []
     for row, folded_raw, folded_org in rows:
         if not any(pattern.search(folded_raw) for pattern in keys.patterns):
+            continue
+        if not _corpus_ok(keys, folded_raw):
             continue
         # Обозначение типа есть, но за ним названы только другие корпуса: ГИСП
         # «МИРТЕК-32-РУ-D37-2» — не запись МИРТЕК-232-РУ-SP37, перечень ЗАК «…-W31, -W32,
@@ -352,28 +406,38 @@ def _best_row(keys: _ProductKeys, rows: list[tuple[RegistryRow, str, str]]) -> R
         # У ГИСП есть колонка организации: обозначение чужого производителя не засчитывается.
         # Исключение — бренд в самом наименовании: «МИРТЕК-32-РУ» в реестре ГИСП записан на
         # контрактного производителя ООО «РИМ-РУС» (выгрузка 26.10.2026), и это наш прибор.
-        if (
-            folded_org
-            and keys.manufacturer_tokens
-            and not any(t in folded_org for t in keys.manufacturer_tokens)
-            and not any(t in _fold(row.product_name) for t in keys.manufacturer_tokens)
-        ):
+        own_org = not folded_org or not keys.manufacturer_tokens or any(t in folded_org for t in keys.manufacturer_tokens)
+        if not own_org and not any(t in _fold(row.product_name) for t in keys.manufacturer_tokens):
             continue
-        found.append(row)
+        found.append((row, own_org, _match_specificity(keys, folded_raw)))
     if not found:
         return None
     # Из нескольких записей — сначала действующая и годная для закупок по баллам ПП 719
     # (совещание 28.10.2026: одна модель бывает в ГИСП и с 80, и со 113 баллами), затем любая
     # действующая, затем дольше действующая; бессрочная — лучше любой. Истёкшая не обгоняет
     # действующую (14.12.2026): «истекла» в заключении звучит как «допуска нет».
+    # Среди годных — запись своей организации раньше записи контрактного производителя
+    # (замечание Акулова 17.12.2026: у МИРТЕК-32-РУ-D37 стояла № 10935913 ООО «РИМ-РУС», хотя у
+    # ООО «МИРТЕК» есть свои действующие «МИРТЕК-32-РУ-D37-2» на 113–114 баллов), затем строка,
+    # точнее называющая модель (`_match_specificity`).
     today = date.today()
 
-    def rank(row: RegistryRow) -> tuple:
+    def rank(item: tuple[RegistryRow, bool, int]) -> tuple:
+        row, own_org, specificity = item
         active = row.valid_to is None or row.valid_to >= today
-        good = row.score is not None and row.score >= PP719_MIN_SCORE
-        return (active and good, active, good, row.valid_to is None, row.valid_to or date.min, row.score or 0)
+        good = row.score is not None and row.score >= pp719_min_score()
+        return (
+            active and good,
+            own_org,
+            specificity,
+            active,
+            good,
+            row.valid_to is None,
+            row.valid_to or date.min,
+            row.score or 0,
+        )
 
-    return max(found, key=rank)
+    return max(found, key=rank)[0]
 
 
 # --------------------------------------------------------------------------- опрос

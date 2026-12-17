@@ -51,6 +51,51 @@ EXPIRING_DAYS = 90
 # отдел, совещание 28.10.2026: «те, которые 80, уже не подходят, 113 и более —
 # соответствуют закупочным требованиям»).
 PP719_MIN_SCORE = 113
+# Порог по годам (замечание Акулова 17.12.2026: «сравниваем со значением из ПП РФ 719 для текущего
+# года — если порог преодолён, счётчик рассматривается как конкурент»). Известен порог 2026 года для
+# 26.51.63 (совещание 28.10.2026). Новый год — новая строка; пока её нет, действует последний известный.
+PP719_SCORE_BY_YEAR: dict[int, int] = {2026: PP719_MIN_SCORE}
+
+
+def pp719_min_score(today: date | None = None) -> int:
+    """Проходной балл ПП 719 на год `today` (по умолчанию — текущий)."""
+
+    year = (today or datetime.now(timezone.utc).date()).year
+    known = [y for y in PP719_SCORE_BY_YEAR if y <= year]
+    return PP719_SCORE_BY_YEAR[max(known)] if known else PP719_SCORE_BY_YEAR[min(PP719_SCORE_BY_YEAR)]
+
+
+def pp719_ok(record: "ProductRegistryRecord | None", today: date | None = None) -> bool:
+    """Запись ПП 719 годится для закупок в этом году: есть, действует и набирает порог года.
+    Запись без баллов (внесена человеком) засчитывается — как в `ModelRecord.usable`."""
+
+    if record is None or record.registry != AdmissionRegistry.INDUSTRIAL_PRODUCTS.value:
+        return False
+    if record_state(record, today) not in (STATE_ACTIVE, STATE_EXPIRING):
+        return False
+    return record.score is None or record.score >= pp719_min_score(today)
+
+
+def pp719_records(db: Session, product_ids: list[uuid.UUID]) -> dict[uuid.UUID, "ProductRegistryRecord"]:
+    """Записи ПП 719 моделей — по модели."""
+
+    if not product_ids:
+        return {}
+    return {
+        record.product_id: record
+        for record in db.scalars(
+            select(ProductRegistryRecord).where(
+                ProductRegistryRecord.product_id.in_(product_ids),
+                ProductRegistryRecord.registry == AdmissionRegistry.INDUSTRIAL_PRODUCTS.value,
+            )
+        )
+    }
+
+
+def pp719_compliant_ids(db: Session, product_ids: list[uuid.UUID], today: date | None = None) -> set[uuid.UUID]:
+    """Модели из `product_ids`, соответствующие ПП 719 в текущем году (`pp719_ok`)."""
+
+    return {pid for pid, record in pp719_records(db, product_ids).items() if pp719_ok(record, today)}
 
 
 @dataclass(frozen=True)
@@ -477,7 +522,7 @@ class ModelRecord:
         if self.state not in (STATE_ACTIVE, STATE_EXPIRING):
             return False
         if self.record.registry == AdmissionRegistry.INDUSTRIAL_PRODUCTS.value and self.record.score is not None:
-            return self.record.score >= PP719_MIN_SCORE
+            return self.record.score >= pp719_min_score()
         return True
 
 

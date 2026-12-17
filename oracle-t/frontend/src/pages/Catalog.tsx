@@ -31,6 +31,7 @@ import { AppShell } from "../components/AppShell";
 import { CatalogDocumentsSection } from "../components/catalog/CatalogDocumentsSection";
 import { CatalogRepairDialog } from "../components/catalog/CatalogRepairDialog";
 import { ProductDrawer } from "../components/catalog/ProductDrawer";
+import { FamilyDrawer } from "../components/catalog/FamilyDrawer";
 import { ProductMatrix } from "../components/catalog/ProductMatrix";
 import { AdminOnly } from "../components/board/ManagerLock";
 import { SkeletonBlocks, SkeletonList, SkeletonTable } from "../components/board/Skeleton";
@@ -211,6 +212,11 @@ export function CatalogPage() {
   const manufacturerFromUrl = useRef(params.get("m"));
   const [step, setStep] = useState<StepKey>(readStep);
   const [hideDiscontinued, setHideDiscontinued] = useState(readHideDiscontinued);
+  // Фильтр «ПП 719» (замечание Акулова 17.12.2026, раздел 227): лишние исполнения не удаляются из
+  // каталога, а скрываются — остаются модели с действующей записью ГИСП и баллом не ниже порога года.
+  const [pp719Only, setPp719Only] = useState(false);
+  // Открытая запись «серия + корпус»: ключ и её исполнения в выдаче.
+  const [openFamily, setOpenFamily] = useState<{ key: string; products: Product[] } | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -269,9 +275,14 @@ export function CatalogPage() {
   // «не электросчётчики» — факты реестра, подтверждение их не меняет.
   const siTypesNeedingReview = useMemo(() => siTypes.filter((s) => siTypeGroup(s) === "pending").length, [siTypes]);
   const activeProducts = useMemo(() => products.filter((p) => p.status !== "discontinued").length, [products]);
-  const visibleProducts = useMemo(
-    () => (hideDiscontinued ? products.filter((p) => p.status !== "discontinued") : products),
+  const pp719Products = useMemo(
+    () => products.filter((p) => p.pp719 && (!hideDiscontinued || p.status !== "discontinued")).length,
     [products, hideDiscontinued],
+  );
+  const visibleProducts = useMemo(
+    () =>
+      products.filter((p) => (!hideDiscontinued || p.status !== "discontinued") && (!pp719Only || p.pp719)),
+    [products, hideDiscontinued, pp719Only],
   );
   const productsNeedingReview = useMemo(() => products.filter((p) => p.review_status === "needs_review").length, [products]);
 
@@ -322,6 +333,8 @@ export function CatalogPage() {
     if (!selectedId) return;
     if (restoringProduct.current) restoringProduct.current = false;
     else setOpenProductId(null);
+    setOpenFamily(null);
+    setPp719Only(false);
     setNotice(null);
     void run("manufacturer", () => loadManufacturerData(selectedId));
   }, [selectedId]);
@@ -835,6 +848,7 @@ export function CatalogPage() {
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       {products.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-2">
                         <SegmentedControl
                           size="sm"
                           ariaLabel="Какие модели показать"
@@ -845,6 +859,19 @@ export function CatalogPage() {
                             { value: "all", label: `Все ${products.length}` },
                           ]}
                         />
+                        {pp719Products > 0 && (
+                          <SegmentedControl
+                            size="sm"
+                            ariaLabel="Соответствие ПП 719"
+                            value={pp719Only ? "pp719" : "any"}
+                            onChange={(v) => setPp719Only(v === "pp719")}
+                            segments={[
+                              { value: "any", label: "Любые" },
+                              { value: "pp719", label: `ПП 719 · ${new Date().getFullYear()}: ${pp719Products}` },
+                            ]}
+                          />
+                        )}
+                        </div>
                       ) : (
                         <span />
                       )}
@@ -883,10 +910,22 @@ export function CatalogPage() {
                     ) : products.length === 0 ? (
                       <p className="py-6 text-sm text-zinc-500">Моделей пока нет.</p>
                     ) : visibleProducts.length === 0 ? (
-                      <p className="py-6 text-sm text-zinc-500">Все модели производителя сняты с производства.</p>
+                      <p className="py-6 text-sm text-zinc-500">
+                        {pp719Only ? "Под фильтр не подошла ни одна модель." : "Все модели производителя сняты с производства."}
+                      </p>
                     ) : (
                       <div className="rounded-xl border border-white/[0.08]">
-                        <ProductMatrix products={visibleProducts} siTypes={siTypes} selectedProductId={openProductId} onSelect={setOpenProductId} />
+                        <ProductMatrix
+                          products={visibleProducts}
+                          siTypes={siTypes}
+                          selectedProductId={openProductId}
+                          selectedFamily={openFamily?.key ?? null}
+                          onSelect={setOpenProductId}
+                          onSelectFamily={(key, members) => {
+                            setOpenProductId(null);
+                            setOpenFamily({ key, products: members });
+                          }}
+                        />
                       </div>
                     )}
                   </div>
@@ -917,6 +956,20 @@ export function CatalogPage() {
       </div>
 
       {repairOpen && <CatalogRepairDialog onClose={() => setRepairOpen(false)} />}
+
+      {openFamily && (
+        <FamilyDrawer
+          familyKey={openFamily.key}
+          products={openFamily.products}
+          isAdmin={isAdmin}
+          isOpen
+          onClose={() => setOpenFamily(null)}
+          onOpenExecution={(id) => {
+            setOpenFamily(null);
+            setOpenProductId(id);
+          }}
+        />
+      )}
 
       {openProduct && (
         <ProductDrawer product={openProduct} siTypes={siTypes} isAdmin={isAdmin} onClose={closeProduct} />

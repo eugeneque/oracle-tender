@@ -60,3 +60,36 @@ def manual_rank(title: str | None, url: str | None = None) -> int:
 
 def is_device_manual(title: str | None, url: str | None = None) -> bool:
     return manual_rank(title, url) > 0
+
+
+# Титульная страница документа о модуле связи, а не о счётчике (замечание Акулова 17.12.2026): у
+# CE207 R10.749.2.OA.QUVLF поиск в интернете нашёл файл Энергомеры без имени
+# (files.energomera.ru/files/<хеш>.pdf) — «Коммуникационный интерфейс GS01, GB01, GRP01. Руководство
+# пользователя САНТ.464514.004», и модель прочитала из него 7 «значений» счётчика. По ссылке такой
+# документ не отличить — только по тексту после скачивания.
+_MODULE_TITLE_RE = re.compile(
+    r"коммуникационн\w*\s+(?:интерфейс|модул)|модул\w*\s+(?:связи|интерфейс|расширени)|"
+    r"(?<![а-яё])(?:радио)?модем\w*|ретранслятор|концентратор|(?<![а-яё])успд(?![а-яё])|"
+    r"(?<![а-яё])пульт\w*|(?<![а-яё])антенн\w*",
+    re.IGNORECASE,
+)
+_METER_TITLE_RE = re.compile(r"сч[её]тчик|прибор\w*\s+учёт|прибор\w*\s+учет", re.IGNORECASE)
+_TITLE_CHARS = 300
+
+
+def title_page_problem(text: str | None) -> str | None:
+    """Почему скачанный документ — не руководство на счётчик, или `None`. Смотрится начало
+    текста (титул): о модуле связи, модеме, пульте раньше, чем о счётчике, — не наш документ;
+    документ программы («руководство оператора», «34 01») без слова «счётчик» на титуле — тоже."""
+
+    head = re.sub(r"\s+", " ", (text or "")[: _TITLE_CHARS * 3]).strip()[:_TITLE_CHARS]
+    if not head:
+        return None
+    module = _MODULE_TITLE_RE.search(head)
+    meter = _METER_TITLE_RE.search(head)
+    title = head[:120].rstrip()
+    if module and (meter is None or module.start() < meter.start()):
+        return f"документ о модуле связи или другом устройстве, а не о счётчике: «{title}»"
+    if NOT_DEVICE_MANUAL_RE.search(head) and meter is None:
+        return f"документ о программе или вспомогательный, а не руководство на счётчик: «{title}»"
+    return None
