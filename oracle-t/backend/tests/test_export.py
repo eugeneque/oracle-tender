@@ -512,3 +512,26 @@ def test_funnel_counts_new_recent_among_shown(shared_client, db_session):
     body = response.json()
     assert body["shown"] == 2
     assert body["new_recent"] == 1
+
+
+def test_funnel_collected_follows_new_and_changed_tenders(shared_client, db_session):
+    """«Собрано» запоминается по отпечатку данных (17.12.2026, раздел 224: склейка «Все» по всей таблице —
+    секунда на каждом открытии списка). Новая закупка и правка, меняющая склейку, видны сразу — в том
+    числе внутри одной транзакции, где `now()` и `updated_at` не меняются."""
+
+    source = _make_source(db_session)
+    now = datetime.now(timezone.utc)
+    first = _make_tender(db_session, source, application_end=now + timedelta(days=3))
+    url = "/tenders/funnel?feed=all&hide_expired=true"
+    before = shared_client.get(url).json()["collected"]
+    assert shared_client.get(url).json()["collected"] == before  # повтор — из запомненного
+
+    second = _make_tender(db_session, source, application_end=now + timedelta(days=3))
+    assert shared_client.get(url).json()["collected"] == before + 1
+
+    # Две записи становятся одной закупкой (общий номер ЕИС) — «Собрано» уменьшается, хотя строк столько же.
+    number = f"3{uuid.uuid4().int % 10**10:010d}"
+    first.registry_number = number
+    second.registry_number = number
+    db_session.flush()
+    assert shared_client.get(url).json()["collected"] == before

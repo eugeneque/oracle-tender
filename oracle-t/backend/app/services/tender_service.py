@@ -1673,6 +1673,60 @@ def _profile_matched(scope: ProfileScope):
     )
 
 
+# «Собрано» воронки по отпечатку данных (17.12.2026, раздел 224). Склейка канала «Все» по всей таблице —
+# 1,0–1,3 с на копии боевой базы (153 тыс. закупок), и воронка считала её на каждом открытии списка, хотя
+# число меняется только с новыми и изменёнными закупками. Ключ — канал и выбранные профили; значение —
+# отпечаток и строка счётчиков. Размер ограничен: личные профили дают новые сочетания.
+_COLLECTED_CACHE: dict[tuple, tuple[tuple, tuple]] = {}
+_COLLECTED_CACHE_LIMIT = 256
+
+
+def _collected_fingerprint(db: Session, scopes: list[ProfileScope]) -> tuple:
+    """Всё, от чего зависят «Собрано» и счётчики профилей. Закупки — число строк, время последней правки
+    и счётчики вставок/правок/удалений таблицы из статистики Postgres вместе с текущей транзакцией:
+    `updated_at` — это `now()` начала транзакции, и долгий опрос мог записать правку «в прошлое»
+    относительно уже снятого отпечатка; счётчики растут при любой правке, в том числе голым SQL.
+    Профили — версии правил: полностью совпадения пересчитываются только при их смене, иначе — по правкам
+    закупок. ~35 мс против секунды склейки."""
+
+    from sqlalchemy import text
+
+    from app.models.relevance_profile import RelevanceProfile
+
+    count, last = db.execute(select(func.count(), func.max(Tender.updated_at)).select_from(Tender)).one()
+    changes = db.execute(
+        text(
+            "SELECT coalesce((SELECT n_tup_ins + n_tup_upd + n_tup_del FROM pg_stat_user_tables"
+            " WHERE relid = 'tenders'::regclass), 0)"
+            " + coalesce((SELECT n_tup_ins + n_tup_upd + n_tup_del FROM pg_stat_xact_user_tables"
+            " WHERE relid = 'tenders'::regclass), 0)"
+        )
+    ).scalar()
+    ids = [scope.profile_id for scope in scopes]
+    versions = (
+        tuple(sorted(db.execute(select(RelevanceProfile.id, RelevanceProfile.rules_version).where(RelevanceProfile.id.in_(ids))).all()))
+        if ids
+        else ()
+    )
+    return count, last, changes, versions
+
+
+def _collected_row(db: Session, base: TenderFilters, scopes: list[ProfileScope], query) -> tuple:
+    if base.bookmarked_by_user_id is not None:
+        # «Избранное» зависит и от закладок — маленький набор, считается быстро и без запоминания.
+        return tuple(db.execute(query).one())
+    key = (base.feed, tuple(scopes))
+    fingerprint = _collected_fingerprint(db, scopes)
+    cached = _COLLECTED_CACHE.get(key)
+    if cached is not None and cached[0] == fingerprint:
+        return cached[1]
+    row = tuple(db.execute(query).one())
+    if len(_COLLECTED_CACHE) >= _COLLECTED_CACHE_LIMIT:
+        _COLLECTED_CACHE.clear()
+    _COLLECTED_CACHE[key] = (fingerprint, row)
+    return row
+
+
 def selection_funnel(db: Session, filters: TenderFilters) -> dict:
     """Путь закупок от сбора до списка — с числом на каждом слое (05.10.2026).
 
@@ -1708,7 +1762,7 @@ def selection_funnel(db: Session, filters: TenderFilters) -> dict:
     base_conditions = _build_conditions(base)
     if base_conditions:
         query = query.where(and_(*base_conditions))
-    row = db.execute(query).one()
+    row = _collected_row(db, base, scopes, query)
     collected = row[0]
     per_profile = [
         {"profile_id": scope.profile_id, "in_scope": row[1 + 2 * i], "matched": row[2 + 2 * i]}
@@ -1724,11 +1778,15 @@ def selection_funnel(db: Session, filters: TenderFilters) -> dict:
     # Сколько из прошедших все слои убрала галочка «Скрывать закрытые» (08.12.2026): закупка
     # 32616666160 с профилем «с 01.01.2026» «не нашлась», хотя была в базе и в Excel — срок
     # подачи истёк 04.12, и список её прятал. Без числа это выглядело как сломанный фильтр.
-    closed_hidden = (
-        count_tenders(db, filters=replace(filters, hide_expired=False)) - shown
-        if filters.hide_expired
-        else 0
-    )
+    # Без других фильтров список «без галочки» — ровно слой модели: тот же подсчёт второй раз не нужен
+    # (17.12.2026, раздел 224; 0,4 с на копии боевой базы).
+    unexpired = replace(filters, hide_expired=False)
+    if not filters.hide_expired:
+        closed_hidden = 0
+    elif unexpired == ai_layer:
+        closed_hidden = after_ai - shown
+    else:
+        closed_hidden = count_tenders(db, filters=unexpired) - shown
     # Новые за сутки (09.12.2026): зелёная стрелка у числа закупок в шапке «Тендеров» —
     # сколько из списка появилось в системе за последние 24 часа. Считаем среди показанных:
     # новая закупка, спрятанная фильтрами, человеку не «новая», он её не увидит.
