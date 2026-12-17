@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0159_codebook_stated_features`), докстринг миграции объясняет «зачем».
+  (последняя — `0160_codebook_bare_numbered`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -147,6 +147,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   каналы «EIA 485»/«2G/3G»/«ISM»/«PLRF», `_SERVICE_WORDS`; миграция 0158 пересчитывает; раздел 213.
 - «Признак: Есть/Нет» в значении «Расшифровки кодов» (17.12.2026, СЭБ-1ТМ.04 и ещё 8 типов НЗиФ/ТЕ): «Нет» — каналов нет,
   «Есть» — название признака (`code_decoder._stated_parts`), миграция 0159 пересчитывает; раздел 214.
+- Код интерфейса «Gn» без номера («PBR.G» у Меркурия) — тот же «Gn», канал не решается кодом (`_read_loose`,
+  `Code.vague`), остаётся интерфейс модификации; миграция 0160 пересчитывает; раздел 216.
 - Новая версия при открытой вкладке (17.12.2026): номер сборки `__BUILD_ID__` + `version.json`, сверка в
   `nav/updatePulse.ts` → «Вышла новая версия · Обновить»; `index.html` с `no-cache` (`install.sh nginx_index_no_cache`
   правит действующий сайт при обновлении); раздел 215.

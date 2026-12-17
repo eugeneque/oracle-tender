@@ -800,6 +800,15 @@ def _read_loose(token: str, book: Codebook) -> tuple[tuple[Code, ...], str]:
         parts = [_read(part, book.plain) for part in token.split("/")]
         if all(parts):
             return parts[0] + parts[1], ""
+    # «PBR.G» — код интерфейса «Gn» без номера (Меркурий 75755-19, раздел 216). Буква оставалась нерасшифрованной, код
+    # давал один RS, и окно подтверждения справочника предлагало заменить им «GSM» модификации у 80 тыс. поверок. Теперь
+    # это тот же «Gn»: у Меркурия «n — стандарт/технология», без номера стандарт не известен — как и у «G7», канал не
+    # решается кодом (`vague`), написание остаётся с интерфейсом модификации. Только вся группа из одних букв, только код
+    # интерфейса с номером в конце («Gn», «Ln», «Fn») и только если отдельного кода с этими буквами в справочнике нет.
+    if token.isalpha():
+        bare = [c for c in book.plain if c.interface and re.fullmatch(rf"{re.escape(token)}n", normalize(c.code.strip()), re.I)]
+        if len(bare) == 1:
+            return (bare[0],), f"«{token}» без номера — прочитано как {bare[0].code}"
     return (), ""
 
 
