@@ -23,7 +23,7 @@ import { toast } from "../board/Feedback";
 import { Tooltip } from "../ui/Tooltip";
 import { BarList, Donut, ExplainNumber, ExportButton, MatrixTable, Panel } from "./common";
 import { ExplainPanel, type ExplainScope } from "./ExplainPanel";
-import { fmt, fmtShare, quarterLabel } from "./format";
+import { fmt, fmtDay, fmtShare, quarterLabel } from "./format";
 import { useReportVersion } from "./reportStore";
 import { SkeletonList, SkeletonReport, SkeletonTable } from "../board/Skeleton";
 
@@ -274,7 +274,17 @@ function OverviewScreen({
         <StatCard
           label={`Поверено счётчиков · ${data.period.label}${active.length > 0 ? " · с фильтром" : ""}`}
           value={fmt(data.total)}
-          hint={data.unmapped > 0 ? <span className="text-amber-300/90">из них не размечено {fmt(data.unmapped)}</span> : "все написания размечены"}
+          hint={
+            <>
+              {data.unmapped > 0 ? <span className="block text-amber-300/90">из них не размечено {fmt(data.unmapped)}</span> : <span className="block">все написания размечены</span>}
+              {/* Отчёт поквартальный, но общее число на сегодня — рядом (аналитик 17.12.2026, раздел 212) */}
+              {data.to_date && (
+                <span className="mt-1 block text-zinc-300" title={`с учётом поверок с ${fmtDay(data.to_date.since)} по дату последнего пакета ФГИС «Аршин»`}>
+                  всего на {fmtDay(data.to_date.date)} — <span className="font-semibold tabular-nums text-white">{fmt(data.to_date.total)}</span>
+                </span>
+              )}
+            </>
+          }
           onClick={() => explain("Поверенные счётчики электроэнергии")}
         />
         {data.smart_counts && (

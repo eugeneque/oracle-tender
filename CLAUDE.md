@@ -140,6 +140,8 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   (`registry_polling._type_aliases`); раздел 210.
 - Роль кода по позиции (17.12.2026): «R — в начале кода — реактивная; в интерфейсах — RS485» у Меркурия — `Code.leading`,
   начало кода — `code_decoder.lead_group`; «.» из справочника серию интерфейсов не обрывает; раздел 211.
+- «Поверено счётчиков» на дату пакета (17.12.2026): отчёт поквартальный, число «всего на …» — `meter_market_report._to_date`
+  (`overview.to_date`, только у года/«Все годы» — `Period.cut_at_edge`); раздел 212.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

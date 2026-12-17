@@ -6,6 +6,12 @@ export function fmtShare(value: number): string {
   return `${value.toLocaleString("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`;
 }
 
+/** «2026-12-17» → «17.12.2026». */
+export function fmtDay(iso: string): string {
+  const [year, month, day] = iso.slice(0, 10).split("-");
+  return `${day}.${month}.${year}`;
+}
+
 export function quarterLabel(key: string): string {
   const [year, quarter] = key.split("-");
   return `${quarter} кв. ${year}`;

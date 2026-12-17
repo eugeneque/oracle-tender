@@ -2531,6 +2531,11 @@ export interface MarketOverview {
   total: number;
   /** Поверки неразмеченных написаний — итог без них неполон. */
   unmapped: number;
+  /**
+   * Поверено на дату последнего пакета — период вместе с неполным кварталом (раздел 212). null — период не обрезан
+   * границей полного квартала (прошлый год, отдельные кварталы или месяцы).
+   */
+  to_date: { total: number; date: string; since: string } | null;
   manufacturers: MarketShareRow[];
   designs: MarketShareRow[];
   phases: MarketShareRow[];

@@ -89,6 +89,23 @@ def test_overview_counts_report_types_only_and_keeps_unmapped_visible(market, db
     assert {r["key"]: r["count"] for r in data["designs"]} == {"DIN-рейка": 140, "Сплит": 20, "нет данных": 5}
 
 
+def test_overview_total_to_date_includes_unfinished_quarter(market, db_session):
+    """«Поверено счётчиков» — рядом с числом за полные кварталы общее на дату пакета (аналитик 17.12.2026,
+    раздел 212): поверки октября после границы 3 кв. входят, фильтры те же, у прошлого года строки нет."""
+
+    db = db_session
+    db.execute(text("INSERT INTO meter_verification_monthly (variant_id, month, count) VALUES (:v, '2026-10-01', 7)"),
+               {"v": market["variants"]["din"]})
+    db.flush()
+    edge = report.data_edge(db)
+    data = report.overview(db, report.parse_period(None, edge), report.Filters())
+    assert data["total"] == 165 and data["to_date"] == {"total": 172, "date": date(2026, 10, 29), "since": edge}
+    split = report.overview(db, report.parse_period("all", edge), report.Filters(design="Сплит"))
+    assert split["to_date"]["total"] == split["total"] == 50  # октябрьские 7 — DIN, фильтр сплита их не берёт
+    assert report.overview(db, report.parse_period("year:2025", edge), report.Filters())["to_date"] is None
+    assert report.overview(db, report.parse_period("quarter:2026-3", edge), report.Filters())["to_date"] is None
+
+
 def test_cross_filter_narrows_other_blocks_but_not_its_own(market, db_session):
     period = report.parse_period("quarter:2026-3", date(2026, 10, 1))
     data = report.overview(db_session, period, report.Filters(design="Сплит"))

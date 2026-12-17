@@ -82,6 +82,9 @@ class Period:
     # Несколько кварталов/месяцев подряд не обязательно (замечание аналитика 06.11.2026):
     # `start`/`end` — охват, `ranges` — сами полуинтервалы. Пусто — один `[start, end)`.
     ranges: tuple[tuple[date, date], ...] = ()
+    # Год или «все годы», обрезанные концом последнего полного квартала: к ним плитка добавляет число на дату
+    # пакета (раздел 212). Выбранные кварталы и месяцы не обрезаются.
+    cut_at_edge: bool = False
 
     def where(self, column: str = "mv.month", prefix: str = "p") -> tuple[str, dict[str, Any]]:
         """Условие по периоду и его параметры; `column` — месяц или дата поверки."""
@@ -136,13 +139,13 @@ def parse_period(value: str | None, edge: date | None) -> Period:
     kind, _, arg = value.partition(":")
     try:
         if kind == "all":
-            return Period(date(FIRST_YEAR, 1, 1), edge, f"{FIRST_YEAR} г. – {_edge_label(edge)}")
+            return Period(date(FIRST_YEAR, 1, 1), edge, f"{FIRST_YEAR} г. – {_edge_label(edge)}", cut_at_edge=True)
         if kind in ("year", "ytd"):
             year = int(arg)
             start, end = date(year, 1, 1), date(year + 1, 1, 1)
             if end > edge:
                 end = edge
-                return Period(start, end, f"{year} г. ({_quarters_label(start, end)})")
+                return Period(start, end, f"{year} г. ({_quarters_label(start, end)})", cut_at_edge=True)
             return Period(start, end, f"{year} г.")
         if kind in ("quarters", "months"):
             return _multi_period(kind, arg, edge)
@@ -406,6 +409,7 @@ def overview(db: Session, period: Period, filters: Filters) -> dict[str, Any]:
         "period": {"start": period.start, "end": period.end, "label": period.label},
         "total": total_all,
         "unmapped": unmapped,
+        "to_date": _to_date(db, period, filters, names, total_all),
         "manufacturers": manufacturers,
         "designs": _breakdown(block("design", _design_label)),
         "phases": _breakdown(block("phase", _phase_label)),
@@ -419,6 +423,21 @@ def overview(db: Session, period: Period, filters: Filters) -> dict[str, Any]:
             for key in ("yes", "no", "nodata")
         },
     }
+
+
+def _to_date(db: Session, period: Period, filters: Filters, names: dict[int, str], total: int) -> dict[str, Any] | None:
+    """Поверено на сегодня — период вместе с неполным кварталом до последнего пакета (аналитик 17.12.2026, раздел 212).
+
+    Отчёт поквартальный: «2026 г.» обрезан концом последнего полного квартала (`data_edge`), и к декабрю плитка
+    показывала «1–3 кв.» без поверок октября–декабря. Число на дату пакета — рядом, с теми же фильтрами; сам отчёт,
+    доли и детализация остаются поквартальными. None — период не обрезан границей (прошлый год, кварталы, месяцы)."""
+
+    edge, loaded = data_edge(db), _last_loaded(db)
+    if not period.cut_at_edge or not edge or not loaded or period.end != edge or loaded < edge:
+        return None
+    tail = Period(edge, _add_months(date(loaded.year, loaded.month, 1), 1), "")
+    extra = sum(int(c["count"]) for c in _cells(db, tail) if _keep(c, filters, names, ""))
+    return {"total": total + extra, "date": loaded, "since": edge}
 
 
 def _without_smart(filters: Filters) -> Filters:
