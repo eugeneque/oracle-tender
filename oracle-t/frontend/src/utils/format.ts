@@ -3,11 +3,21 @@ export function daysLeft(applicationEnd: string | null): number | null {
   // Сравниваем календарные даты (без времени суток): дедлайн "13.08" должен показывать 0 дн.
   // весь день 13-го, а не уходить в минус после полуночи — сравнение полных timestamp
   // заставляло "сегодня" мигать в "срок истёк" в течение того же дня.
-  const [y, m, d] = applicationEnd.slice(0, 10).split("-").map(Number);
-  const endMidnight = new Date(y, m - 1, d).getTime();
-  const now = new Date();
-  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  return Math.round((endMidnight - todayMidnight) / (1000 * 60 * 60 * 24));
+  // Даты — московские (17.12.2026, раздел 226), как в карточке и Excel: раньше бралась дата из
+  // строки API, то есть в поясе сессии базы, и срок «12.01 в 01:00 МСК» при UTC на сервере
+  // считался по 11-му — на день меньше (2 % открытых закупок).
+  const end = moscowDay(applicationEnd);
+  const today = moscowDay(new Date().toISOString());
+  return Math.round((end - today) / (1000 * 60 * 60 * 24));
+}
+
+/** Полночь московской календарной даты момента — в виде числа для разности дней. */
+function moscowDay(value: string): number {
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(value)
+    ? value
+    : new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow" }).format(new Date(value));
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
 }
 
 export function formatPrice(price: string | null, currency: string): string | null {
