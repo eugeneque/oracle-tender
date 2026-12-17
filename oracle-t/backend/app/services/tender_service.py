@@ -197,6 +197,18 @@ def _save_error_text(summary: TenderSummary, exc: Exception) -> str:
     return f"закупка {summary.external_id} не сохранена: {first_line[:200]}"
 
 
+# Учебные процедуры площадок (17.12.2026, раздел 226): Сбербанк-АСТ публикует в общей выдаче
+# «!!!-- Тест. Заявки не подавать --!!!» с датой размещения в 2030 году. На боевом их 13, и
+# «Аналитика» строила график за 12 месяцев до сентября 2030. Не закупки — не сохраняются.
+_PLATFORM_TEST_RE = re.compile(
+    r"\bтест\w*\b.*\b(?:заявки\s+не\s+подавать|не\s+подавать\s+заявки)\b", re.IGNORECASE
+)
+
+
+def is_platform_test(title: str | None) -> bool:
+    return bool(title and _PLATFORM_TEST_RE.search(title.replace("ё", "е")))
+
+
 def _upsert_tender(
     db: Session,
     source: Source,
@@ -426,6 +438,9 @@ def poll_source(
     def save_batch(summaries: list[TenderSummary]) -> None:
         nonlocal created, updated, processed
         for summary in summaries:
+            if is_platform_test(summary.title):
+                processed += 1
+                continue
             try:
                 # Точка сохранения на каждую запись: ошибка базы на одной строке откатывает
                 # только её, а не всю порцию, и не оставляет сессию в сломанном состоянии.

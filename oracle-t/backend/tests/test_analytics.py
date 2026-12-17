@@ -155,6 +155,21 @@ def test_monthly_series_anchors_on_last_month_with_data(db_session):
     assert series[-1]["count"] == 1
 
 
+def test_monthly_series_ignores_dates_from_the_future(db_session):
+    """Раздел 226: закупка с датой размещения из будущего (учебная процедура Сбербанк-АСТ —
+    2030 год) не уводит ряд вперёд — он кончается не позже текущего месяца."""
+
+    source = _make_source(db_session)
+    this_month = date.today().replace(day=1)
+    _make_tender(db_session, source, publish_date=this_month)
+    _make_tender(db_session, source, publish_date=date(2030, 9, 29))
+
+    series = get_monthly_series(db_session, TenderFilters(source_keys=[source.key]), months=2)
+
+    assert series[-1]["month"] == this_month
+    assert series[-1]["count"] == 1
+
+
 def test_region_breakdown_keeps_undetected_region_visible(db_session):
     """Тендеры без определённого региона попадают в отдельную строку, а не отбрасываются:
     сейчас это большинство записей, и молча спрятать их значило бы нарисовать картинку

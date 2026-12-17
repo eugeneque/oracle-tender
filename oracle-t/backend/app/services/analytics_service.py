@@ -201,7 +201,12 @@ def get_monthly_series(db: Session, filters: TenderFilters, *, months: int = DEF
     # Ряд строится от последнего месяца с данными, а не от «сегодня»: на тестовых и
     # демонстрационных базах свежих закупок может не быть вовсе, и график из пустых
     # месяцев выглядел бы как неработающая система.
-    anchor = max(counted) if counted else date.today().replace(day=1)
+    # Но не позже текущего месяца (17.12.2026, раздел 226): одна закупка с датой размещения
+    # из будущего (учебные процедуры Сбербанк-АСТ — 2030 год) уводила весь график вперёд, и за
+    # «12 месяцев» показывались пустые месяцы до сентября 2030.
+    this_month = date.today().replace(day=1)
+    past = [month for month in counted if month <= this_month]
+    anchor = max(past) if past else this_month
     series: list[dict] = []
     for offset in range(months - 1, -1, -1):
         year = anchor.year

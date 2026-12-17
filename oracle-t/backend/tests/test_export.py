@@ -214,6 +214,24 @@ def test_export_row_values_follow_appendix_d(db_session):
     assert sheet.cell(row, _col("Где нашлась")).value == source.name
 
 
+def test_export_dates_are_moscow_time(db_session):
+    """Раздел 226: срок подачи в Excel — московское время, как в карточке, а не время в поясе
+    сессии базы (на сервере с UTC было на 3 часа раньше)."""
+
+    source = _make_source(db_session)
+    _make_tender(
+        db_session,
+        source,
+        external_id="EXPORT-MSK",
+        application_start=datetime(2026, 12, 15, 21, 0, tzinfo=timezone.utc),
+        application_end=datetime(2027, 1, 12, 6, 0, tzinfo=timezone.utc),
+    )
+    content, _ = build_tenders_workbook(db_session, TenderFilters(source_keys=[source.key]))
+    sheet = _sheet(content)
+    assert sheet.cell(FIRST_DATA_ROW, 2).value == datetime(2026, 12, 16, 0, 0)
+    assert sheet.cell(FIRST_DATA_ROW, 3).value == datetime(2027, 1, 12, 9, 0)
+
+
 def test_export_link_cell_is_a_hyperlink(db_session):
     """Ссылка отдаётся именно гиперссылкой (REQ-5.7-08), а не текстом URL."""
 

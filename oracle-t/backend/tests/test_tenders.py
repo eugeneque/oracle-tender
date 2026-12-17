@@ -657,6 +657,14 @@ def test_poll_source_saves_in_batches(db_session, monkeypatch):
                     seen,
                     TenderSummary(external_id=f"B-{i}", title=f"Тендер {i}", source_url=f"https://example.test/{i}"),
                 )
+            # Учебная процедура площадки (раздел 226) — не сохраняется и не считается.
+            self._collect(
+                seen,
+                TenderSummary(
+                    external_id="B-test", title="!!!-- Тест. Заявки не подавать --!!!",
+                    source_url="https://example.test/test",
+                ),
+            )
             # Та же закупка встретилась ещё раз с уточнённым названием — уже после того, как
             # ушла в первую порцию.
             self._collect(
@@ -695,10 +703,13 @@ def test_poll_source_saves_in_batches(db_session, monkeypatch):
     )
 
     # Две полные порции по 100 по ходу, затем остаток: 50 новых + 1 обновлённая.
-    assert [p[0] for p in progress] == [100, 200, 251]
+    assert [p[0] for p in progress] == [100, 200, 252]
     assert result.created == 250
     assert result.updated == 1
-    assert result.found == 251
+    assert db_session.scalar(
+        select(Tender).where(Tender.source_id == source.id, Tender.external_id == "B-test")
+    ) is None
+    assert result.found == 252  # найдено площадкой — с учебной, сохранено — без неё
     assert len(commits) >= 3
     title = db_session.scalar(
         select(Tender.title).where(Tender.source_id == source.id, Tender.external_id == "B-1")

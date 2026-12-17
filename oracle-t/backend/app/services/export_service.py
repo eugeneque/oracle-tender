@@ -28,6 +28,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.timezones import MOSCOW_TZ
 from app.models.ai_profile import AiProfileScore
 from app.models.bitrix_deal import BitrixDealLink
 from app.models.analysis import WinPercentage
@@ -179,8 +180,23 @@ def _days_left(application_end: datetime | None) -> int | None:
 
     if application_end is None:
         return None
-    today = datetime.now(timezone.utc).date()
-    return (application_end.date() - today).days
+    # Календарные даты — московские (17.12.2026, раздел 226), как в карточке: срок «12.01 в
+    # 01:00 по Москве» — это 12-е, а в UTC — ещё 11-е.
+    today = datetime.now(MOSCOW_TZ).date()
+    return (_moscow(application_end).date() - today).days
+
+
+def _moscow(moment: datetime | None) -> datetime | None:
+    """Время для ячейки Excel — московское и без пояса (Excel поясов не знает).
+
+    Раньше пояс просто отбрасывался, и в ячейке оказывалось время в поясе сессии базы: на
+    сервере с UTC сроки подачи в выгрузке были на 3 часа раньше, чем в карточке."""
+
+    if moment is None:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(MOSCOW_TZ).replace(tzinfo=None)
 
 
 def _month_label(publish_date: date | None) -> str | None:
@@ -246,8 +262,8 @@ def _tender_row(
 
     return [
         STATUS_LABELS.get(tender.shown_status or "", tender.shown_status),
-        tender.application_start.replace(tzinfo=None) if tender.application_start else None,
-        tender.application_end.replace(tzinfo=None) if tender.application_end else None,
+        _moscow(tender.application_start),
+        _moscow(tender.application_end),
         _days_left(tender.application_end),
         _month_label(tender.publish_date),
         float(tender.price) if tender.price is not None else None,

@@ -1,4 +1,5 @@
 import { MessageSquare, X } from "lucide-react";
+import { useEffect } from "react";
 
 import { Button } from "@/components/base/buttons/button";
 import { Counter } from "@/components/base/badges/counter";
@@ -19,6 +20,16 @@ export function TenderCommentsDrawer({
   items: AiFeedback[] | null;
   onClose: () => void;
 }) {
+  // Escape закрывает, как любую панель BoardUI (17.12.2026): панель лежит поверх шапки
+  // карточки, и без этого её кнопки оставались недоступны с клавиатуры.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   return (
     <div className="absolute inset-0 z-30 flex justify-end">
       <button aria-label="Закрыть комментарии" onClick={onClose} className="flex-1 bg-scrim/40" />
