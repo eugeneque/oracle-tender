@@ -15,7 +15,9 @@ export function formatPrice(price: string | null, currency: string): string | nu
   const value = Number(price);
   if (Number.isNaN(value)) return null;
   const formatted = new Intl.NumberFormat("ru-RU").format(value);
-  return currency === "RUB" ? `${formatted} ₽` : `${formatted} ${currency}`;
+  // Код валюты бывает строчным («rub» у Тендерплана до 17.12.2026) — сравниваем без регистра.
+  const code = (currency || "RUB").toUpperCase();
+  return code === "RUB" ? `${formatted} ₽` : `${formatted} ${code}`;
 }
 
 /** Время в системе хранится в UTC, а показывается в МСК (раздел 8 ТЗ).

@@ -82,6 +82,21 @@ def test_commercial_tender_keeps_tenderplan_id():
     assert summary.customer_name is None
 
 
+def test_currency_code_is_upper_case():
+    """17.12.2026, боевой: Тендерплан отдаёт «rub», и у 35 тыс. закупок НДС не считался («Валюта закупки
+    не RUB»), а в списке вместо «₽» стояло «rub». Код валюты приводится при разборе любой площадки."""
+
+    from app.services.price_vat_service import vat22
+
+    assert _adapter()._summary({**ITEM_44, "currency": "rub"}).currency == "RUB"
+    assert _adapter()._summary({**ITEM_44, "currency": "eur"}).currency == "EUR"
+    assert _adapter()._summary({**ITEM_44, "currency": None}).currency == "RUB"
+    reason = vat22(Tender(currency=_adapter()._summary({**ITEM_44, "currency": "rub"}).currency, price_vat=None))[
+        "review_reason"
+    ]
+    assert reason != "Валюта закупки не RUB — автоматический расчёт НДС не выполняется"
+
+
 def test_token_goes_to_bearer_header():
     adapter = TenderplanAdapter()
 

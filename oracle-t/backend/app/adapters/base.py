@@ -45,6 +45,12 @@ class TenderSummary:
     okpd2_code: str | None = None
     region_code: str | None = None
 
+    def __post_init__(self) -> None:
+        # Код валюты — заглавными (17.12.2026, миграция 0165). Тендерплан отдаёт «rub», «eur», и у 35 тыс.
+        # закупок валюта была «rub»: сравнения с «RUB» её не узнавали — НДС не считался («Валюта закупки не
+        # RUB»), блок цены не уходил в Bitrix24, а в списке вместо «₽» стояло «rub».
+        self.currency = (self.currency or "RUB").strip().upper() or "RUB"
+
 
 @dataclass
 class TenderDetails(TenderSummary):
