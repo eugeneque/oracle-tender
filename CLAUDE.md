@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0162_model_name_interface`), докстринг миграции объясняет «зачем».
+  (последняя — `0163_incotex_smart_by_model`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -153,6 +153,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   записи (миграция 0161 меняет только дословно ошибочный текст); раздел 217.
 - Код интерфейса внутри названия модели («04» в «СЭБ-1ТМ.04») не читается: `code_decoder._inside_model_name`,
   `Codebook.models`; не-интерфейсные коды («234» у Меркурия) и запись о модели целиком — как раньше; раздел 218.
+- ПП 890 Инкотекса — по модели Меркурия в обозначении (150/204/208/234/238/350 — «да», другие — «нет»):
+  `rules.apply_incotex_smart`; «ПП 890 всех модификаций» не задевает чужие модели под этим ГРСИ
+  (`rules.modification_outside_type`); миграция 0163; раздел 220.
 - Новая версия при открытой вкладке (17.12.2026): номер сборки `__BUILD_ID__` + `version.json`, сверка в
   `nav/updatePulse.ts` → «Вышла новая версия · Обновить»; `index.html` с `no-cache` (`install.sh nginx_index_no_cache`
   правит действующий сайт при обновлении); раздел 215.

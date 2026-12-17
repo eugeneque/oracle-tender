@@ -590,3 +590,96 @@ def test_energomera_smart_applied_once_and_preserves_manual(conn):
     assert get(both) == (False, "rule")
     assert get(manual) == (False, "manual")
     assert rules.apply_energomera_smart(conn) == 0
+
+
+# ── Инкотекс: ПП 890 по модели Меркурия (17.12.2026, раздел 220) ─────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("raw", "mod_name", "expected"),
+    [
+        ("Меркурий 234 ARTM-03 PBR.G", None, True),
+        ("мод.Меркурий 204 ARTMХ2-02 DPOBHR.G", None, True),
+        ("Mercury 238 ART2-02", None, True),
+        ("Меркерий 234 ARTM-03 PBR.G", None, True),  # опечатка поверителя
+        ("исп. Меркурий-150  2-02 DOHRG7", None, True),
+        ("204", None, True),
+        ("234АРТМ2-03 РBR.G", None, True),
+        ("ARTM-01 PBR.G", "Меркурий 234 ARTM-01 POBR.G", True),  # модель — из модификации
+        ("Меркурий 230 ART-02 CLN", None, False),
+        ("Меркурий 231 АТ-01 I", "Меркурий 231 АТ-01 I", False),
+        ("Меркурий 236 ART-02 PQRS", None, False),
+        ("Меркурий 230 AR-01 R", "Меркурий 234 ARTM-00", False),  # написание главнее модификации
+        ("230 В 5(60) А", None, None),  # напряжение, не модель
+        ("ARTM-03 PB.G", None, None),
+        ("ЦЭ6803В М7 Р 32", "Нет модификации", None),
+    ],
+)
+def test_incotex_smart_verdict(raw, mod_name, expected):
+    assert rules.incotex_smart_verdict(raw, mod_name)[0] is expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Меркурий 230 AM-00", True),
+        ("Меркурий 236 ART-02 PQRS", True),
+        ("Меркурий 204", False),
+        ("Меркурий 234 ARTM-03 PBR.G", False),
+        ("Mercury 208", False),
+        ("Нет модификации", False),
+        ("ARTM-03 PBR.G", False),
+        ("ЦЭ6803В М7", False),  # другое семейство — не решаем
+    ],
+)
+def test_modification_outside_type(name, expected):
+    notation = "Меркурий 204, Меркурий 208, Mercury 204, Mercury 208, Меркурий 234, Меркурий 238, Mercury 234, Mercury 238"
+    assert rules.modification_outside_type(name, notation) is expected
+
+
+def test_incotex_smart_applied_once_and_preserves_manual(conn):
+    maker = _scalar(conn, "INSERT INTO meter_market_manufacturers (name) VALUES ('НПК «Инкотекс»') RETURNING id")
+    type_id = _scalar(
+        conn,
+        "INSERT INTO meter_market_types (mit_number, notation, manufacturer_id, in_report) "
+        "VALUES ('75755-19', 'Меркурий 204, Меркурий 234', :m, true) RETURNING id",
+        m=maker,
+    )
+    own = _variant(conn, type_id, "Меркурий 234 ARTM-03 PBR.G")
+    foreign = _variant(conn, type_id, "Меркурий 230 ART-02 CLN")
+    unknown = _variant(conn, type_id, "Без модификации")
+    manual = _variant(conn, type_id, "Меркурий 230 AM-00")
+    conn.execute(
+        text("UPDATE meter_market_variants SET smart_890 = true, smart_890_source = 'manual' WHERE id = :v"),
+        {"v": manual},
+    )
+
+    assert rules.apply_incotex_smart(conn) == 2
+    get = lambda v: tuple(conn.execute(text("SELECT smart_890, smart_890_source FROM meter_market_variants WHERE id = :v"), {"v": v}).one())
+    assert get(own) == (True, "rule")
+    assert get(foreign) == (False, "rule")
+    assert get(unknown) == (None, None)
+    assert get(manual) == (True, "manual")
+    assert rules.apply_incotex_smart(conn) == 0
+
+
+def test_type_smart_skips_foreign_models(conn):
+    """«ПП 890 всех модификаций» у 75755-19 не даёт «да» модификации «Меркурий 230», записанной под этим ГРСИ."""
+
+    from sqlalchemy.orm import Session
+
+    from app.services import meter_market_dictionary as dictionary
+
+    maker = _scalar(conn, "INSERT INTO meter_market_manufacturers (name) VALUES ('НПК «Инкотекс»') RETURNING id")
+    type_id = _scalar(
+        conn,
+        "INSERT INTO meter_market_types (mit_number, notation, manufacturer_id, in_report) "
+        "VALUES ('75755-19', 'Меркурий 204, Меркурий 234', :m, true) RETURNING id",
+        m=maker,
+    )
+    for name in ("Меркурий 234 ARTM-03", "Меркурий 230 AM-00", "Нет модификации"):
+        conn.execute(text("INSERT INTO meter_market_modifications (type_id, name) VALUES (:t, :n)"), {"t": type_id, "n": name})
+    db = Session(bind=conn)
+    assert dictionary.set_type_smart(db, type_id, True) == 2
+    smart = dict(conn.execute(text("SELECT name, smart_890 FROM meter_market_modifications")).all())
+    assert smart == {"Меркурий 234 ARTM-03": True, "Меркурий 230 AM-00": None, "Нет модификации": True}

@@ -232,6 +232,7 @@ def set_variant_smart(db: Session, variant_id: int, value: bool | None) -> Meter
         db.flush()
         rules.apply_mirtek_protocol(db.connection())
         rules.apply_energomera_smart(db.connection())
+        rules.apply_incotex_smart(db.connection())
         db.refresh(variant)
     else:
         variant.smart_890, variant.smart_890_source = value, "manual"
@@ -316,6 +317,11 @@ def set_type_smart(db: Session, type_id: int, value: bool | None) -> int:
     оценит заново). Возвращает, сколько модификаций затронуто."""
 
     rows = db.execute(select(MeterMarketModification).where(MeterMarketModification.type_id == type_id)).scalars().all()
+    if value is not None:
+        # Чужая модель под этим ГРСИ («Меркурий 230» у 75755-19) — не модификация типа: решение аналитика о линейке
+        # её не касается (17.12.2026, раздел 220). Снятие ручных решений («Снять ручные») — у всех, как раньше.
+        notation = db.execute(select(MeterMarketType.notation).where(MeterMarketType.id == type_id)).scalar()
+        rows = [mod for mod in rows if not rules.modification_outside_type(mod.name, notation)]
     for mod in rows:
         if value is None:
             if mod.smart_890_source == "manual":
@@ -997,6 +1003,7 @@ def reapply_after_reset(db: Session, type_id: int, field: str) -> None:
     else:
         rules.apply_mirtek_protocol(db.connection())
         rules.apply_energomera_smart(db.connection())
+        rules.apply_incotex_smart(db.connection())
 
 
 def variant_twins(db: Session, variant_id: int, field: str) -> list[dict[str, Any]]:

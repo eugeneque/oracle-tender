@@ -42,6 +42,7 @@ from app.services import meter_market_ownership as ownership
 
 MIRTEK = "МИРТЕК"
 ENERGOMERA = "Энергомера"
+INCOTEX_LIKE = "%Инкотекс%"  # «НПК «Инкотекс»» — кавычки в названии бывают разные
 SMART_UNIT = "Умный учет"
 # Строки, к которым относится замечание «не производим несоответствующие» (ключи нормализации).
 MIRTEK_BASE_NAMES = ("МИРТЕК-12-РУ", "МИРТЕК-212-РУ", "МИРТЕК-232-РУ")
@@ -1040,6 +1041,110 @@ def apply_energomera_smart(conn: Connection) -> int:
     return changed
 
 
+# ── ИНКОТЕКС: ПП 890 по модели Меркурия в обозначении (17.12.2026, раздел 220) ──────────────
+
+# Аналитик 17.12.2026: «Меркурий 204, 208, 234, 238, 150, 350 соответствуют ПП РФ 890 — на все эти ПУ»; «есть ещё,
+# например, Меркурий 230 — они не соответствуют». Поверители пишут Меркурий 230/231/236 и под ГРСИ 75755-19
+# (Меркурий 204/208/234/238), поэтому решает модель в самом обозначении, а не номер ГРСИ.
+INCOTEX_SMART_MODELS = frozenset({"150", "204", "208", "234", "238", "350"})
+INCOTEX_SMART_YES = "модель Меркурий {m} — соответствует ПП 890 (аналитик 17.12.2026: Меркурий 150, 204, 208, 234, 238, 350)"
+INCOTEX_SMART_NO = (
+    "модель Меркурий {m} — не соответствует ПП 890 (аналитик 17.12.2026: соответствуют только Меркурий 150, 204, 208, "
+    "234, 238, 350)"
+)
+# «Меркурий 234», «Mercury 204», «мод.Меркурий-234», опечатка «Меркерий 234»; без слова — номер модели в начале
+# («204», «234 ARTM-03», «234АРТМ2-03»), но не напряжение («230 В»).
+_MERCURY_WORD = re.compile(r"(?:МЕРК[УЕ]РИЙ|MERCURY)\W*(\d{3})(?!\d)")
+_MERCURY_LEAD = re.compile(r"^\W*(\d{3})(?!\d)(?!\s*[ВV](?![A-ZА-Я]))")
+
+
+def mercury_model(value: str | None) -> str | None:
+    """Номер модели Меркурия в обозначении или названии модификации; `None` — модели нет («ARTM-03 PBR.G»)."""
+
+    upper = (value or "").upper()
+    found = _MERCURY_WORD.search(upper) or _MERCURY_LEAD.match(upper)
+    return found.group(1) if found else None
+
+
+def incotex_smart_verdict(raw: str | None, modification_name: str | None = None) -> tuple[bool | None, str | None]:
+    """ПП 890 обозначения Инкотекса по модели: из написания, а без модели в нём — из названия модификации
+    («ARTM-01 PBR.G» привязано к «Меркурий 234 ARTM-01 POBR.G»). Модели нет нигде — правило не применяется."""
+
+    model = mercury_model(raw) or mercury_model(modification_name)
+    if model is None:
+        return None, None
+    if model in INCOTEX_SMART_MODELS:
+        return True, INCOTEX_SMART_YES.format(m=model)
+    return False, INCOTEX_SMART_NO.format(m=model)
+
+
+def apply_incotex_smart(conn: Connection) -> int:
+    """Выставить ПП 890 написаниям типов Инкотекса по модели Меркурия; ручные решения аналитика сохраняются,
+    повторный запуск ничего не меняет. Ручное решение модификации («ПП 890 всех модификаций» типа) в отчёте главнее
+    правила по написанию — поэтому решение по типу не ложится на модификации чужих моделей
+    (`modification_outside_type`), иначе «Меркурий 230» под 75755-19 получал бы «да»."""
+
+    rows = conn.execute(
+        text(
+            "SELECT v.id, v.raw, m.name, v.smart_890, v.smart_890_source, v.smart_890_note FROM meter_market_variants v "
+            "JOIN meter_market_types t ON t.id = v.type_id JOIN meter_market_manufacturers f ON f.id = t.manufacturer_id "
+            "LEFT JOIN meter_market_modifications m ON m.id = v.modification_id "
+            "WHERE f.name ILIKE :f AND v.excluded_reason IS NULL AND v.smart_890_source IS DISTINCT FROM 'manual'"
+        ),
+        {"f": INCOTEX_LIKE},
+    ).all()
+    now = datetime.now(timezone.utc)
+    changed = 0
+    marks = ownership.touched(conn)  # принятое/подтверждённое пользователем не пересчитываем (раздел 165)
+    for variant_id, raw, mod_name, current, source, note in rows:
+        if marks.variant(variant_id, "smart_890"):
+            continue
+        verdict, why = incotex_smart_verdict(raw, mod_name)
+        if verdict is None:
+            if source == "rule":
+                conn.execute(
+                    text("UPDATE meter_market_variants SET smart_890 = NULL, smart_890_source = NULL, "
+                         "smart_890_note = NULL, smart_890_at = NULL WHERE id = :v"),
+                    {"v": variant_id},
+                )
+                changed += 1
+            continue
+        if current is verdict and source == "rule" and note == why:
+            continue
+        conn.execute(
+            text("UPDATE meter_market_variants SET smart_890 = :s, smart_890_source = 'rule', smart_890_note = :n, "
+                 "smart_890_at = :at WHERE id = :v"),
+            {"s": verdict, "n": why, "at": now, "v": variant_id},
+        )
+        changed += 1
+    return changed
+
+
+_BRAND_MODEL = re.compile(r"^([A-ZА-ЯЁ]+)(\d+)")
+
+
+def _brand_models(notation: str | None) -> dict[str, set[str]]:
+    """«Меркурий 204, Меркурий 208, Mercury 234» → {«МЕРКУРИЙ»: {204, 208}, «МЕRСURУ»: {234}}."""
+
+    found: dict[str, set[str]] = {}
+    for key in _notation_models(notation):
+        if (m := _BRAND_MODEL.match(key)) is not None:
+            found.setdefault(m.group(1), set()).add(m.group(2))
+    return found
+
+
+def modification_outside_type(name: str | None, notation: str | None) -> bool:
+    """Модификация другой модели того же семейства, что в «Обозначении» типа: «Меркурий 230 AM-00» у типа
+    «Меркурий 204, …, Меркурий 238» — поверитель записал её под чужим ГРСИ. Решение «ПП 890 всех модификаций» типа
+    её не касается (17.12.2026, раздел 220). Название без модели («Нет модификации») или другое семейство — своя."""
+
+    m = _BRAND_MODEL.match(_model_key(name or ""))
+    if m is None:
+        return False
+    models = _brand_models(notation).get(m.group(1))
+    return models is not None and m.group(2) not in models
+
+
 def apply_smart_unit_split(conn: Connection) -> int:
     """Поверки «Нет модификации» с U в номере у 61891-15 → «Умный учет», исполнение D17-2."""
 
@@ -1213,8 +1318,10 @@ def apply_all(conn: Connection) -> dict[str, int]:
     stale_blanket = apply_mirtek_stale_blanket_smart(conn)
     protocol = apply_mirtek_protocol(conn)
     energomera = apply_energomera_smart(conn)
+    incotex = apply_incotex_smart(conn)
     return {
         "energomera_smart": energomera,
+        "incotex_smart": incotex,
         "mirtek_stale_blanket": stale_blanket,
         "mirtek_excluded": excluded,
         "mirtek_typos": typos,
