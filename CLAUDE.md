@@ -172,6 +172,9 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   модели в каталоге (`gisp_extract`: чья строка — марка в наименовании, иначе организация; тип — по наименованию или
   моделям каталога через `registry_polling.row_matches`), «✓в» в сводке допусков; параметр 35 — только при реестре,
   названном по `detect_registries`; раздел 229.
+- Каталог из выписки ГИСП (18.12.2026): годная запись производителя справочника без модели — база «требует проверки»
+  (`gisp_catalog.sync` при опросе ГИСП до раскладки, `data_source = "gisp"`, свёртка «-2»/«(5-100)»/полного обозначения),
+  обход сайта забирает базу (`adopt_for_site`), новых производителей не заводит; «Нет в ПП 719» в каталоге; раздел 230.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

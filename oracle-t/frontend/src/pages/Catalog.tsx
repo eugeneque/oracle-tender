@@ -214,7 +214,9 @@ export function CatalogPage() {
   const [hideDiscontinued, setHideDiscontinued] = useState(readHideDiscontinued);
   // Фильтр «ПП 719» (замечание Акулова 17.12.2026, раздел 227): лишние исполнения не удаляются из
   // каталога, а скрываются — остаются модели с действующей записью ГИСП и баллом не ниже порога года.
-  const [pp719Only, setPp719Only] = useState(false);
+  // «Нет в ПП 719» (раздел 230): модели с сайта без годной записи ГИСП — отдельной выборкой; базы,
+  // которых не хватало, каталог заводит сам из выписки.
+  const [pp719Filter, setPp719Filter] = useState<"any" | "pp719" | "no719">("any");
   // Открытая запись «серия + корпус»: ключ и её исполнения в выдаче.
   const [openFamily, setOpenFamily] = useState<{ key: string; products: Product[] } | null>(null);
 
@@ -279,10 +281,18 @@ export function CatalogPage() {
     () => products.filter((p) => p.pp719 && (!hideDiscontinued || p.status !== "discontinued")).length,
     [products, hideDiscontinued],
   );
+  const no719Products = useMemo(
+    () => products.filter((p) => !p.pp719 && (!hideDiscontinued || p.status !== "discontinued")).length,
+    [products, hideDiscontinued],
+  );
   const visibleProducts = useMemo(
     () =>
-      products.filter((p) => (!hideDiscontinued || p.status !== "discontinued") && (!pp719Only || p.pp719)),
-    [products, hideDiscontinued, pp719Only],
+      products.filter(
+        (p) =>
+          (!hideDiscontinued || p.status !== "discontinued") &&
+          (pp719Filter === "any" || (pp719Filter === "pp719" ? p.pp719 : !p.pp719)),
+      ),
+    [products, hideDiscontinued, pp719Filter],
   );
   const productsNeedingReview = useMemo(() => products.filter((p) => p.review_status === "needs_review").length, [products]);
 
@@ -334,7 +344,7 @@ export function CatalogPage() {
     if (restoringProduct.current) restoringProduct.current = false;
     else setOpenProductId(null);
     setOpenFamily(null);
-    setPp719Only(false);
+    setPp719Filter("any");
     setNotice(null);
     void run("manufacturer", () => loadManufacturerData(selectedId));
   }, [selectedId]);
@@ -863,11 +873,12 @@ export function CatalogPage() {
                           <SegmentedControl
                             size="sm"
                             ariaLabel="Соответствие ПП 719"
-                            value={pp719Only ? "pp719" : "any"}
-                            onChange={(v) => setPp719Only(v === "pp719")}
+                            value={pp719Filter}
+                            onChange={(v) => setPp719Filter(v as "any" | "pp719" | "no719")}
                             segments={[
                               { value: "any", label: "Любые" },
                               { value: "pp719", label: `ПП 719 · ${new Date().getFullYear()}: ${pp719Products}` },
+                              { value: "no719", label: `Нет в ПП 719: ${no719Products}` },
                             ]}
                           />
                         )}
@@ -911,7 +922,7 @@ export function CatalogPage() {
                       <p className="py-6 text-sm text-zinc-500">Моделей пока нет.</p>
                     ) : visibleProducts.length === 0 ? (
                       <p className="py-6 text-sm text-zinc-500">
-                        {pp719Only ? "Под фильтр не подошла ни одна модель." : "Все модели производителя сняты с производства."}
+                        {pp719Filter !== "any" ? "Под фильтр не подошла ни одна модель." : "Все модели производителя сняты с производства."}
                       </p>
                     ) : (
                       <div className="rounded-xl border border-white/[0.08]">

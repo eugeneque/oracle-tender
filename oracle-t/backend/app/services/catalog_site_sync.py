@@ -587,6 +587,14 @@ def _upsert_product(
 
     model_name = _preferred_model_name(item, details)
     product = db.scalar(select(Product).where(Product.source_url == item.url))
+    if product is None:
+        # База, заведённая из выписки ГИСП (раздел 230), — та же модель, что появилась на сайте:
+        # обход забирает её, а не заводит вторую.
+        from app.services.gisp_catalog import adopt_for_site
+
+        product = adopt_for_site(db, manufacturer.id, item.model_code)
+        if product is not None:
+            product.source_url = item.url
     created = product is None
     if product is None:
         product = Product(manufacturer_id=manufacturer.id, source_url=item.url)

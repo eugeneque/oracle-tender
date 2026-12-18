@@ -183,6 +183,10 @@ export function ProductMatrix({
       p.model_name.trim() !== label ? p.model_name : null,
       p.execution ? `Исполнение: ${p.execution}` : null,
       p.data_source === "fgis" ? `Заведена из реестра ФГИС${p.registry_modification ? `: ${p.registry_modification}` : ""}` : null,
+      // Раздел 230: база из выписки ГИСП — модели под годную запись в каталоге не было.
+      p.data_source === "gisp" && !needsReview
+        ? "Заведена из выписки ГИСП (ПП 719): модели под эту запись в каталоге не было"
+        : null,
       familyIds.has(p.id) ? "Запись на всю серию, без кода корпуса: показана во всех столбцах, где у серии есть корпус" : null,
       needsReview ? `Проверить: ${p.review_reason ?? "нужна проверка"}` : null,
     ]

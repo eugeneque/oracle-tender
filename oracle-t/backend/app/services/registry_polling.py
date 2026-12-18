@@ -79,7 +79,9 @@ POLL_RUNNING = "running"
 # 8 — 17.12 (замечания Акулова: корпус Энергомеры «CE207 R7» сверяется с корпусом модели —
 # `_series_corpora`; запись своей организации лучше записи контрактного производителя; строка
 # с точным обозначением модели лучше строки, где за ним приклеена буква — «M2M-1» ≠ «M2M-1С»).
-MATCH_RULES_VERSION = 8
+# 9 — 18.12 (годные записи ГИСП без модели в каталоге заводятся базовыми моделями до раскладки —
+# `gisp_catalog.sync`, раздел 230).
+MATCH_RULES_VERSION = 9
 # После неудачного опроса (реестр не ответил) при перезапусках не долбить его снова и снова.
 _RETRY_AFTER_ERROR_HOURS = 6
 
@@ -557,8 +559,9 @@ def run_poll(
     poll.rows_relevant = len(rows)
     poll.rows = [_row_to_json(row) for row in rows]
     poll.rules_version = MATCH_RULES_VERSION
+    catalog_note = _catalog_from_extract(db, registry, rows)
     _apply_rows(db, poll, registry, rows)
-    market_note = ""
+    market_note = catalog_note
     if registry == AdmissionRegistry.INDUSTRIAL_PRODUCTS.value:
         # Те же строки — модификациям отчёта «Рынок ПУ» (раздел 79 ARCHITECTURE.md): дата
         # внесения в РПП — точка отсчёта отчёта о локализации. Сбой здесь опрос не роняет.
@@ -566,7 +569,7 @@ def run_poll(
             from app.services.meter_market_gisp import apply_gisp_rows
 
             market = apply_gisp_rows(db, rows)
-            market_note = f"; модификаций рынка ПУ найдено {market.matched}" + (
+            market_note += f"; модификаций рынка ПУ найдено {market.matched}" + (
                 f", баллы расходятся со справочником аналитика у {market.score_mismatch}" if market.score_mismatch else ""
             )
         except Exception as exc:  # noqa: BLE001
@@ -590,6 +593,24 @@ def run_poll(
             f"{poll.products_checked}, записей обновлено {poll.records_saved}{market_note}"
         ),
     )
+
+
+def _catalog_from_extract(db: Session, registry: str, rows: list[RegistryRow]) -> str:
+    """Базовые модели из выписки ГИСП (раздел 230) — до раскладки строк, чтобы новая модель получила
+    свою запись тем же правилом. Сбой не роняет опрос: заведённое откатывается, записи раскладываются
+    по прежнему каталогу."""
+
+    if registry != AdmissionRegistry.INDUSTRIAL_PRODUCTS.value:
+        return ""
+    from app.services import gisp_catalog
+
+    try:
+        with db.begin_nested():
+            outcome = gisp_catalog.sync(db, rows)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"Базовые модели из выписки ГИСП не заведены: {exc}")
+        return ""
+    return f"; из выписки заведено моделей {len(outcome.created)}" if outcome.created else ""
 
 
 def _contract_note(keys: _ProductKeys, row: RegistryRow) -> str:
@@ -769,6 +790,7 @@ def rematch_from_snapshot(db: Session, source: AdmissionRegistryPoll) -> Admissi
     poll.rows_relevant = len(rows)
     poll.rows = source.rows
     poll.rules_version = MATCH_RULES_VERSION
+    catalog_note = _catalog_from_extract(db, source.registry, rows)
     _apply_rows(db, poll, source.registry, rows)
     when = (source.finished_at or source.started_at).astimezone().strftime("%d.%m.%Y")
     return _finish(
@@ -778,6 +800,7 @@ def rematch_from_snapshot(db: Session, source: AdmissionRegistryPoll) -> Admissi
         message=(
             f"Пересопоставление после обновления по строкам опроса {when}: моделей найдено "
             f"{poll.products_found} из {poll.products_checked}, записей обновлено {poll.records_saved}"
+            f"{catalog_note}"
         ),
     )
 
