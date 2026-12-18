@@ -674,15 +674,36 @@ def tender_overview(db: Session, tender: Tender) -> dict:
 
     manufacturers = []
     if asked:
+        # Выписка ГИСП (раздел 229): записи производителя на приборы типа закупки, даже если к
+        # модели каталога они не привязаны, — матрица ставит по ним «соответствует», и сводка
+        # над матрицей не должна показывать у того же производителя «не проверялось».
+        extract = None
+        wanted: set[str] | None = None
+        if AdmissionRegistry.INDUSTRIAL_PRODUCTS.value in asked:
+            from app.services.gisp_extract import Extract
+            from app.services.meter_kind import kind_group
+
+            extract = Extract(db)
+            wanted = {kind_group(code) for code in (tender.meter_kinds or [])} or None
         for manufacturer in db.scalars(
             select(Manufacturer).order_by(Manufacturer.is_mirtek.desc(), Manufacturer.legal_name)
         ):
+            gisp = extract.fitting(manufacturer, wanted) if extract is not None else []
             manufacturers.append(
                 {
                     "manufacturer_id": manufacturer.id,
                     "name": manufacturer.brand_name or manufacturer.legal_name,
                     "is_mirtek": manufacturer.is_mirtek,
                     "registries": manufacturer_summary(db, manufacturer),
+                    "gisp_extract": [
+                        {
+                            "record_number": item.row.record_number,
+                            "product_name": item.row.product_name,
+                            "score": item.row.score,
+                            "valid_to": item.row.valid_to,
+                        }
+                        for item in gisp
+                    ],
                 }
             )
 

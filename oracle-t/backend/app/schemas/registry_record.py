@@ -115,11 +115,21 @@ class TenderRegistryRequirementOut(BaseModel):
     registries: list[str]
 
 
+class GispExtractRecordOut(BaseModel):
+    """Годная запись выписки ГИСП производителя на прибор типа закупки (раздел 229)."""
+
+    record_number: str | None
+    product_name: str
+    score: float | None
+    valid_to: date | None
+
+
 class TenderRegistryManufacturerOut(BaseModel):
     manufacturer_id: uuid.UUID
     name: str
     is_mirtek: bool
     registries: dict[str, RegistryManufacturerStateOut]
+    gisp_extract: list[GispExtractRecordOut] = Field(default_factory=list)
 
 
 class TenderRegistryCheckOut(BaseModel):

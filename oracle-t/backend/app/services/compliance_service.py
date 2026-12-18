@@ -69,6 +69,7 @@ from app.models.analysis import (
 )
 from app.models.log import LogLevel
 from app.models.manufacturer import Manufacturer, Product, ProductCharacteristic, ProductStatus, SiType
+from app.models.registry_record import AdmissionRegistry
 from app.models.tender import Tender
 from app.models.user import User
 from app.services import characteristic_values, product_form_factor
@@ -1645,7 +1646,15 @@ def _admission_registry(requirement: Requirement) -> str | None:
     # «не соответствует» может быть про ГОСТ. Предмет требования — сам реестр или запись в нём.
     text = (requirement.normalized_text or requirement.text or "").strip()
     subject = text.split(":", 1)[0] if ":" in text[:120] else text[:120]
-    return registry if _REGISTRY_SUBJECT_RE.search(subject) else None
+    if not _REGISTRY_SUBJECT_RE.search(subject):
+        return None
+    # Параметр 35 стоит и у «Государственного реестра средств измерений», «реестра российского
+    # ПО», «реестра радиоэлектронной продукции» (копия боевой базы 18.12.2026: 17 таких из 1408
+    # ячеек): «реестр» в предмете есть, а запись ГИСП по ПП 719 их не подтверждает. Реестр должен
+    # быть назван так, как его узнаёт `detect_registries`.
+    from app.services.registry_records_service import detect_registries
+
+    return registry if registry in detect_registries(f"{requirement.text or ''} {text}") else None
 
 
 def _wanted_groups(tender: Tender, requirements: list[Requirement], requirement: Requirement) -> set[str] | None:
@@ -1677,14 +1686,21 @@ def apply_registry_records(
     поэтому и итог «есть ли подходящая запись» — кодом. Запись должна действовать, у ПП 719 —
     набирать проходной балл и не меньше баллов, названных в требовании; модель — того типа,
     который просит закупка. Исправления специалиста и правила кода не трогаются; ячейка ПП 719
-    всё равно уходит на ручную проверку (`_save_entries`)."""
+    всё равно уходит на ручную проверку (`_save_entries`).
+
+    ПП 719 без модели в каталоге (созвон 17.12.2026, раздел 229): записи нет ни у одной модели
+    производителя, но в выписке ГИСП у него есть действующая запись с проходным баллом на прибор
+    того типа, который просит закупка, — тоже «соответствует», с номером и баллами записи
+    (`gisp_extract`). Так же решается и «нет данных»: модель видит только записи моделей каталога,
+    а у ОЭС, Каскада, НАРТИС-И100-SP1-2 записи есть, а моделей нет."""
 
     from app.services import registry_records_service as records_service
 
     cache: dict[str, list] = {}
+    extract = None
     for index, requirement in enumerate(requirements, start=1):
         verdict = verdicts.get(index)
-        if verdict is None or verdict.status != ComplianceStatus.NOT_MEETS.value:
+        if verdict is None or verdict.status not in (ComplianceStatus.NOT_MEETS.value, ComplianceStatus.NO_DATA.value):
             continue
         if verdict.source in ("human", "rule", "tz"):
             continue
@@ -1702,6 +1718,28 @@ def apply_registry_records(
             if item.usable and (needed is None or item.record.score is None or item.record.score >= needed)
         ]
         if not usable:
+            if registry != AdmissionRegistry.INDUSTRIAL_PRODUCTS.value:
+                continue
+            if extract is None:
+                from app.services.gisp_extract import Extract
+
+                extract = Extract(db)
+            found = extract.fitting(manufacturer, _wanted_groups(tender, requirements, requirement), needed=needed)
+            if not found:
+                continue
+            from app.services.gisp_extract import describe
+
+            verdicts[index] = RequirementVerdict(
+                number=index,
+                status=ComplianceStatus.MEETS.value,
+                source="registry",
+                explanation=(
+                    f"Выписка ГИСП (ПП 719): действующая запись {describe(found[0].row)}"
+                    + (f"; ещё записей производителя для этого типа: {len(found) - 1}" if len(found) > 1 else "")
+                    + ". Запись не привязана к модели каталога — сверьте исполнение."
+                )[:300],
+                confidence=0.85,
+            )
             continue
         best = usable[0]
         verdicts[index] = RequirementVerdict(

@@ -3,7 +3,7 @@ import { ExternalLink, ShieldCheck } from "lucide-react";
 
 import { ApiError, api } from "../../api/client";
 import type { TenderRegistryCheck } from "../../api/types";
-import { registryStateStyle } from "../../utils/format";
+import { formatDate, registryStateStyle } from "../../utils/format";
 
 // Проверка допусков по закупке: реестр промпродукции (ПП 719), ЗАК ПАО «Россети»,
 // реестр российского ПО (замечание тестировщика 16.09.2026).
@@ -15,6 +15,10 @@ import { registryStateStyle } from "../../utils/format";
 //
 // Серое «не проверялось» — не приговор: запись просто не заведена. Занести её можно в
 // каталоге, в карточке модели, — ссылка на реестр там же.
+//
+// ПП 719 по выписке ГИСП (раздел 229): у производителя есть годная запись на прибор типа
+// закупки, но к модели каталога она не привязана (ОЭС, Каскад, Матрица…). Матрица ставит по ней
+// «соответствует», поэтому и здесь — «✓» с пометкой «в» (по выписке), а не «—».
 
 const STATE_SHORT: Record<string, string> = {
   active: "✓",
@@ -99,21 +103,45 @@ export function TenderRegistryBlock({ tenderId }: { tenderId: string }) {
                 </td>
                 {registries.map((registry) => {
                   const cell = row.registries[registry.key];
-                  const state = cell?.state ?? "unknown";
+                  const modelState = cell?.state ?? "unknown";
+                  const extract = registry.key === "industrial_products" ? row.gisp_extract ?? [] : [];
+                  // Записи моделей не годятся (или их нет), а выписка ГИСП даёт годную — «✓ в».
+                  const byExtract =
+                    extract.length > 0 && modelState !== "active" && modelState !== "expiring";
+                  const state = byExtract ? "active" : modelState;
                   const style = registryStateStyle(state);
-                  const title =
+                  const models =
                     cell && cell.products.length > 0
                       ? cell.products.map((p) => `${p.model_name}: ${p.summary}`).join("\n")
                       : "запись по моделям не заведена — внести можно в каталоге, в карточке модели";
+                  const extractLines = extract
+                    .slice(0, 5)
+                    .map(
+                      (r) =>
+                        `№ ${r.record_number ?? "—"} ${r.product_name}` +
+                        (r.score != null ? ` · ${r.score} балл.` : "") +
+                        (r.valid_to ? ` · до ${formatDate(r.valid_to)}` : "")
+                    );
+                  const extractTitle =
+                    extract.length > 0
+                      ? `\n\nВыписка ГИСП — годные записи на приборы типа закупки (${extract.length}):\n` +
+                        extractLines.join("\n") +
+                        (extract.length > 5 ? `\n…и ещё ${extract.length - 5}` : "")
+                      : "";
                   return (
                     <td key={registry.key} className="px-1.5 py-1.5 text-center">
                       <span
-                        title={`${style.label}\n${title}`}
+                        title={`${byExtract ? "По выписке ГИСП" : style.label}\n${models}${extractTitle}`}
                         className={`inline-flex h-6 min-w-6 items-center justify-center rounded-md px-1 text-xs ${style.className}`}
                       >
                         {STATE_SHORT[state]}
-                        {cell && cell.products.length > 1 && (
-                          <span className="ml-0.5 text-[10px] opacity-70">{cell.products.length}</span>
+                        {byExtract ? (
+                          <span className="ml-0.5 text-[10px] opacity-70">в</span>
+                        ) : (
+                          cell &&
+                          cell.products.length > 1 && (
+                            <span className="ml-0.5 text-[10px] opacity-70">{cell.products.length}</span>
+                          )
                         )}
                       </span>
                     </td>
@@ -126,8 +154,9 @@ export function TenderRegistryBlock({ tenderId }: { tenderId: string }) {
       </div>
 
       <div className="px-3 py-2 text-[11px] text-zinc-600">
-        ✓ действует · ! истекает в ближайшие 90 дней · ✕ истекла или проверено, что записи нет ·
-        — не проверялось (запись не заведена)
+        ✓ действует · ✓в — по выписке ГИСП, запись не привязана к модели каталога · ! истекает в
+        ближайшие 90 дней · ✕ истекла или проверено, что записи нет · — не проверялось (запись не
+        заведена)
       </div>
     </div>
   );

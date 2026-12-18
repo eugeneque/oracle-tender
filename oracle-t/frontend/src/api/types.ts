@@ -2422,6 +2422,13 @@ export interface TenderRegistryCheck {
         }[];
       }
     >;
+    /** Годные записи выписки ГИСП на приборы типа закупки — и без модели в каталоге (раздел 229). */
+    gisp_extract: {
+      record_number: string | null;
+      product_name: string;
+      score: number | null;
+      valid_to: string | null;
+    }[];
   }[];
 }
 

@@ -323,10 +323,16 @@ def _tail_ok(keys: _ProductKeys, folded_raw: str) -> bool:
     return not row_tails or bool(row_tails & keys.variants)
 
 
-def _product_keys(db: Session) -> list[_ProductKeys]:
+def _product_keys(db: Session, manufacturer_id: uuid.UUID | None = None) -> list[_ProductKeys]:
+    """Ключи сопоставления моделей; `manufacturer_id` — только моделей одного производителя
+    (выписка ГИСП узнаёт тип строки по его моделям, `gisp_extract`): все 700+ моделей — 0,7 с."""
+
     manufacturers = {m.id: m for m in db.scalars(select(Manufacturer))}
     si_types = {s.id: s for s in db.scalars(select(SiType))}
-    products = list(db.scalars(select(Product)))
+    query = select(Product)
+    if manufacturer_id is not None:
+        query = query.where(Product.manufacturer_id == manufacturer_id)
+    products = list(db.scalars(query))
     aliases = _type_aliases(products, si_types)
     keys: list[_ProductKeys] = []
     for product in products:
@@ -384,32 +390,43 @@ def _row_bodies(keys: _ProductKeys, folded_raw: str) -> set[str]:
     return bodies
 
 
+def row_matches(keys: _ProductKeys, row: RegistryRow, folded_raw: str, folded_org: str) -> tuple[bool, int] | None:
+    """Относится ли строка реестра к модели: `(своя организация, точность совпадения)` или
+    `None`. Одно правило для выбора записи модели (`_best_row`) и для выписки ГИСП — тип прибора
+    строки по моделям каталога (`gisp_extract`, раздел 229)."""
+
+    if not any(pattern.search(folded_raw) for pattern in keys.patterns):
+        return None
+    if not _corpus_ok(keys, folded_raw):
+        return None
+    # Обозначение типа есть, но за ним названы только другие корпуса: ГИСП
+    # «МИРТЕК-32-РУ-D37-2» — не запись МИРТЕК-232-РУ-SP37, перечень ЗАК «…-W31, -W32,
+    # -SP31» — не допуск SP37 (замечание 12.11.2026). Строка без кодов корпусов
+    # относится ко всему типу и засчитывается, как раньше.
+    bodies = _row_bodies(keys, folded_raw) if keys.body else set()
+    if bodies and keys.body not in bodies:
+        return None
+    # Свой корпус назван — хвост за ним («D17-2»: уровень локализации, «-A1R1-230…»:
+    # исполнение) модель не меняет. Раньше без «Обозначения по реестру» хвост «D17-2» не
+    # совпадал с «D17», и действующие записи D17-2 со 114 баллами отбрасывались (14.12.2026).
+    if keys.body not in bodies and not _tail_ok(keys, folded_raw):
+        return None
+    # У ГИСП есть колонка организации: обозначение чужого производителя не засчитывается.
+    # Исключение — бренд в самом наименовании: «МИРТЕК-32-РУ» в реестре ГИСП записан на
+    # контрактного производителя ООО «РИМ-РУС» (выгрузка 26.10.2026), и это наш прибор.
+    own_org = not folded_org or not keys.manufacturer_tokens or any(t in folded_org for t in keys.manufacturer_tokens)
+    if not own_org and not any(t in _fold(row.product_name) for t in keys.manufacturer_tokens):
+        return None
+    return own_org, _match_specificity(keys, folded_raw)
+
+
 def _best_row(keys: _ProductKeys, rows: list[tuple[RegistryRow, str, str]]) -> RegistryRow | None:
     found: list[tuple[RegistryRow, bool, int]] = []
     for row, folded_raw, folded_org in rows:
-        if not any(pattern.search(folded_raw) for pattern in keys.patterns):
+        matched = row_matches(keys, row, folded_raw, folded_org)
+        if matched is None:
             continue
-        if not _corpus_ok(keys, folded_raw):
-            continue
-        # Обозначение типа есть, но за ним названы только другие корпуса: ГИСП
-        # «МИРТЕК-32-РУ-D37-2» — не запись МИРТЕК-232-РУ-SP37, перечень ЗАК «…-W31, -W32,
-        # -SP31» — не допуск SP37 (замечание 12.11.2026). Строка без кодов корпусов
-        # относится ко всему типу и засчитывается, как раньше.
-        bodies = _row_bodies(keys, folded_raw) if keys.body else set()
-        if bodies and keys.body not in bodies:
-            continue
-        # Свой корпус назван — хвост за ним («D17-2»: уровень локализации, «-A1R1-230…»:
-        # исполнение) модель не меняет. Раньше без «Обозначения по реестру» хвост «D17-2» не
-        # совпадал с «D17», и действующие записи D17-2 со 114 баллами отбрасывались (14.12.2026).
-        if keys.body not in bodies and not _tail_ok(keys, folded_raw):
-            continue
-        # У ГИСП есть колонка организации: обозначение чужого производителя не засчитывается.
-        # Исключение — бренд в самом наименовании: «МИРТЕК-32-РУ» в реестре ГИСП записан на
-        # контрактного производителя ООО «РИМ-РУС» (выгрузка 26.10.2026), и это наш прибор.
-        own_org = not folded_org or not keys.manufacturer_tokens or any(t in folded_org for t in keys.manufacturer_tokens)
-        if not own_org and not any(t in _fold(row.product_name) for t in keys.manufacturer_tokens):
-            continue
-        found.append((row, own_org, _match_specificity(keys, folded_raw)))
+        found.append((row, *matched))
     if not found:
         return None
     # Из нескольких записей — сначала действующая и годная для закупок по баллам ПП 719
