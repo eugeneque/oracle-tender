@@ -269,6 +269,15 @@ class BitrixAiPreview(BaseModel):
     size_bytes: int
 
 
+class BitrixRejectedItem(BaseModel):
+    section: str
+    type: str
+    key: str
+    title: str
+    code: str
+    reason: str
+
+
 class BitrixAiRequestOut(BaseModel):
     id: str
     tender_id: str
@@ -290,6 +299,11 @@ class BitrixAiRequestOut(BaseModel):
     attempts: int
     retryable: bool
     sent_at: datetime | None
+    # Частичный приём (раздел 231): портал принял пакет, но не все строки.
+    partial: bool = False
+    items_received: int | None = None
+    items_accepted: int | None = None
+    rejected_items: list[BitrixRejectedItem] = []
 
 
 class BitrixTenderState(BaseModel):

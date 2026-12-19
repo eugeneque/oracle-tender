@@ -35,7 +35,14 @@ class TenderWinner(Base):
     winner_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     # Победитель — одно из наших юрлиц (ИНН из «Моей компании»).
     is_ours: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Откуда взят договор (`source`) и откуда — наименование победителя (`winner_source`): у 223-ФЗ
+    # договор есть в открытых данных ЕИС, а поставщика в нём нет — победителя даёт итоговый
+    # протокол (19.12.2026, раздел 231).
     source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    winner_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    contract_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    contract_status: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    execution_end: Mapped[date | None] = mapped_column(Date, nullable=True)
     contract_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
     concluded_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     source_url: Mapped[str | None] = mapped_column(Text, nullable=True)

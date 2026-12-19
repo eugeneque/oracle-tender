@@ -243,12 +243,23 @@ def test_silent_documentation_keeps_competitor_in_caveats():
     verdicts[3] = RequirementVerdict(
         number=3, status=ComplianceStatus.MEETS.value, source="catalog", explanation="", confidence=0.9
     )
-    requirements = [REQUIREMENTS[0], _requirement("Класс точности 1"), REQUIREMENTS[2]]
+    # Без «или эквивалент» в самом требовании: оговорка в требовании допускает эквивалент и при
+    # молчащей документации (раздел 231, сделка 2092).
+    requirements = [
+        _requirement("Модель прибора: CE207 R7.849.2.OG.QUVLF GS01 SPDs", vendor="Энергомера", criticality=Criticality.CRITICAL.value),
+        _requirement("Класс точности 1"),
+        REQUIREMENTS[2],
+    ]
     apply_reference_rules(MIRTEK, requirements, verdicts, reference, [MIRTEK, ENERGOMERA])
 
     assert verdicts[1].status == ComplianceStatus.PARTIAL.value
     assert "проверить" in verdicts[1].explanation
     assert decide_verdict(requirements, verdicts)[0] == "caveats"
+
+    verdicts = _no_data(3)
+    apply_reference_rules(MIRTEK, [REQUIREMENTS[0]], verdicts, reference, [MIRTEK, ENERGOMERA])
+    assert verdicts[1].status == ComplianceStatus.PARTIAL.value
+    assert "эквивалент допускается" in verdicts[1].explanation
 
 
 def _verdict(status: str, explanation: str) -> RequirementVerdict:

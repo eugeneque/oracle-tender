@@ -124,7 +124,8 @@ DELAY_BETWEEN_TENDERS_SECONDS = 2.0
 MANUAL_CHECK_INTERVAL = timedelta(hours=6)
 
 # Закупка закрыта — проверять дальше нечего: наблюдение (и ручное, и автоматическое)
-# останавливается после прохода, в котором это обнаружено.
+# останавливается после прохода, в котором это обнаружено. Кроме «завершена» без итогов: она
+# ждёт итоговый протокол или договор (`awaiting_results`, 19.12.2026, раздел 231).
 FINAL_STATUSES = frozenset({"completed", "cancelled"})
 _CLOSED_TITLES = {
     "completed": "Закупка завершена — наблюдение остановлено",
@@ -228,6 +229,12 @@ def _rebase_card(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     if old.get("card_source") == new.get("card_source"):
         return old
     view = {key: value for key, value in old.items() if key not in _CARD_BLOCKS}
+    if old.get("results_pending"):
+        # Наблюдение включено заново после преждевременной остановки (миграция 0170, раздел 231):
+        # протоколы и договоры, опубликованные, пока оно стояло, Bitrix24 не получал — их
+        # сообщаем, а не запоминаем молча (сделка 2092: протокол № 1577 от 10.12, договор 16.12).
+        view["card_protocols"] = {}
+        view["card_contracts"] = {}
     view["security"] = new.get("security") or {}
     fields = dict(old.get("fields") or {})
     new_fields = new.get("fields") or {}
@@ -1321,6 +1328,34 @@ def _guarantee_coverage_notes(db: Session, tender: Tender, changes: list[dict[st
             )).strip()
 
 
+def enrich_contract_changes(db: Session, tender: Tender, changes: list[dict[str, Any]], *, fetch: bool) -> None:
+    """Событие «договор заключён» — с данными договора (19.12.2026, раздел 231).
+
+    Строка «Сведения о договорах» карточки ЕИС — только название; номер, цена, срок исполнения
+    и поставщик — в проверке победителя (`tender_winner_service.check`: договор из открытых
+    данных ЕИС, у 223-ФЗ поставщик — из итогового протокола). Bitrix24 просил эти данные в
+    событии (сделка 2092). Проверка не удалась — событие уходит как раньше, без данных."""
+
+    concluded = [change for change in changes if change["event_type"] == "CONTRACT_CONCLUDED"]
+    if not concluded:
+        return
+    from app.services import tender_winner_service
+
+    try:
+        row = tender_winner_service.check(db, tender, fetch=fetch, announce=False)
+    except Exception as exc:  # noqa: BLE001 - событие важнее его подробностей
+        db.rollback()
+        logger.warning(f"Данные договора закупки {tender.external_id} для события не получены: {exc}")
+        return
+    if row is None or not row.contract_number:
+        return
+    for change in concluded:
+        name = change.get("new_value") or ""
+        if len(concluded) > 1 and row.contract_number not in name:
+            continue
+        change["data"] = {**(change.get("data") or {}), **tender_winner_service.contract_event_data(row)}
+
+
 def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1338,6 +1373,7 @@ def check_tender(db: Session, tender: Tender, *, refresh: bool = True) -> list[T
     now = datetime.now(timezone.utc)
     if monitor.snapshot:
         changes = enrich_document_changes(db, tender, diff_snapshots(monitor.snapshot, new_snapshot))
+        enrich_contract_changes(db, tender, changes, fetch=refresh)
         events = record_events(db, tender, changes, detected_at=now)
     else:
         monitor.snapshot_at = now
@@ -1345,7 +1381,7 @@ def check_tender(db: Session, tender: Tender, *, refresh: bool = True) -> list[T
     monitor.last_checked_at = now
     monitor.checks_count = (monitor.checks_count or 0) + 1
     monitor.last_error = "; ".join(errors)[:2000] if errors else None
-    if tender.status in FINAL_STATUSES and monitor.enabled:
+    if tender.status in FINAL_STATUSES and monitor.enabled and not awaiting_results(db, tender, new_snapshot, now):
         _stop_closed(monitor, tender, events)
     db.add(monitor)
     if events:
@@ -1362,6 +1398,58 @@ def check_tender(db: Session, tender: Tender, *, refresh: bool = True) -> list[T
         _notify(db, tender, events)
         _schedule_reanalysis(db, tender, events)
     return events
+
+
+def awaiting_results(db: Session, tender: Tender, snapshot: dict[str, Any], now: datetime) -> bool:
+    """«Завершена», но итогов ещё нет — наблюдение продолжается (19.12.2026, раздел 231).
+
+    Сделка 2092 (закупка 32616651940): статус «завершена» СОВА получила 08.12, через несколько
+    часов после окончания подачи, и остановила наблюдение; итоговый протокол № 1577 вышел 10.12,
+    договор — 16.12, и ни то ни другое в Bitrix24 не попало. По 223-ФЗ этап «Закупка завершена»
+    и статус площадки опережают итоги. Поэтому закрытая закупка проверяется дальше, пока не
+    известен итог — итоговый протокол, договор в карточке ЕИС или в проверке победителя, — но не
+    дольше `AUTO_MONITOR_DAYS_AFTER_DEADLINE` после срока подачи и только у закупок с номером ЕИС.
+    Отмена итогов не ждёт."""
+
+    if tender.status != "completed":
+        return False
+    from app.services import tender_twins, tender_winner_service
+
+    # Ждать есть чего только у закупок ЕИС: их протоколы и договоры приходят из открытых данных.
+    # Коммерческие закупки (Тендерплан, площадки без номера ЕИС) итогов обычно не публикуют.
+    subject = tender_twins.subject(db, tender)
+    if not (tender_winner_service._eis_number(subject) or tender_winner_service._eis_number(tender)):  # noqa: SLF001
+        return False
+    deadline = tender.application_end
+    if deadline is None:
+        return False
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+    if deadline < now - timedelta(days=AUTO_MONITOR_DAYS_AFTER_DEADLINE):
+        return False
+    return not results_known(db, tender, snapshot)
+
+
+def results_known(db: Session, tender: Tender, snapshot: dict[str, Any] | None = None) -> bool:
+    """Итог закупки известен: итоговый протокол разобран или договор есть в карточке ЕИС либо у
+    проверки победителя (раздел 148). Договор при протоколе в карточке, из которого ещё ничего не
+    разобрано, итогом не считается: участники и цены протокола нужны Bitrix24 (сделка 2092 —
+    договор пришёл через шесть дней после протокола, и наблюдение не должно остановиться, пока
+    протокол не прочитан). Предел ожидания — тот же срок `AUTO_MONITOR_DAYS_AFTER_DEADLINE`."""
+
+    from app.models.tender_winner import TenderWinner
+    from app.services import protocol_results_service, tender_twins
+
+    results = protocol_results_service.get_results(db, tender)
+    if any(lot.get("final") for lot in results["lots"]):
+        return True
+    row = db.get(TenderWinner, tender_twins.subject(db, tender).id)
+    contract = bool((snapshot or {}).get("card_contracts")) or (
+        row is not None and bool(row.winner_name or row.contract_number)
+    )
+    if not contract:
+        return False
+    return not (snapshot or {}).get("card_protocols") or bool(results["protocols"])
 
 
 def _stop_closed(monitor: TenderMonitor, tender: Tender, events: list[TenderEvent]) -> None:
@@ -1608,9 +1696,11 @@ def ensure_for_bitrix(db: Session, tender: Tender, *, actor: User | None = None)
     return ensure_auto(db, tender, actor=actor)
 
 
-def _auto_finished(tender: Tender, now: datetime) -> bool:
-    if tender.status in ("completed", "cancelled"):
-        return True
+def _auto_finished(db: Session, monitor: TenderMonitor, tender: Tender, now: datetime) -> bool:
+    # Закрытая закупка останавливается, только если итогов уже не ждём (`awaiting_results`,
+    # раздел 231): «завершена» без протокола и договора проверяется дальше.
+    if tender.status in FINAL_STATUSES:
+        return not awaiting_results(db, tender, monitor.snapshot or {}, now)
     deadline = tender.application_end
     if deadline is None:
         return False
@@ -1708,7 +1798,7 @@ def run_all(db: Session, *, delay: float = DELAY_BETWEEN_TENDERS_SECONDS) -> dic
         if check_succeeded and not monitor.enabled:
             # Закрытую закупку `check_tender` уже остановил; события отправлены выше.
             finished += 1
-        elif check_succeeded and monitor.auto and _auto_finished(tender, datetime.now(timezone.utc)):
+        elif check_succeeded and monitor.auto and _auto_finished(db, monitor, tender, datetime.now(timezone.utc)):
             # Без финального статуса: срок подачи прошёл давно. «Кэш» закупки — её сохранённые
             # карточка, разбор и события; ручной монитор по давности не снимаем.
             monitor.enabled = False

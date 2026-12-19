@@ -104,6 +104,9 @@ class IntegrationCustomerHistoryItemOut(BaseModel):
     price: float | None
     final_price: float | None = None
     winner: str | None = None
+    # ИНН поставщика по договору (44-ФЗ) или известного СОВЕ победителя (раздел 231).
+    winner_inn: str | None = None
+    contract_numbers: list[str] = []
     published: str | None
     url: str
     okpd2: str | None
@@ -124,6 +127,11 @@ class IntegrationCustomerHistoryOut(BaseModel):
     checked_at: datetime
     items: list[IntegrationCustomerHistoryItemOut]
     warnings: list[str]
+    # Полна ли история (раздел 231, вопрос Bitrix24 № 16): `false` — причины в `incomplete_reasons`.
+    complete: bool = True
+    incomplete_reasons: list[str] = []
+    # Какие источники спрошены: `source`, `title`, `status`, `found`, `period_from`, `period_to`.
+    sources: list[dict] = []
 
 
 class ApiClientOut(BaseModel):

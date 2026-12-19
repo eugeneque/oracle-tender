@@ -499,15 +499,17 @@ class GosplanAdapter(SourceAdapter):
             return eis_open_data.card_44(summary, notification, None, clarifications, contracts)
 
     def winner_contract(self, number: str, ours: frozenset[str] | set[str] = frozenset()) -> dict | None:
-        """Договор с поставщиком по закупке ЕИС — для раздела «Завершённые» (16.12.2026, раздел
-        199): реестр договоров ЕИС закрыт проверкой браузера, а в открытых данных договоры есть.
+        """Договор по закупке ЕИС — для раздела «Завершённые» и Bitrix24 (16.12.2026, раздел 199):
+        реестр договоров ЕИС закрыт проверкой браузера, а в открытых данных договоры есть.
 
         Договоров несколько (лоты, рамочные) — берётся наш, если мы среди поставщиков (у 44-ФЗ
         ИНН поставщиков есть уже в списке), иначе первый по времени размещения, у которого
         поставщик указан; карточек — не больше `_WINNER_CARDS` (у 44-ФЗ карточка весит мегабайты).
-        У 223-ФЗ поставщика в открытых данных не нашлось ни у одного из 13 сверенных договоров
-        (16.12.2026) — смотрится одна карточка: лимит запросов дороже почти верного «нет».
-        `None` — договора с поставщиком нет (ещё не заключён или поставщик скрыт)."""
+        У 223-ФЗ поставщика в открытых данных не бывает — смотрится одна карточка.
+
+        Поставщика ни у одного нет — возвращается первый договор без поставщика (19.12.2026, раздел
+        231): факт заключения, номер, дата, цена и срок исполнения нужны и без него (сделка 2092).
+        `None` — договора нет (ещё не заключён)."""
 
         from app.adapters import eis_open_data
 
@@ -515,6 +517,7 @@ class GosplanAdapter(SourceAdapter):
         if not number.isdigit() or len(number) not in (11, 19):
             return None
         law = "223" if len(number) == 11 else "44"
+        without_supplier: dict | None = None
         with self._client() as client:
             items = eis_open_data.live_contracts(
                 self._get(client, f"/fz{law}/contracts", {"purchase_number": number, "limit": PAGE_SIZE})
@@ -526,9 +529,63 @@ class GosplanAdapter(SourceAdapter):
                 # Без `_CACHE`: карточку договора больше никто не спросит, а весит она мегабайты.
                 card = self._fetch_object(client, f"/fz{law}/contracts/{item['reg_num']}")
                 found = eis_open_data.contract_winner(item, card, law=law)
-                if found is not None:
+                if found.get("supplier"):
                     return found
-        return None
+                without_supplier = without_supplier or found
+        return without_supplier
+
+    def customer_history(
+        self, inn: str, *, since: date, until: date, classifier: str | None
+    ) -> list[dict]:
+        """Закупки заказчика за период из открытых данных ЕИС (19.12.2026, раздел 231).
+
+        Раньше история заказчика (п. 7 перечня Bitrix24, внешний запрос по ИНН и ОКПД2) читалась
+        поиском и карточками на сайте ЕИС, а они с 11.12.2026 закрыты «Проверкой браузера»
+        (раздел 195): запрос падал, и Bitrix24 получал ошибку без пояснения. Госплан ищет закупки
+        по ИНН заказчика (`customer`, только 10 цифр — организация) и началу кода ОКПД2
+        (`classifier`), а договоры заказчика за тот же период дают итоговую цену и, у 44-ФЗ, ИНН
+        поставщика. Один ответ — до `PAGE_SIZE` закупок по каждому закону; упёрлись в предел —
+        в строке `truncated`. Исключение — Госплан не ответил."""
+
+        inn = str(inn or "").strip()
+        if not inn.isdigit() or len(inn) != 10:
+            raise ValueError("Открытые данные ЕИС ищут заказчика только по ИНН организации (10 цифр)")
+        after = datetime(since.year, since.month, since.day).strftime("%Y-%m-%dT%H:%M:%S")
+        before = (datetime(until.year, until.month, until.day) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
+        out: list[dict] = []
+        with self._client() as client:
+            for law in ("223", "44"):
+                params: dict = {"customer": inn, "published_after": after, "published_before": before,
+                                "limit": PAGE_SIZE, "sort": "published_at_desc"}
+                if classifier:
+                    params["classifier"] = classifier
+                purchases = self._get(client, f"/fz{law}/purchases", params)
+                if not purchases:
+                    continue
+                contract_params: dict = {"customer": inn, "published_after": after, "limit": PAGE_SIZE}
+                if classifier:
+                    contract_params["classifier"] = classifier
+                by_purchase: dict[str, list[dict]] = {}
+                for contract in _live_contracts(self._get(client, f"/fz{law}/contracts", contract_params)):
+                    by_purchase.setdefault(str(contract.get("purchase_number") or ""), []).append(contract)
+                for item in purchases:
+                    row = _history_row(item, law, by_purchase.get(str(item.get("purchase_number") or ""), []))
+                    if row is not None:
+                        row["truncated"] = len(purchases) >= PAGE_SIZE
+                        out.append(row)
+        return out
+
+    def complaints(self, number: str) -> list[dict] | None:
+        """Жалобы по закупке 44-ФЗ из открытых данных ЕИС (раздел 231): реестр жалоб на сайте ЕИС
+        закрыт проверкой браузера. `None` — источника нет: жалобы по 223-ФЗ в открытых данных ЕИС
+        не публикуются. Исключение — Госплан не ответил."""
+
+        number = str(number or "").strip()
+        if not number.isdigit() or len(number) != 19:
+            return None
+        with self._client() as client:
+            items = self._get(client, f"/fz44/purchases/{number}/complaints", {"limit": PAGE_SIZE})
+        return [entry for item in items if (entry := _complaint_entry(item, number)) is not None]
 
     def download_documents(
         self, external_id: str, source_url: str | None = None
@@ -537,3 +594,103 @@ class GosplanAdapter(SourceAdapter):
 
         return EisAdapter().download_documents(external_id, source_url)
 
+
+
+# --- история заказчика и жалобы из открытых данных (19.12.2026, раздел 231) -----------------------
+
+# Этап закупки (`stage`) — подписью, как на сайте ЕИС.
+_STAGE_LABELS = {1: "Подача заявок", 2: "Работа комиссии", 3: "Закупка завершена", 4: "Закупка отменена"}
+
+
+def _live_contracts(items: list[dict]) -> list[dict]:
+    from app.adapters import eis_open_data
+
+    return eis_open_data.live_contracts(items)
+
+
+def _history_row(item: dict, law: str, contracts: list[dict]) -> dict | None:
+    """Закупка заказчика строкой истории: поля прежней истории с сайта ЕИС (`eis_registry_service`),
+    итог — по договорам этой закупки: сумма цен договоров и ИНН поставщика (у 44-ФЗ он есть уже
+    в списке договоров; у 223-ФЗ поставщика в открытых данных нет)."""
+
+    number = str(item.get("purchase_number") or "").strip()
+    if not number:
+        return None
+    try:
+        stage = int(item.get("stage"))
+    except (TypeError, ValueError):
+        stage = None
+    codes = [str(code) for code in item.get("okpd2") or [] if code]
+    published = _parse_datetime(item.get("published_at"))
+    price = _parse_price(item.get("max_price"))
+    prices = [_parse_price(contract.get("price")) for contract in contracts]
+    suppliers = list(dict.fromkeys(str(inn) for contract in contracts for inn in contract.get("suppliers") or [] if inn))
+    return {
+        "number": number,
+        "law": law,
+        "title": (item.get("object_info") or "").strip() or None,
+        "status": _STAGE_LABELS.get(stage),
+        "stage": stage,
+        "price": float(price) if price is not None else None,
+        "published": published.astimezone(_MSK).date().isoformat() if published else None,
+        "url": (_EIS_223_URL if law == "223" else _EIS_SEARCH_URL).format(number=number),
+        "okpd2": "; ".join(dict.fromkeys(codes)) or None,
+        "final_price": float(sum(prices, Decimal("0"))) if contracts and all(p is not None for p in prices) else None,
+        "winner": None,
+        "winner_inn": suppliers[0] if len(suppliers) == 1 else None,
+        "contract_numbers": [str(contract.get("reg_num")) for contract in contracts if contract.get("reg_num")],
+        "source": "EIS_OPEN_DATA",
+    }
+
+
+# Состояние жалобы 44-ФЗ в открытых данных (`state`) — как в реестре жалоб ЕИС.
+_COMPLAINT_STATES = {
+    0: "Размещена",
+    1: "На рассмотрении",
+    2: "Рассмотрена",
+    3: "Отозвана",
+    4: "Возвращена",
+}
+
+
+def _first(node: dict, *keys: str):
+    for key in keys:
+        value = node.get(key)
+        if value not in (None, "", [], {}):
+            return value
+    return None
+
+
+def _complaint_entry(item: dict, number: str) -> dict | None:
+    """Жалоба из открытых данных в виде записи реестра жалоб (`eis_registries.parse_complaint_entry`):
+    номер, состояние, даты, заявитель и орган контроля, если они есть в ответе."""
+
+    if not isinstance(item, dict):
+        return None
+    reg = _first(item, "reg_number", "complaint_number", "number")
+    if not reg:
+        return None
+    try:
+        state = int(item.get("state"))
+    except (TypeError, ValueError):
+        state = None
+    published = _parse_datetime(_first(item, "published_at", "doc_created_at"))
+    applicant = _first(item, "applicant", "applicant_name", "complainant")
+    body = _first(item, "control_authority", "kno", "control_body")
+    url = f"https://zakupki.gov.ru/epz/complaint/card/complaint-information.html?complaintNumber={reg}"
+    return {
+        "number": str(reg),
+        "status": _COMPLAINT_STATES.get(state) if state is not None else _first(item, "status"),
+        "outcome": _first(item, "result", "decision"),
+        "prescription": None,
+        "control_body": body if isinstance(body, str) else (_first(body, "fullName", "name") if isinstance(body, dict) else None),
+        "subject": None,
+        "applicant": applicant if isinstance(applicant, str) else (_first(applicant, "fullName", "name") if isinstance(applicant, dict) else None),
+        "received": None,
+        "placed": published.astimezone(_MSK).date().isoformat() if published else None,
+        "decision_number": None,
+        "decision_date": None,
+        "url": url,
+        "text": f"Жалоба № {reg} по закупке № {number}",
+        "source": "EIS_OPEN_DATA",
+    }

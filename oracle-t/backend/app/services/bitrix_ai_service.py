@@ -421,6 +421,17 @@ def is_multi_lot(db: Session, tender: Tender) -> bool:
     return len(procedure_lots(db, tender)) > 1
 
 
+def lot_number_source(db: Session, tender: Tender, lot: dict[str, Any] | None, *, multi: bool) -> str | None:
+    """`SOURCE` — номер лота из сведений о закупке, `ASSUMED` — «1» единственного лота поставлен
+    СОВОЙ, `None` — у карточки номера лота нет (общая карточка многолотовой закупки)."""
+
+    if lot is not None:
+        return "SOURCE"
+    if multi:
+        return None
+    return "SOURCE" if [item["lot_number"] for item in procedure_lots(db, tender)] == ["1"] else "ASSUMED"
+
+
 def linked_record_type(db: Session, tender: Tender) -> str | None:
     """Вид карточки сделки закупки в портале — как её создали: `record_type` последней принятой
     полной выгрузки на эту сделку (01.12.2026).
@@ -582,6 +593,10 @@ def build_deal_fields(db: Session, tender: Tender, lot: dict[str, Any] | None = 
             # (`PROCEDURE`, без номера лота) и отдельные сделки лотов (`LOT`): 22.11.2026,
             # «при нескольких будут общая карточка и отдельные сделки лотов» (Bitrix24).
             "lot_number": lot["lot_number"] if lot else (None if multi else "1"),
+            # Откуда номер лота (19.12.2026, раздел 231; вопрос Bitrix24 о JSON 24.11): SOURCE —
+            # номер есть в сведениях о закупке («Список лотов» ЕИС), ASSUMED — лот один, а номера в
+            # источнике нет, и «1» поставила СОВА. У общей карточки многолотовой закупки номера нет.
+            "lot_number_source": lot_number_source(db, tender, lot, multi=multi),
             "lot_name": _clip(lot.get("name"), 500) if lot else None,
             "record_type": "LOT" if lot else ("PROCEDURE" if multi else "SINGLE"),
             "result_status": result_status,
@@ -1333,7 +1348,10 @@ def build_sections(db: Session, tender: Tender) -> dict[str, list[dict[str, Any]
                     "result": _VERDICT.get(win.verdict or "", None),
                     "risk": _clip((note or {}).get("note")) or _clip(win.reason_summary),
                 },
-                updated_at=win.calculated_at,
+                # Модель и риск — из заключения ИИ, процент — из матрицы: время редакции — позднее
+                # из двух. Было `win.calculated_at`, и пересчитанное 04.12 заключение ушло с временем
+                # матрицы от 01.12 — портал отклонил 7 строк `ITEM_SOURCE_CONFLICT` (сделка 2092).
+                updated_at=max(win.calculated_at, score.calculated_at) if note and score else win.calculated_at,
                 status=_VERDICT_STATUS.get(win.verdict or "", STATUS_REVIEW),
             )
         )
@@ -1717,6 +1735,146 @@ def _lot_sections(sections: dict[str, list[dict[str, Any]]], number: str) -> dic
     return out
 
 
+def snapshot_blockers(db: Session, tender: Tender) -> list[str]:
+    """Почему полный снимок (`full_snapshot`) сейчас отправлять нельзя (19.12.2026, раздел 231).
+
+    Полный снимок говорит порталу: строк, которых в пакете нет, больше нет — портал скрывает их
+    как неактуальные. Если часть документов не скачалась или не разобралась, либо перечень файлов
+    площадки не получен, строки из этих файлов пропадут из пакета, и портал примет временную
+    недоступность за удаление заказчиком (вопрос Bitrix24 по сделке 2092). Тогда пакет уходит
+    обычным обновлением (`full_snapshot = false`): строки обновляются, старые не скрываются, а
+    у строк `documents` видно, какой файл не разобран (`analysis_status`)."""
+
+    from app.models.tender_document import ParseStatus, TenderDocumentCheck
+
+    subject = tender_twins.subject(db, tender)
+    documents = list(db.scalars(select(TenderDocument).where(TenderDocument.tender_id == subject.id)))
+    reasons: list[str] = []
+    if not documents:
+        reasons.append("документов закупки нет")
+    for doc in documents:
+        if doc.parse_status == ParseStatus.PENDING.value:
+            reasons.append(f"файл «{doc.file_name}» ещё скачивается")
+        elif doc.parse_status == ParseStatus.ERROR.value:
+            reasons.append(f"файл «{doc.file_name}» не получен или не разобран")
+    check = db.get(TenderDocumentCheck, subject.id)
+    if check is not None and check.error:
+        reasons.append(f"перечень файлов площадки не получен: {check.error[:200]}")
+    return reasons
+
+
+# Сколько прошлых принятых пакетов смотреть, чтобы узнать, что портал хранит по строке.
+STAMP_HISTORY = 6
+
+
+def _row_digest(row: dict[str, Any]) -> str:
+    body = {key: value for key, value in row.items() if key not in ("source_updated_at", "sort")}
+    return hashlib.sha1(json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _rejected_refs(response_body: str | None) -> set[tuple[str, str, str]]:
+    """Строки, которые портал не принял (`item_warnings` частичного приёма): у него осталось
+    прежнее значение, а не наше."""
+
+    try:
+        answer = json.loads(response_body or "")
+    except ValueError:
+        return set()
+    result = answer.get("result") if isinstance(answer, dict) else None
+    warnings = (result or {}).get("item_warnings") if isinstance(result, dict) else None
+    return {
+        (str(item.get("section") or ""), str(item.get("type") or ""), str(item.get("key") or ""))
+        for item in warnings or []
+        if isinstance(item, dict)
+    }
+
+
+def _sent_rows(
+    db: Session, tender: Tender, lot_number: str | None
+) -> tuple[dict[tuple[str, str, str], tuple[str, str]], set[tuple[str, str, str]]]:
+    """Что портал хранит по каждой строке: отпечаток содержимого и время редакции из последнего
+    принятого пакета, где строка была и не была отклонена. Время без `source_updated_at` —
+    время формирования того пакета. Второе значение — строки, которые портал отклонял: если
+    принятой копии не нашлось, их прежнее время заведомо занято другим содержимым."""
+
+    ids = [tender.id, *(item.id for item in tender_twins.twins(db, tender))]
+    records = db.scalars(
+        select(BitrixAiRequest)
+        .where(BitrixAiRequest.tender_id.in_(ids), BitrixAiRequest.accepted.is_(True))
+        .order_by(BitrixAiRequest.created_at.desc())
+        .limit(STAMP_HISTORY * 4)
+    ).all()
+    out: dict[tuple[str, str, str], tuple[str, str]] = {}
+    refused: set[tuple[str, str, str]] = set()
+    used = 0
+    for record in records:
+        try:
+            body = json.loads(record.body)
+        except ValueError:
+            continue
+        sections = body.get("sections") if isinstance(body, dict) else None
+        if not sections:
+            continue  # пакет событий
+        is_lot = (body.get("deal_fields") or {}).get("record_type") == "LOT"
+        if (lot_number is not None) != is_lot or (is_lot and (body.get("lookup") or {}).get("lot_number") != lot_number):
+            continue
+        rejected = _rejected_refs(record.response_body)
+        refused |= rejected
+        generated = body.get("generated_at") or _iso(record.created_at)
+        for section, rows in sections.items():
+            for row in rows or []:
+                ref = (section, str(row.get("type")), str(row.get("key")))
+                if ref in out or ref in rejected:
+                    continue
+                out[ref] = (_row_digest(row), row.get("source_updated_at") or generated)
+        used += 1
+        if used >= STAMP_HISTORY:
+            break
+    return out, refused
+
+
+def _moment(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def stamp_rows(
+    db: Session, tender: Tender, sections: dict[str, list[dict[str, Any]]], *, lot_number: str | None, now: datetime
+) -> None:
+    """Время редакции строки (`source_updated_at`) согласовано с тем, что портал уже хранит
+    (19.12.2026, раздел 231).
+
+    Портал отклоняет строку, если при том же времени редакции пришло другое содержимое
+    (`ITEM_SOURCE_CONFLICT`). Время бралось из источника строки, а содержимое собирается и из
+    других данных: у производителей — модель и риск из заключения ИИ, у требований — вердикт
+    матрицы, у условий договора времени не было вовсе (сделка 2092, 17.12.2026: 7 строк из 525 не
+    приняты). Правило: содержимое не изменилось — время то же, что портал уже получил; изменилось —
+    время источника, если оно позже прежнего, иначе время сборки пакета; новая строка — время
+    источника или время сборки. Прошлое содержимое — из принятых пакетов (`bitrix_ai_requests`),
+    отклонённые строки пропускаются: у портала по ним осталось прежнее."""
+
+    sent, refused = _sent_rows(db, tender, lot_number)
+    built = _iso(now)
+    for section, rows in sections.items():
+        for row in rows:
+            ref = (section, str(row.get("type")), str(row.get("key")))
+            source = row.get("source_updated_at")
+            previous = sent.get(ref)
+            if previous is None:
+                stamp = built if ref in refused else (source or built)
+            elif previous[0] == _row_digest(row):
+                stamp = previous[1]
+            else:
+                before, own = _moment(previous[1]), _moment(source)
+                stamp = source if own is not None and before is not None and own > before else built
+            row["source_updated_at"] = stamp
+
+
 def build_payload(
     db: Session,
     tender: Tender,
@@ -1737,6 +1895,7 @@ def build_payload(
     if lot is not None:
         sections = _lot_sections(sections, lot["lot_number"])
     now = datetime.now(timezone.utc)
+    stamp_rows(db, tender, sections, lot_number=lot["lot_number"] if lot is not None else None, now=now)
     digest = hashlib.sha1(
         json.dumps(sections, ensure_ascii=False, sort_keys=True).encode("utf-8")
     ).hexdigest()[:8]
@@ -1747,7 +1906,9 @@ def build_payload(
         # Новая версия анализа на каждую отправку: портал ведёт по ней историю строк.
         "analysis_id": f"sova-{tender.id.hex[:12]}-{now:%Y%m%dT%H%M%SZ}-{digest}-{uuid.uuid4().hex[:6]}",
         "generated_at": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "full_snapshot": bool(full_snapshot) and lot is None,
+        # Полный снимок — только при полном комплекте документов (`snapshot_blockers`): иначе
+        # строки из недокачанного файла портал скрыл бы как удалённые заказчиком.
+        "full_snapshot": bool(full_snapshot) and lot is None and not snapshot_blockers(db, tender),
         "lookup": build_lookup(db, tender, lot),
         "deal_fields": build_deal_fields(db, tender, lot),
         "sections": sections,
@@ -1887,12 +2048,19 @@ def _finish(
         from app.services.bitrix_deal_service import _start_tracking
 
         _start_tracking(db, tender, actor)
+    partial = partial_acceptance(record)
+    if partial["partial"]:
+        listed = "; ".join(f"{item['title']} ({item['code'] or 'без кода'})" for item in partial["rejected_items"][:10])
+        note = "; ".join(filter(None, [
+            note,
+            f"портал принял {partial['items_accepted']} из {partial['items_received']} строк, не принял: {listed or 'без списка'}",
+        ]))
     log_action(
         db,
         component="integrations",
         action="push_bitrix24_ai_package",
         result="success" if record.accepted else "error",
-        level=LogLevel.INFO if record.accepted else LogLevel.WARNING,
+        level=LogLevel.INFO if record.accepted and not partial["partial"] else LogLevel.WARNING,
         details=(
             f"Тендер {tender.external_id}: request_id {record.request_id}, "
             + (
@@ -1925,7 +2093,27 @@ def send(
             "проверки адреса и секрета."
         )
     payload = build_payload(db, tender, full_snapshot=full_snapshot)
+    if full_snapshot and not payload["full_snapshot"]:
+        log_action(
+            db,
+            component="integrations",
+            action="push_bitrix24_ai_package",
+            result="success",
+            level=LogLevel.WARNING,
+            details=(
+                f"Тендер {tender.external_id}: полный снимок не отправлен — "
+                + "; ".join(snapshot_blockers(db, tender))[:1500]
+                + ". Пакет уходит обновлением строк (full_snapshot = false)."
+            ),
+            user_id=actor.id,
+        )
     result = _send_package(db, tender, settings, payload, actor, transport)
+    if result.get("accepted") and any(item["code"] == "ITEM_SOURCE_CONFLICT" for item in result.get("rejected_items") or []):
+        # Портал не взял строки, у которых при том же времени редакции другое содержимое. Новый
+        # пакет соберётся с учётом этого отказа (`stamp_rows` пропускает отклонённые строки), и
+        # они уйдут с более поздним временем — один повтор сразу, без участия человека.
+        payload = build_payload(db, tender, full_snapshot=full_snapshot)
+        result = _send_package(db, tender, settings, payload, actor, transport)
     # Несколько лотов: после общей карточки — по сделке на каждый лот. Сбой лота не отменяет
     # принятую карточку; ошибка видна в журнале запросов.
     if result.get("accepted") and is_multi_lot(db, tender):
@@ -2146,6 +2334,54 @@ def request_out(db: Session, record: BitrixAiRequest) -> dict[str, Any]:
         "attempts": record.attempts,
         "retryable": not record.accepted and (record.http_status is None or record.http_status >= 500),
         "sent_at": record.sent_at,
+        **partial_acceptance(record),
+    }
+
+
+_ITEM_CODES = {
+    "ITEM_SOURCE_CONFLICT": "при том же времени редакции портал хранит другое содержимое",
+}
+
+
+def partial_acceptance(record: BitrixAiRequest) -> dict[str, Any]:
+    """Частичный приём пакета (19.12.2026, раздел 231): портал ответил `accepted`, но часть строк
+    не взял (`partial_acceptance`, `items_accepted`, `item_warnings`). Раньше СОВА считала такую
+    отправку полностью успешной, и семь отклонённых строк сделки 2092 нигде не были видны."""
+
+    try:
+        answer = json.loads(record.response_body or "")
+    except ValueError:
+        answer = None
+    result = answer.get("result") if isinstance(answer, dict) else None
+    if not record.accepted or not isinstance(result, dict) or not result.get("partial_acceptance"):
+        return {"partial": False, "items_received": None, "items_accepted": None, "rejected_items": []}
+    titles: dict[tuple[str, str, str], str] = {}
+    try:
+        body = json.loads(record.body)
+        for section, rows in (body.get("sections") or {}).items():
+            for row in rows or []:
+                titles[(section, str(row.get("type")), str(row.get("key")))] = row.get("title") or ""
+    except (ValueError, AttributeError):
+        pass
+    rejected = []
+    for item in result.get("item_warnings") or []:
+        if not isinstance(item, dict):
+            continue
+        ref = (str(item.get("section") or ""), str(item.get("type") or ""), str(item.get("key") or ""))
+        code = str(item.get("code") or "")
+        rejected.append({
+            "section": ref[0],
+            "type": ref[1],
+            "key": ref[2],
+            "title": titles.get(ref) or ref[2],
+            "code": code,
+            "reason": _ITEM_CODES.get(code, code or "причина не указана"),
+        })
+    return {
+        "partial": True,
+        "items_received": result.get("items_received"),
+        "items_accepted": result.get("items_accepted"),
+        "rejected_items": rejected,
     }
 
 

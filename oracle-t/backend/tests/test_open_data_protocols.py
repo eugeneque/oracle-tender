@@ -221,12 +221,22 @@ def test_44_contract_gives_winner():
         "url": "https://zakupki.gov.ru/epz/contract/contractCard/common-info.html?reestrNumber=2230807719026000052",
         "law": "44",
         "status": "Действующая",
+        "contract_status": "Исполнение",
+        "execution_end": "13.08.2027",
+        "lot": None,
+        "published": "13.07.2026 16:05 (МСК)",
     }
 
 
-def test_223_contract_without_supplier_is_no_winner():
+def test_223_contract_without_supplier_keeps_contract_facts():
+    """У 223-ФЗ поставщика в открытых данных нет, но договор — факт: номер, дата, цена, срок
+    исполнения уходят в «Итог закупки» и Bitrix24 (раздел 231, сделка 2092)."""
+
     item = _load("fz223_contracts_32615819388.json")[0]
-    assert eis_open_data.contract_winner(item, _load("fz223_contract_55260200603260018390000.json"), law="223") is None
+    found = eis_open_data.contract_winner(item, _load("fz223_contract_55260200603260018390000.json"), law="223")
+    assert found["supplier"] is None and found["supplier_inn"] is None
+    assert found["number"] == "55260200603260018390000"
+    assert (found["concluded"], found["execution_end"], found["contract_status"]) == ("04.05.2026", "31.12.2026", "Заключён")
 
 
 def test_individual_supplier_name():
@@ -255,7 +265,9 @@ def test_adapter_223_looks_at_one_card(monkeypatch):
     items = _load("fz223_contracts_32615819388.json")
     asked: list[str] = []
     adapter = _adapter(monkeypatch, {"/fz223/contracts": items}, asked)
-    assert adapter.winner_contract("32615819388") is None
+    found = adapter.winner_contract("32615819388")
+    # Первый по времени размещения из списка; карточки нет (404) — данные из списка.
+    assert found["number"] == "55260200603260016780000" and found["supplier"] is None
     assert len(asked) == 2  # список и одна карточка (её нет — 404)
 
 

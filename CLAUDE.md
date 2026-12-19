@@ -55,7 +55,7 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
   реестр — `adapters/registry.py`.
 - `core/scheduler.py` (APScheduler: опрос площадок, сроки, уборка), `core/jobs.py` (фоновые задачи).
 - `models/` — одна сущность на файл; `alembic/versions/NNNN_name.py` — миграции с нумерацией
-  (последняя — `0169_requirement_triage`), докстринг миграции объясняет «зачем».
+  (последняя — `0171_or_analog_explanation`), докстринг миграции объясняет «зачем».
 - Замечания тендерного специалиста (10.12.2026): записи реестров допуска пересопоставляются по строкам прошлого опроса сразу после обновления (`registry_polling.MATCH_RULES_VERSION`, `rematch_after_update`), СПОДЭС Энергомеры по «SPDs» (`designation_facts`), габариты по способу установки (`product_form_factor.resolve_by_mounting`), правка серии (`/characteristics/similar`); раздел 183.
 - Замечания Холодова (10.12.2026): форма собственности в ключе перепубликации (`tender_service.fold_org_name`, SQL-функция
   `fold_org_name`), номер ЕИС записи площадки без номера (`eis_number_for_platform_record`/`adopt_platform_twins`),
@@ -175,6 +175,13 @@ oracle-tender-main/            ← не git-репозиторий (git status/d
 - Каталог из выписки ГИСП (18.12.2026): годная запись производителя справочника без модели — база «требует проверки»
   (`gisp_catalog.sync` при опросе ГИСП до раскладки, `data_source = "gisp"`, свёртка «-2»/«(5-100)»/полного обозначения),
   обход сайта забирает базу (`adopt_for_site`), новых производителей не заводит; «Нет в ПП 719» в каталоге; раздел 230.
+- Вопросы Bitrix24 по сделке 2092 (19.12.2026): наблюдение ждёт итогов после «завершена» у закупок ЕИС
+  (`tender_monitor_service.awaiting_results`, до 60 дней), договор без поставщика хранится (`tender_winners.contract_*`,
+  победитель — из протокола, `winner_source`) и уходит событием `CONTRACT_CONCLUDED`; `source_updated_at` строк
+  согласован с принятыми пакетами (`bitrix_ai_service.stamp_rows`), частичный приём разбирается (`partial_acceptance`,
+  повтор при `ITEM_SOURCE_CONFLICT`), `full_snapshot` — только при полном комплекте (`snapshot_blockers`),
+  `lot_number_source`; история заказчика и жалобы 44-ФЗ — из открытых данных (`GosplanAdapter.customer_history`/
+  `complaints`, ответ с `complete`/`incomplete_reasons`); раздел 231.
 - Лоты одной процедуры (Тендерплан: свой `_id`, общий номер) — `tenders.lot_no` (`_renumber_lots`), номер «RAD… (N)» — `Tender.display_number`, «Все» не склеивает лоты; раздел 186.
 - Отчёт по пользователю в PDF — `GET /users/{id}/report.pdf?date_from=&date_to=` (без дат — все действия за всё время), `user_report_pdf` (reportlab, шрифт Inter в `app/assets/fonts`), окно периода `components/users/UserReportDialog.tsx`; разделы 185, 187.
 - Заглушки загрузки — Skeleton BoardUI (`components/board/Skeleton.tsx`), страницы — `lazy` в `App.tsx`; ночная уборка

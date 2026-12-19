@@ -101,7 +101,7 @@ import { SkeletonBlocks, SkeletonList } from "./board/Skeleton";
  * победитель уже известен. Такая карточка открывается журналом событий, а разбор в ней только
  * для чтения — сервер повторный разбор тоже не примет (409). */
 function isFinishedTender(tender: Tender): boolean {
-  return tender.status === "completed" || !!tender.winner?.name;
+  return tender.status === "completed" || !!tender.winner?.name || !!tender.winner?.contract_number;
 }
 
 const FINISHED_LOCK = "Закупка завершена — повторный разбор недоступен, прошлый показан для справки.";

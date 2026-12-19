@@ -26,6 +26,12 @@
 
 Найденный договор переводит закупку в «Завершено» (статус площадки устаревает: записи
 собранных когда-то закупок площадки не переопрашивают).
+
+Договор без поставщика (19.12.2026, раздел 231): у 223-ФЗ в открытых данных ЕИС поставщика нет,
+и до 19.12 такой договор отбрасывался — по сделке 2092 СОВА «не нашла» договор, заключённый
+16.12. Теперь договор записывается всегда (номер, дата, цена, состояние, срок исполнения), а
+наименование победителя берётся из итогового протокола (`winner_source`). Новый договор уходит
+в Bitrix24 событием `CONTRACT_CONCLUDED` сразу (`_announce`), если о нём не сообщит наблюдение.
 """
 
 from __future__ import annotations
@@ -68,8 +74,15 @@ def finished_condition():
 
     return or_(
         Tender.status == TenderStatus.COMPLETED.value,
-        _group_key().in_(select(TenderWinner.tender_id).where(TenderWinner.winner_name.is_not(None))),
+        _group_key().in_(select(TenderWinner.tender_id).where(_result_known())),
     )
+
+
+def _result_known():
+    """Итог известен: победитель или договор (у 223-ФЗ договор в открытых данных ЕИС — без
+    поставщика, 19.12.2026, раздел 231)."""
+
+    return or_(TenderWinner.winner_name.is_not(None), TenderWinner.contract_number.is_not(None))
 
 
 FINISHED_LOCK_MESSAGE = (
@@ -89,7 +102,7 @@ def is_finished(db: Session, tender: Tender) -> bool:
     if TenderStatus.COMPLETED.value in (tender.status, subject.status):
         return True
     row = db.get(TenderWinner, subject.id)
-    return row is not None and row.winner_name is not None
+    return row is not None and (row.winner_name is not None or row.contract_number is not None)
 
 
 def has_winner_expression():
@@ -227,18 +240,46 @@ def _parse_date(value: Any) -> date | None:
 
 
 def _from_contract(entry: dict[str, Any]) -> dict[str, Any] | None:
+    """Договор в виде строки `tender_winners`. Поставщика может не быть (223-ФЗ в открытых
+    данных ЕИС, раздел 231): тогда победитель пуст, а договор — номер, дата, цена, состояние —
+    всё равно записывается; наименование дополнит итоговый протокол (`_with_protocol_winner`)."""
+
+    number = (entry.get("number") or "").strip()
     supplier = (entry.get("supplier") or "").strip()
-    if not supplier:
+    if not number and not supplier:
         return None
     inn = re.sub(r"\D", "", entry.get("supplier_inn") or "")
+    price = _money(entry.get("price"))
     return {
-        "winner_name": supplier[:2000],
-        "winner_inn": inn if len(inn) in (10, 12) else None,
-        "winner_price": _money(entry.get("price")),
+        "winner_name": supplier[:2000] or None,
+        "winner_inn": inn if supplier and len(inn) in (10, 12) else None,
+        "winner_price": price if supplier else None,
+        "winner_source": WinnerSource.CONTRACT if supplier else None,
         "source": WinnerSource.CONTRACT,
-        "contract_number": entry.get("number"),
+        "contract_number": number[:30] or None,
+        "contract_price": price,
+        "contract_status": (entry.get("contract_status") or None) and entry["contract_status"][:60],
+        "execution_end": _parse_date(entry.get("execution_end")),
         "concluded_on": _parse_date(entry.get("concluded")),
         "source_url": entry.get("url"),
+    }
+
+
+def _with_protocol_winner(db: Session, subject: Tender, found: dict[str, Any]) -> dict[str, Any]:
+    """Договор без поставщика + победитель из итогового протокола: наименование, ИНН и цена
+    заявки победителя — из протокола, остальное — из договора."""
+
+    if found.get("winner_name"):
+        return found
+    protocol = _from_protocols(db, subject)
+    if protocol is None:
+        return found
+    return {
+        **found,
+        "winner_name": protocol["winner_name"],
+        "winner_inn": protocol["winner_inn"],
+        "winner_price": protocol["winner_price"],
+        "winner_source": WinnerSource.PROTOCOL,
     }
 
 
@@ -247,18 +288,20 @@ def _cached_contract(db: Session, tender: Tender) -> dict[str, Any] | None:
 
     from app.services import eis_registry_service
 
+    without_supplier = None
     for entry in eis_registry_service.get(db, tender)["contracts"]:
         if re.search(r"аннулир", entry.get("status") or "", re.IGNORECASE):
             continue
         found = _from_contract(entry)
-        if found:
+        if found and found["winner_name"]:
             return found
-    return None
+        without_supplier = without_supplier or found
+    return without_supplier
 
 
 def open_data_contract(db: Session, number: str) -> dict[str, Any] | None:
-    """Договор с поставщиком из открытых данных ЕИС (раздел 199). Исключение — Госплан не
-    ответил; None — договора с поставщиком там нет."""
+    """Договор из открытых данных ЕИС (раздел 199): с поставщиком, если такой есть, иначе без него
+    (раздел 231). Исключение — Госплан не ответил; None — договора там нет."""
 
     from app.adapters.gosplan import GosplanAdapter
     from app.services import protocol_results_service
@@ -267,7 +310,7 @@ def open_data_contract(db: Session, number: str) -> dict[str, Any] | None:
 
 
 def _fetched_contract(db: Session, tender: Tender, number: str) -> dict[str, Any] | None:
-    """Договор с поставщиком: открытые данные ЕИС, а если Госплан не ответил — сайт ЕИС.
+    """Договор: открытые данные ЕИС, а если Госплан не ответил — сайт ЕИС.
 
     Ответ Госплана «договора нет» — окончательный на эту проверку: сайт ЕИС закрыт проверкой
     браузера, и его ошибка превращала бы обычное «договор ещё не заключён» в сбой проверки с
@@ -340,6 +383,7 @@ def _from_protocols(db: Session, tender: Tender) -> dict[str, Any] | None:
         "winner_name": "; ".join(names)[:2000],
         "winner_inn": inns[0] if len(inns) == 1 and len(names) == 1 else None,
         "winner_price": sum(prices, Decimal("0")) if all(p is not None for p in prices) else None,
+        "winner_source": WinnerSource.PROTOCOL,
         "source": WinnerSource.PROTOCOL,
         "contract_number": None,
         "concluded_on": _parse_date(lots[0].get("protocol_date")),
@@ -372,13 +416,13 @@ def _record(db: Session, subject: Tender) -> TenderWinner:
 def _apply(db: Session, subject: Tender, row: TenderWinner, found: dict[str, Any], now: datetime) -> None:
     from app.services import protocol_results_service, tender_twins
 
-    if row.winner_name != found["winner_name"] or row.source != found["source"]:
+    if row.winner_name != found["winner_name"] or row.source != found.get("source", row.source):
         row.found_at = now
     for key, value in found.items():
         setattr(row, key, value)
     ours = protocol_results_service.our_inns(db)
     row.is_ours = bool(found.get("winner_inn") and found["winner_inn"] in ours)
-    if found["source"] == WinnerSource.CONTRACT:
+    if found.get("source") == WinnerSource.CONTRACT:
         # Договор заключён — процедура закончена, что бы ни показывал устаревший статус записи.
         for item in {subject, *tender_twins.twins(db, subject)}:
             if item.status != TenderStatus.COMPLETED.value:
@@ -386,9 +430,12 @@ def _apply(db: Session, subject: Tender, row: TenderWinner, found: dict[str, Any
                 db.add(item)
 
 
-def check(db: Session, tender: Tender, *, fetch: bool = True, now: datetime | None = None) -> TenderWinner | None:
+def check(
+    db: Session, tender: Tender, *, fetch: bool = True, now: datetime | None = None, announce: bool = True
+) -> TenderWinner | None:
     """Ищет победителя закупки и записывает итог. `fetch=False` — без обращения к ЕИС (после
-    разбора протоколов). Сбой ЕИС не роняет вызов: пишется в `last_error`, повтор — позже."""
+    разбора протоколов). Сбой ЕИС не роняет вызов: пишется в `last_error`, повтор — позже.
+    `announce=False` — о договоре сообщит вызывающий (наблюдение, `enrich_contract_changes`)."""
 
     from app.services import tender_twins
 
@@ -396,7 +443,16 @@ def check(db: Session, tender: Tender, *, fetch: bool = True, now: datetime | No
     subject = tender_twins.subject(db, tender)
     number = _eis_number(subject) or _eis_number(tender)
     existing = db.get(TenderWinner, subject.id)
+    before = _known(existing)
     if existing is not None and existing.source == WinnerSource.CONTRACT and not fetch:
+        # Договор уже известен; без поставщика — наименование даёт итоговый протокол.
+        if existing.winner_name is None and (protocol := _from_protocols(db, subject)) is not None:
+            for key in ("winner_name", "winner_inn", "winner_price", "winner_source"):
+                setattr(existing, key, protocol[key])
+            existing.found_at = now
+            db.commit()
+            if announce:
+                _announce(db, subject, existing, before)
         return existing
 
     found = _cached_contract(db, subject)
@@ -407,8 +463,16 @@ def check(db: Session, tender: Tender, *, fetch: bool = True, now: datetime | No
         except Exception as exc:  # noqa: BLE001 - недоступность ЕИС — повтор в следующий раз
             logger.warning(f"Победитель закупки {number} не получен: {exc}")
             error = str(exc)[:1000]
+    if found is not None and found["source"] == WinnerSource.CONTRACT:
+        found = _with_protocol_winner(db, subject, found)
     if found is None:
         found = _from_protocols(db, subject)
+        if found is not None and existing is not None and existing.contract_number:
+            # Договор уже известен (а Госплан на этот раз не ответил) — протокол его не стирает,
+            # а лишь называет победителя, если договор его не назвал.
+            found = None if existing.winner_name else {
+                key: found[key] for key in ("winner_name", "winner_inn", "winner_price", "winner_source")
+            }
     if found is None and not fetch:
         return existing
 
@@ -432,7 +496,87 @@ def check(db: Session, tender: Tender, *, fetch: bool = True, now: datetime | No
         else:
             row.next_check_at = _next_check(row.attempts, now)
     db.commit()
+    if announce:
+        _announce(db, subject, row, before)
     return row
+
+
+def _known(row: TenderWinner | None) -> tuple[str | None, str | None]:
+    return (row.contract_number, row.winner_name) if row is not None else (None, None)
+
+
+def _announce(db: Session, subject: Tender, row: TenderWinner, before: tuple[str | None, str | None]) -> None:
+    """Новый договор — событием в Bitrix24 сразу, без повторной выгрузки (19.12.2026, раздел 231).
+
+    Раньше итог проверки победителя («Проверить» в карточке, задание раз в час) в Bitrix24 не
+    уходил вовсе (сделка 2092). Событие `CONTRACT_CONCLUDED` пишется, только если закупка
+    выгружена в Bitrix24, о договоре событий ещё не было и наблюдение ни одной записи закупки не
+    включено: включённое сообщит о договоре само, строкой «Сведения о договорах» карточки ЕИС, —
+    иначе в сделке был бы второй такой же факт. Сбой не роняет проверку победителя."""
+
+    if not row.contract_number or row.contract_number == before[0]:
+        return
+    try:
+        _record_contract_event(db, subject, row)
+    except Exception as exc:  # noqa: BLE001 - событие вторично, итог уже записан
+        db.rollback()
+        logger.warning(f"Событие о договоре {row.contract_number} не записано: {exc}")
+
+
+def _record_contract_event(db: Session, subject: Tender, row: TenderWinner) -> None:
+    from app.models.bitrix_deal import BitrixDealLink
+    from app.models.tender_event import TenderEvent, TenderMonitor
+    from app.services import bitrix_ai_service, tender_event_service, tender_monitor_service, tender_twins
+
+    group = [subject, *tender_twins.twins(db, subject)]
+    ids = [item.id for item in group]
+    if db.scalar(select(BitrixDealLink.tender_id).where(BitrixDealLink.tender_id.in_(ids)).limit(1)) is None:
+        return
+    if db.scalar(
+        select(TenderMonitor.tender_id).where(TenderMonitor.tender_id.in_(ids), TenderMonitor.enabled.is_(True)).limit(1)
+    ) is not None:
+        return
+    if db.scalar(
+        select(TenderEvent.id).where(TenderEvent.tender_id.in_(ids), TenderEvent.event_type == "CONTRACT_CONCLUDED").limit(1)
+    ) is not None:
+        return
+    owner = bitrix_ai_service.deal_owner(db, subject)
+    supplier = row.winner_name or "поставщик в открытых данных ЕИС не указан"
+    tender_monitor_service.record_events(
+        db,
+        owner,
+        [{
+            "event_type": "CONTRACT_CONCLUDED",
+            "field_key": f"winner-contract:{row.contract_number}",
+            "title": f"Опубликованы сведения о заключённом договоре № {row.contract_number}",
+            "old_value": None,
+            "new_value": row.contract_number,
+            "source_document": f"Реестр договоров ЕИС, договор № {row.contract_number}",
+            "source_url": row.source_url,
+            "effective_at": row.concluded_on.isoformat() + "T00:00:00+03:00" if row.concluded_on else None,
+            "data": contract_event_data(row),
+            "note": f"Проверка победителя СОВЫ: договор найден в реестре договоров ЕИС; поставщик — {supplier}.",
+        }],
+    )
+    db.commit()
+    tender_event_service.send_pending(db, owner)
+
+
+def contract_event_data(row: TenderWinner) -> dict[str, Any]:
+    """`data` события `CONTRACT_CONCLUDED`: договор и поставщик (раздел 231). `supplier_source` —
+    откуда поставщик: «договор в реестре ЕИС» или «итоговый протокол» (у 223-ФЗ в открытых
+    данных договора поставщика нет); `null` — поставщик пока неизвестен."""
+
+    return {
+        "contract_number": row.contract_number,
+        "contract_date": row.concluded_on.isoformat() if row.concluded_on else None,
+        "contract_price": float(row.contract_price) if row.contract_price is not None else None,
+        "contract_status": row.contract_status,
+        "execution_end": row.execution_end.isoformat() if row.execution_end else None,
+        "supplier": row.winner_name,
+        "supplier_inn": row.winner_inn,
+        "supplier_source": SOURCE_LABELS.get(row.winner_source or "") if row.winner_name else None,
+    }
 
 
 def after_protocols(db: Session, tender: Tender) -> None:
@@ -525,7 +669,12 @@ def serialize(row: TenderWinner | None) -> dict[str, Any] | None:
         "is_ours": row.is_ours,
         "source": row.source,
         "source_label": SOURCE_LABELS.get(row.source or ""),
+        "winner_source": row.winner_source,
+        "winner_source_label": SOURCE_LABELS.get(row.winner_source or ""),
         "contract_number": row.contract_number,
+        "contract_price": row.contract_price,
+        "contract_status": row.contract_status,
+        "execution_end": row.execution_end,
         "concluded_on": row.concluded_on,
         "source_url": row.source_url,
         "found_at": row.found_at,
@@ -541,7 +690,7 @@ def winners_by_subject(db: Session, subject_ids: list[uuid.UUID]) -> dict[uuid.U
     if not subject_ids:
         return {}
     rows = db.scalars(
-        select(TenderWinner).where(TenderWinner.tender_id.in_(subject_ids), TenderWinner.winner_name.is_not(None))
+        select(TenderWinner).where(TenderWinner.tender_id.in_(subject_ids), _result_known())
     )
     return {row.tender_id: serialize(row) for row in rows}
 

@@ -1032,7 +1032,15 @@ export interface TenderWinner {
   is_ours: boolean;
   source: "contract" | "protocol" | null;
   source_label: string | null;
+  /** Откуда наименование победителя: у 223-ФЗ договор в открытых данных ЕИС без поставщика —
+   * победитель из итогового протокола (раздел 231). */
+  winner_source?: "contract" | "protocol" | null;
+  winner_source_label?: string | null;
   contract_number: string | null;
+  contract_price?: string | null;
+  /** «Заключён», «Расторгнут», у 44-ФЗ — этап исполнения. */
+  contract_status?: string | null;
+  execution_end?: string | null;
   concluded_on: string | null;
   source_url: string | null;
   found_at: string | null;
@@ -2544,6 +2552,11 @@ export interface BitrixAiRequest {
   attempts: number;
   retryable: boolean;
   sent_at: string | null;
+  /** Портал принял пакет, но не все строки (`partial_acceptance`, раздел 231). */
+  partial?: boolean;
+  items_received?: number | null;
+  items_accepted?: number | null;
+  rejected_items?: Array<{ section: string; type: string; key: string; title: string; code: string; reason: string }>;
 }
 
 /** Строка центра уведомлений в шапке (14.10.2026): `mine` — запуск пользователя,

@@ -305,6 +305,19 @@ def test_win_confirmation_and_signing_deadline(db_session):
     signing = next(r for r in sections["contract"] if r["key"] == "signing-deadline")
     assert signing["data"]["deadline"] == "30.11.2026"  # 10.11 + 20 календарных дней
     restrictions = next(r for r in sections["contract"] if r["key"] == "signing-restrictions")
+    # Реестр жалоб не читался — «жалоб нет» не утверждается (раздел 231).
+    assert restrictions["data"]["result"].startswith("По карточке и журналу ЕИС ограничений не найдено; реестр жалоб не прочитан")
+    assert restrictions["data"]["complaints_registry"] == "UNAVAILABLE" and restrictions["status"] == "requires_review"
+    from datetime import datetime, timezone
+
+    from app.models.tender_eis_registry import TenderEisRegistry
+
+    db_session.add(TenderEisRegistry(tender_id=tender.id, complaints=[], contracts=[], customer_history=[],
+                                     registry_checked_at=datetime.now(timezone.utc)))
+    db_session.flush()
+    sections = {name: [] for name in bitrix_ai_service.SECTIONS}
+    bitrix_extra_rows.outcome_rows(db_session, tender, [], {}, sections)
+    restrictions = next(r for r in sections["contract"] if r["key"] == "signing-restrictions")
     assert restrictions["data"]["result"].startswith("По карточке, журналу и реестру жалоб ЕИС ограничений не найдено")
 
 

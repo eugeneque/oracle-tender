@@ -10,10 +10,11 @@
 (каждая — десятки обращений к ЕИС); вручную — `refresh(force=True)`. Сбой реестра оставляет
 прежние сведения и пишет `last_error`.
 
-История заказчика: поиск ЕИС по ИНН заказчика даёт все его закупки, но без ОКПД2. Код берётся из
-карточки закупки (вкладка лотов), не больше `HISTORY_CARDS`. Итоговая цена и победитель: 44-ФЗ —
-вкладка результатов, 223-ФЗ — реестр договоров. Квалификация переиспользуется из разбора либо
-извлекается текущим экстрактором документов. `customer_history_for` также обслуживает внешний
+История заказчика (с 19.12.2026, раздел 231): открытые данные ЕИС через Госплан — закупки по ИНН
+заказчика и группе ОКПД2, итог — по договорам заказчика. Квалификация переиспользуется из разбора
+либо извлекается текущим экстрактором документов (не больше `HISTORY_CARDS` закупок).
+Жалобы 44-ФЗ и договоры закупки — тоже из открытых данных; жалобы 223-ФЗ там не публикуются, их
+реестр — только на сайте ЕИС, закрытом «Проверкой браузера» (`complaints_source`). `customer_history_for` также обслуживает внешний
 запрос Bitrix24 по ИНН/ОКПД2 до публикации ожидаемой закупки (п. 7).
 """
 
@@ -156,6 +157,25 @@ def _document_qualification(number: str, source_url: str) -> tuple[list[dict[str
     return unique, "; ".join(errors) if errors else None
 
 
+class CustomerHistoryUnavailable(RuntimeError):
+    """Историю заказчика получить не удалось: источник не ответил (раздел 231)."""
+
+
+def _known_winner(db: Session, number: str) -> tuple[str | None, str | None]:
+    """Победитель закупки истории, если СОВА его уже знает (раздел 148): у 223-ФЗ в открытых
+    данных договора поставщика нет."""
+
+    from app.models.tender_winner import TenderWinner
+
+    row = db.execute(
+        select(TenderWinner.winner_name, TenderWinner.winner_inn)
+        .join(Tender, Tender.id == TenderWinner.tender_id)
+        .where((Tender.registry_number == number) | (Tender.external_id == number), TenderWinner.winner_name.is_not(None))
+        .limit(1)
+    ).first()
+    return (row.winner_name, row.winner_inn) if row else (None, None)
+
+
 def customer_history_for(
     db: Session,
     *,
@@ -167,86 +187,89 @@ def customer_history_for(
     fetch_qualification_documents: bool = False,
     completed_only: bool = False,
 ) -> dict[str, Any]:
-    """История по произвольному запросу Bitrix24 или по текущей закупке (п. 7)."""
+    """История по произвольному запросу Bitrix24 или по текущей закупке (п. 7).
 
-    from dataclasses import asdict
+    С 19.12.2026 (раздел 231) — из открытых данных ЕИС (`GosplanAdapter.customer_history`): поиск
+    и карточки сайта ЕИС закрыты «Проверкой браузера», и запрос падал. Закупки заказчика за год
+    до `as_of` по ИНН и группе ОКПД2 (до 3-го уровня), итоговая цена — по договорам закупки,
+    победитель — ИНН поставщика договора 44-ФЗ или победитель, уже известный СОВЕ (раздел 148).
 
-    from app.adapters import eis_registries
-    from app.adapters.eis_card import fetch_card
-    from app.adapters.eis_results import EisResultsError, fetch_outcome
-    from app.services import eis_card_tables
+    Ответ говорит, полна ли история (вопрос Bitrix24 № 16): `complete` и `incomplete_reasons` —
+    упёрлись в предел выдачи, квалификацию читали не у всех; `sources` — какой источник спрошен и
+    с каким итогом. Источник не ответил — `CustomerHistoryUnavailable` (у API — 503 с причиной),
+    а не пустая история."""
+
+    from app.adapters.gosplan import GosplanAdapter
 
     group = _okpd_group(okpd2_code)
     title_stems = _stems(title)
     meter = bool(_METER_RE.search(title or ""))
+    until = as_of or date.today()
+    since = until - timedelta(days=365)
+    checked_at = datetime.now(timezone.utc)
 
     def score(item: dict[str, Any]) -> int:
         item_title = item.get("title") or ""
         return len(_stems(item_title) & title_stems) + (5 if meter and _METER_RE.search(item_title) else 0)
 
-    candidates = sorted(
-        (
-            item for item in eis_registries.fetch_customer_purchases(customer_inn, as_of=as_of)
-            if item["number"] != exclude_number and item.get("url") and (not title_stems or score(item) >= 2)
-        ),
-        key=score,
-        reverse=True,
-    )[:HISTORY_CARDS]
-    out = []
-    warnings = []
-    with eis_registries.client() as http:
-        for item in candidates:
-            status = (item.get("status") or "").lower()
-            if completed_only and re.search(r"подач|при[её]м|рассмотр|определени", status) and "заверш" not in status:
-                continue
-            try:
-                card = fetch_card(http, item["url"])
-            except Exception as exc:  # noqa: BLE001 - одна закупка истории не должна ронять остальные
-                logger.warning(f"История заказчика: карточка {item['number']} не получена — {exc}")
-                warnings.append(f"{item['number']}: карточка недоступна — {exc}")
-                continue
-            payload = {"sections": [asdict(s) for s in card.sections], "tables": {k: asdict(t) for k, t in card.tables.items()}}
-            lots = eis_card_tables.lots(payload)
-            codes = [lot.get("okpd2") for lot in lots if lot.get("okpd2")]
-            if group and codes and not any(code.startswith(group) for code in codes):
-                continue
-            item["okpd2"] = "; ".join(dict.fromkeys(c.split(" ")[0] for c in codes)) or None
-            item["okpd2_matched"] = bool(group and codes)
-            if group and not codes:
-                item["source_note"] = "ОКПД2 в карточке не указан — совпадение не подтверждено"
-            card_text = " ".join(value for section in payload["sections"] for _, value in section["fields"])
-            if (
-                exclude_number
-                and exclude_number in card_text
-                and re.search(r"повторн|взамен|несостояв", card_text, re.IGNORECASE)
-            ):
-                item["related_to"] = exclude_number
-            finals = [d for d in eis_card_tables.card_documents(payload, "protocols") if "итог" in d.name.lower()]
-            item["final_protocol"] = finals[-1].name if finals else None
-            try:
-                if item["law"] == "44":
-                    outcome = fetch_outcome(item["number"])
-                    item["winner"], item["final_price"] = outcome.winner_name, (float(outcome.contract_value) if outcome.contract_value is not None else None)
-                else:
-                    known = [m.group(1) for d in eis_card_tables.card_documents(payload, "contracts") if (m := re.search(r"(\d{15,25})", d.name))]
-                    if known:
-                        contracts = eis_registries.fetch_contracts(item["number"], "223", known[:1])
-                        if contracts:
-                            item["final_price"] = contracts[0].get("price")
-                            item["winner"] = contracts[0].get("supplier")
-            except (EisResultsError, eis_registries.EisRegistryError, Exception) as exc:  # noqa: BLE001
-                logger.warning(f"История заказчика: итог {item['number']} не получен — {exc}")
-                item["outcome_note"] = f"Итоговая цена не получена: {exc}"
-            qualification = _known_qualification(db, item["number"])
-            qualification_note = None
-            if not qualification and fetch_qualification_documents:
+    try:
+        found = GosplanAdapter.with_stored_key().customer_history(customer_inn, since=since, until=until, classifier=group)
+    except Exception as exc:  # noqa: BLE001 - причина уходит вызывающему текстом
+        logger.warning(f"История заказчика {customer_inn}: открытые данные ЕИС не ответили — {exc}")
+        raise CustomerHistoryUnavailable(f"открытые данные ЕИС (Госплан) не ответили: {exc}") from exc
+    reasons: list[str] = []
+    if any(item.get("truncated") for item in found):
+        reasons.append("у заказчика за год больше 100 закупок по одному закону — в истории последние 100")
+    items = [item for item in found if item["number"] != exclude_number]
+    if group is None and title_stems:
+        # Без ОКПД2 выдача — все закупки заказчика: оставляем похожие по предмету.
+        items = [item for item in items if score(item) >= 2]
+    if completed_only:
+        items = [item for item in items if item.get("stage") == 3]
+    items.sort(key=lambda item: (score(item), item.get("published") or ""), reverse=True)
+    skipped_qualification = 0
+    for index, item in enumerate(items):
+        item.pop("truncated", None)
+        item["okpd2_matched"] = bool(group and item.get("okpd2"))
+        name, inn = _known_winner(db, item["number"])
+        if name:
+            item["winner"], item["winner_inn"] = name, inn or item.get("winner_inn")
+        if item.get("final_price") is None and item.get("stage") == 3:
+            item["outcome_note"] = "Договор в открытых данных ЕИС не найден — итоговая цена неизвестна"
+        elif item["law"] == "223" and not item.get("winner") and item.get("contract_numbers"):
+            item["outcome_note"] = "Поставщик договора 223-ФЗ в открытых данных ЕИС не публикуется"
+        item["final_protocol"] = None
+        qualification = _known_qualification(db, item["number"])
+        qualification_note = None
+        if not qualification and fetch_qualification_documents:
+            if index < HISTORY_CARDS:
                 qualification, qualification_note = _document_qualification(item["number"], item["url"])
-            item["qualification"] = qualification
-            item["qualification_status"] = "EXTRACTED" if qualification else "NOT_EXTRACTED"
-            if qualification_note:
-                item["qualification_note"] = qualification_note
-            out.append(item)
-    return {"items": out, "warnings": warnings, "checked_at": datetime.now(timezone.utc)}
+            else:
+                skipped_qualification += 1
+                qualification_note = f"документы не читались: квалификация извлекается у первых {HISTORY_CARDS} закупок"
+        item["qualification"] = qualification
+        item["qualification_status"] = "EXTRACTED" if qualification else "NOT_EXTRACTED"
+        if qualification_note:
+            item["qualification_note"] = qualification_note
+    if skipped_qualification:
+        reasons.append(
+            f"квалификация не извлекалась у {skipped_qualification} закупок: документы читаются у первых {HISTORY_CARDS}"
+        )
+    return {
+        "items": items,
+        "warnings": list(reasons),
+        "checked_at": checked_at,
+        "complete": not reasons,
+        "incomplete_reasons": reasons,
+        "sources": [{
+            "source": "EIS_OPEN_DATA",
+            "title": "Открытые данные ЕИС (Госплан): закупки и договоры заказчика",
+            "status": "OK",
+            "found": len(found),
+            "period_from": since.isoformat(),
+            "period_to": until.isoformat(),
+        }],
+    }
 
 
 def customer_history(db: Session, tender: Tender) -> list[dict[str, Any]]:
@@ -266,6 +289,57 @@ def customer_history(db: Session, tender: Tender) -> list[dict[str, Any]]:
     )["items"]
 
 
+def fetch_complaints(number: str, law: str | None) -> list[dict[str, Any]]:
+    """Жалобы по закупке (раздел 231): 44-ФЗ — из открытых данных ЕИС (Госплан); 223-ФЗ — там
+    их нет, только реестр жалоб на сайте ЕИС (закрыт «Проверкой браузера» с 11.12.2026 — тогда
+    исключение с причиной). Госплан не ответил — тоже сайт ЕИС."""
+
+    from app.adapters import eis_registries
+    from app.adapters.gosplan import GosplanAdapter
+
+    open_error = None
+    if law == "44" or len(number) == 19:
+        try:
+            found = GosplanAdapter.with_stored_key().complaints(number)
+        except Exception as exc:  # noqa: BLE001 - запасной путь — сайт ЕИС
+            open_error = exc
+        else:
+            if found is not None:
+                return found
+    try:
+        return eis_registries.fetch_complaints(number)
+    except Exception as exc:
+        where = (
+            f"открытые данные ЕИС не ответили ({open_error}), сайт ЕИС: {exc}" if open_error is not None
+            else f"жалобы 223-ФЗ в открытых данных ЕИС не публикуются, сайт ЕИС: {exc}"
+        )
+        raise RuntimeError(where) from exc
+
+
+def _merge_complaints(before: list[dict[str, Any]], found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Новые сведения поверх прежних по номеру жалобы: в открытых данных нет даты заседания и
+    частей решения, прочитанных раньше с сайта ЕИС, — пустое значение их не стирает."""
+
+    known = {item.get("number"): item for item in before}
+    out = []
+    for item in found:
+        prev = known.get(item.get("number")) or {}
+        out.append({**prev, **{key: value for key, value in item.items() if value is not None}})
+    return out
+
+
+def complaints_known(registry: dict[str, Any], now: datetime | None = None) -> bool:
+    """Реестр жалоб прочитан недавно (не позже суток назад): только тогда «жалоб нет» — факт, а
+    не отсутствие сведений (раздел 231)."""
+
+    checked = registry.get("registry_checked_at")
+    if checked is None:
+        return False
+    if checked.tzinfo is None:
+        checked = checked.replace(tzinfo=timezone.utc)
+    return (now or datetime.now(timezone.utc)) - checked <= timedelta(days=1)
+
+
 def refresh(db: Session, tender: Tender, *, force: bool = False, history: bool = True) -> dict[str, Any]:
     """Обновляет сведения реестров. Без `force` — только если прошёл интервал."""
 
@@ -279,12 +353,17 @@ def refresh(db: Session, tender: Tender, *, force: bool = False, history: bool =
     now = datetime.now(timezone.utc)
     errors = []
     if force or item.registry_checked_at is None or now - item.registry_checked_at >= REGISTRY_INTERVAL:
+        # Жалобы и договоры — порознь (раздел 231): договоры по-прежнему читаются с сайта ЕИС,
+        # закрытого проверкой браузера, и их сбой не должен отменять прочитанные жалобы.
         try:
-            item.complaints = eis_registries.fetch_complaints(number)
-            item.contracts = eis_registries.fetch_contracts(number, law_of(tender), _known_contracts(db, tender))
+            item.complaints = _merge_complaints(item.complaints or [], fetch_complaints(number, law_of(tender)))
             item.registry_checked_at = now
         except Exception as exc:  # noqa: BLE001 - реестр недоступен: прежние сведения остаются
-            errors.append(f"реестры жалоб и договоров: {exc}")
+            errors.append(f"реестр жалоб: {exc}")
+        try:
+            item.contracts = eis_registries.fetch_contracts(number, law_of(tender), _known_contracts(db, tender))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"реестр договоров: {exc}")
     if history and (force or item.history_checked_at is None or now - item.history_checked_at >= HISTORY_INTERVAL):
         try:
             item.customer_history = customer_history(db, tender)

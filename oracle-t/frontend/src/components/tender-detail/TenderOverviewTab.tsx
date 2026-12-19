@@ -188,7 +188,7 @@ function PriceVatBlock({ vat, currency }: { vat: PriceVat; currency: string }) {
 
 /** Закупка закончилась или вот-вот закончится: срок подачи прошёл, или площадка пишет «Завершено». */
 function isFinishedLike(tender: Tender): boolean {
-  if (tender.status === "completed" || tender.winner?.name) return true;
+  if (tender.status === "completed" || tender.winner?.name || tender.winner?.contract_number) return true;
   if (tender.status === "cancelled") return false;
   return tender.application_end !== null && new Date(tender.application_end).getTime() < Date.now();
 }
@@ -257,16 +257,31 @@ export function WinnerBlock({ tender }: { tender: Tender }) {
           </span>
         )}
       </div>
-      {winner?.name ? (
+      {winner?.name || winner?.contract_number ? (
         <div className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
           <div className="col-span-2 sm:col-span-1">
             <div className="text-xs text-zinc-500">Победитель</div>
-            <div className={`mt-0.5 text-sm ${tone}`}>
-              {winner.is_ours ? `Мы — ${winner.name}` : winner.name}
+            <div className={`mt-0.5 text-sm ${winner.name ? tone : "text-zinc-500"}`}>
+              {winner.name
+                ? winner.is_ours
+                  ? `Мы — ${winner.name}`
+                  : winner.name
+                : "В открытых данных ЕИС не указан — ждём итоговый протокол"}
             </div>
+            {winner.name && winner.winner_source && winner.winner_source !== winner.source && (
+              <div className="mt-0.5 text-xs text-zinc-500">по данным: {winner.winner_source_label}</div>
+            )}
           </div>
           <MetaItem label="ИНН победителя" value={winner.inn} />
-          <MetaItem label="Цена победителя" value={price} />
+          <MetaItem
+            label={winner.winner_source === "protocol" && winner.contract_number ? "Цена заявки победителя" : "Цена победителя"}
+            value={price}
+          />
+          {winner.contract_number && winner.contract_price && winner.contract_price !== winner.price && (
+            <MetaItem label="Цена договора" value={formatPrice(winner.contract_price, tender.currency)} />
+          )}
+          {winner.contract_status && <MetaItem label="Состояние договора" value={winner.contract_status} />}
+          {winner.execution_end && <MetaItem label="Исполнение до" value={formatDate(winner.execution_end)} />}
           {winner.contract_number && (
             <div>
               <div className="text-xs text-zinc-500">Договор</div>

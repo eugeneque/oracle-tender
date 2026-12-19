@@ -864,6 +864,10 @@ def _restriction_row(
     if eis_card_tables.is_suspended(stage):
         found.insert(0, f"Этап закупки в ЕИС: {stage}")
     known = payload is not None
+    # «Жалоб нет» — только если реестр жалоб прочитан за последние сутки (раздел 231): у 223-ФЗ
+    # он есть лишь на сайте ЕИС, закрытом «Проверкой браузера», и прежний текст «ограничений не
+    # найдено» выдавал непрочитанный реестр за пустой.
+    complaints_read = eis_registry_service.complaints_known(registry)
     sections["contract"].append(
         b._row(
             f"signing-restrictions{suffix}",
@@ -872,15 +876,18 @@ def _restriction_row(
             {
                 "result": (
                     "Есть ограничения — проверить до подписания" if found
-                    else "По карточке, журналу и реестру жалоб ЕИС ограничений не найдено" if known
+                    else "По карточке, журналу и реестру жалоб ЕИС ограничений не найдено" if known and complaints_read
+                    else "По карточке и журналу ЕИС ограничений не найдено; реестр жалоб не прочитан — проверить вручную"
+                    if known
                     else "Нет данных карточки ЕИС — проверить вручную"
                 ),
                 "details": "\n".join(found) or None,
                 "stage": stage,
+                "complaints_registry": "READ" if complaints_read else "UNAVAILABLE",
                 "note": "Проверено: этап и журнал закупки ЕИС, реестр жалоб ЕИС"
                         + (f" ({_fmt(registry['registry_checked_at'])})" if registry["registry_checked_at"] else " (не читался)"),
             },
-            status=b.STATUS_REVIEW if found or not known else b.STATUS_EXTRACTED,
+            status=b.STATUS_REVIEW if found or not known or not complaints_read else b.STATUS_EXTRACTED,
         )
     )
 

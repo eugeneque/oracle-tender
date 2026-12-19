@@ -99,6 +99,7 @@ from app.services.compliance_numeric import (
 )
 from app.services.product_relevance import select_products_for_context, tender_named_text
 from app.services.tz_reference import (
+    EQUIVALENT_ALLOWED_RE,
     TzReference,
     find_reference,
     is_model_requirement,
@@ -1852,7 +1853,13 @@ def apply_reference_rules(
                 # в матрице два требования — и все восемнадцать производителей «проходят» со
                 # 100%). Эквивалентность доказывают по паспорту, и равняться с эталоном, под
                 # который переписано ТЗ, по одному этому пункту конкурент не может.
-                allowed = reference is None or reference.equivalent_allowed is True
+                # Оговорка в самом требовании («МИР С-07… или аналог») главнее общей фразы
+                # документации (раздел 152; сделка 2092, 19.12.2026 — раздел 231).
+                allowed = (
+                    reference is None
+                    or reference.equivalent_allowed is True
+                    or bool(EQUIVALENT_ALLOWED_RE.search(f"{requirement.text or ''} {requirement.normalized_text or ''}"))
+                )
                 verdicts[index] = RequirementVerdict(
                     number=index,
                     status=ComplianceStatus.PARTIAL.value,

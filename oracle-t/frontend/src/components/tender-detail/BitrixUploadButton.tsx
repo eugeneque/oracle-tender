@@ -151,13 +151,26 @@ export function BitrixUploadButton({
       ? new Date(last.sent_at).toLocaleString("ru-RU")
       : null;
 
+  // Частичный приём (раздел 231): портал взял пакет, но не все строки — раньше это выглядело
+  // полным успехом (сделка 2092: 518 из 525).
+  const partialText =
+    last?.accepted && last.partial
+      ? `Портал принял ${last.items_accepted ?? "?"} из ${last.items_received ?? "?"} строк. Не приняты: ` +
+        (last.rejected_items ?? [])
+          .slice(0, 8)
+          .map((item) => `${item.title} — ${item.reason}`)
+          .join("; ")
+      : null;
+
   const hint =
     state.reason ??
     (error || lastFailed
       ? `Bitrix24 отказал: ${error ?? last?.error}. Нажмите, чтобы попробовать снова`
-      : state.deal_id
-        ? `Сделка ${state.deal_id} в Bitrix24${sentAt ? `, выгружено ${sentAt}` : ""} — нажмите, чтобы обновить`
-        : "Создать в Bitrix24 сделку с анализом закупки");
+      : partialText
+        ? `${partialText}. Нажмите, чтобы отправить ещё раз`
+        : state.deal_id
+          ? `Сделка ${state.deal_id} в Bitrix24${sentAt ? `, выгружено ${sentAt}` : ""} — нажмите, чтобы обновить`
+          : "Создать в Bitrix24 сделку с анализом закупки");
 
   const blocked = !state.can_upload;
   const failText = error ?? last?.error ?? null;
@@ -242,7 +255,7 @@ export function BitrixUploadButton({
               Отправить в Битрикс
             </Button>
           </Tip>
-          {state.deal_id && failed && (
+          {state.deal_id && (failed || partialText) && (
             <span className="pointer-events-none absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-amber-400" />
           )}
         </span>
@@ -252,13 +265,13 @@ export function BitrixUploadButton({
 
   return (
     <div className="flex items-center gap-2">
-      {(error || lastFailed) && (
+      {(error || lastFailed || partialText) && (
         <span
           className="flex max-w-[360px] items-center gap-1 truncate text-xs text-amber-300"
-          title={error ?? last?.error ?? undefined}
+          title={error ?? last?.error ?? partialText ?? undefined}
         >
           <AlertTriangle size={13} className="shrink-0" />
-          <span className="truncate">{error ?? last?.error}</span>
+          <span className="truncate">{error ?? last?.error ?? partialText}</span>
         </span>
       )}
       {state.deal_url && (

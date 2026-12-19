@@ -165,6 +165,12 @@ def get_customer_history_for_integration(
         raise HTTPException(status_code=422, detail="customer_inn должен содержать 10 или 12 цифр без пробелов и букв.")
     if not re.fullmatch(r"\d{2}(?:\.\d{2}){1,4}(?:\.\d{1,3})?", okpd2 or ""):
         raise HTTPException(status_code=422, detail="okpd2 должен быть кодом вида 26.51.63.130.")
+    if len(digits) == 12:
+        raise HTTPException(
+            status_code=422,
+            detail="История по ИНН индивидуального предпринимателя недоступна: открытые данные ЕИС ищут "
+                   "заказчика только по ИНН организации (10 цифр).",
+        )
     from app.adapters.eis_registries import EisRegistryError
     from app.services import eis_registry_service
 
@@ -179,7 +185,8 @@ def get_customer_history_for_integration(
             fetch_qualification_documents=True,
             completed_only=True,
         )
-    except (EisRegistryError, httpx.HTTPError) as exc:
+    except (eis_registry_service.CustomerHistoryUnavailable, EisRegistryError, httpx.HTTPError) as exc:
+        # Источник не ответил — 503 с причиной, а не пустая история (раздел 231).
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Не удалось получить историю заказчика из ЕИС: {exc}",
@@ -191,6 +198,9 @@ def get_customer_history_for_integration(
         checked_at=result["checked_at"],
         items=result["items"],
         warnings=result["warnings"],
+        complete=result.get("complete", True),
+        incomplete_reasons=result.get("incomplete_reasons", []),
+        sources=result.get("sources", []),
     )
 
 

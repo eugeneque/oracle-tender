@@ -351,6 +351,22 @@ export function BitrixAiBlock({
                           ? `HTTP ${item.http_status}${item.duplicate ? " · уже был принят" : ""}`
                           : item.error}
                       </span>
+                      {item.partial && (
+                        // Частичный приём (раздел 231): портал взял пакет, но не все строки.
+                        <div className="mt-1 max-w-md text-amber-300">
+                          Принято {item.items_accepted ?? "?"} из{" "}
+                          {item.items_received ?? item.items_count} строк
+                          {(item.rejected_items ?? []).length > 0 && (
+                            <ul className="mt-0.5 list-disc pl-4 text-zinc-400">
+                              {(item.rejected_items ?? []).map((row) => (
+                                <li key={`${row.section}:${row.type}:${row.key}`}>
+                                  {row.title} — {row.reason}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      )}
                       {item.response_body && (
                         <details className="mt-1 text-zinc-500">
                           <summary className="cursor-pointer">

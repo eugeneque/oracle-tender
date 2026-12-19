@@ -616,38 +616,64 @@ def _latest_contract_source(card: dict | None) -> dict:
     return max(editions, key=edition)["source"]
 
 
-def contract_winner(item: dict, card: dict | None, *, law: str) -> dict[str, Any] | None:
-    """Поставщик по договору — в том виде, в каком его давал реестр договоров ЕИС
-    (`eis_registries.fetch_winner_contract`): `number`, `supplier`, `supplier_inn`, `price`,
-    `concluded` («дд.мм.гггг»), `url`, `law`. `item` — элемент списка договоров Госплана, `card` —
-    ответ `/fz44/contracts/{номер}` или `/fz223/contracts/{номер}`.
+# Этап контракта 44-ФЗ (`stage` списка Госплана) — словами, как в реестре контрактов ЕИС.
+_CONTRACT_STAGES_44 = {
+    "E": "Исполнение",
+    "EC": "Исполнение завершено",
+    "ET": "Исполнение прекращено",
+}
 
-    Поставщика нет — None. У договоров 223-ФЗ его в открытых данных нет (сверено 16.12.2026: в
-    списках договоров пяти закупок — 13 договоров, ИНН поставщика ни у одного; в карточках трёх из
-    них — ни наименования, ни ИНН), тогда победителя даёт итоговый протокол
-    (`tender_winner_service._from_protocols`)."""
+
+def _contract_status(item: dict, source: dict, *, law: str) -> str:
+    """Состояние договора словами: у 44-ФЗ — этап контракта, у 223-ФЗ — признак расторжения
+    в последней редакции сведений (`termination`), иначе «Заключён»."""
+
+    if law == "44":
+        return _CONTRACT_STAGES_44.get(_text(item.get("stage")).upper(), "Заключён")
+    if _text(source.get("termination")).lower() == "true":
+        return "Расторгнут"
+    return "Заключён"
+
+
+def contract_winner(item: dict, card: dict | None, *, law: str) -> dict[str, Any]:
+    """Договор по закупке — в том виде, в каком его давал реестр договоров ЕИС
+    (`eis_registries.fetch_winner_contract`): `number`, `supplier`, `supplier_inn`, `price`,
+    `concluded` («дд.мм.гггг»), `url`, `law`, а также состояние, срок исполнения и лот. `item` —
+    элемент списка договоров Госплана, `card` — ответ `/fz44/contracts/{номер}` или
+    `/fz223/contracts/{номер}`.
+
+    Поставщика может не быть: у договоров 223-ФЗ его в открытых данных нет (сверено 16.12.2026 —
+    13 договоров пяти закупок; 19.12.2026 — договор 59201519473260006370000 закупки 32616651940).
+    До 19.12.2026 такой договор отбрасывался целиком, и СОВА не знала даже, что договор заключён
+    (вопрос Bitrix24 по сделке 2092): теперь `supplier`/`supplier_inn` пустые, а наименование
+    победителя даёт итоговый протокол (`tender_winner_service._from_protocols`)."""
 
     number = _text(item.get("reg_num"))
     source = _latest_contract_source(card)
     supplier = _supplier(source.get("suppliersInfo") or source.get("supplierInfo") or source.get("suppliers")
                          or source.get("supplier"))
-    if supplier is None:
-        return None
     price_info = source.get("priceInfo") or {}
     price = _decimal(price_info.get("price") if isinstance(price_info, dict) else None)
     if price is None:
         price = _decimal(source.get("price")) or _decimal(item.get("price"))
     concluded = _date_only(source.get("signDate") or source.get("contractDate"))
     template = _CONTRACT_CARD_44 if law == "44" else _CONTRACT_CARD_223
+    execution = source.get("executionPeriod") if isinstance(source.get("executionPeriod"), dict) else {}
     return {
         "number": number,
-        "supplier": supplier[0],
-        "supplier_inn": supplier[1],
+        "supplier": supplier[0] if supplier else None,
+        "supplier_inn": supplier[1] if supplier else None,
         "price": float(price) if price is not None else None,
         "concluded": concluded,
         "url": template.format(number=number),
         "law": law,
         "status": "Действующая",
+        "contract_status": _contract_status(item, source, law=law),
+        "execution_end": _date_only(
+            source.get("endExecutionDate") or execution.get("endDate") or item.get("exe_end")
+        ),
+        "lot": _text(source.get("lotNum")) or None,
+        "published": _utc_stamp(item.get("published_at")),
     }
 
 
