@@ -420,7 +420,9 @@ def test_complaints_44_from_open_data_and_223_from_site(monkeypatch):
 
     monkeypatch.setattr(eis_registries, "fetch_complaints", blocked)
     (entry,) = eis_registry_service.fetch_complaints(number44, "44")
-    assert entry["number"] == "202600151012345" and entry["status"] == "На рассмотрении" and entry["placed"] == "2026-12-10"
+    assert entry["number"] == "202600151012345" and entry["placed"] == "2026-12-10"
+    # Код состояния не расшифровывается по догадке — строка уйдёт на проверку человеку.
+    assert entry["status"] is None and entry["state_code"] == 1
     assert site == []
     try:
         eis_registry_service.fetch_complaints("32616651940", "223")
@@ -430,4 +432,4 @@ def test_complaints_44_from_open_data_and_223_from_site(monkeypatch):
     # Прочитанное раньше с сайта не стирается пустым значением из открытых данных.
     merged = eis_registry_service._merge_complaints(
         [{"number": "202600151012345", "hearing_at": "2026-12-15T10:00"}], [entry])
-    assert merged[0]["hearing_at"] == "2026-12-15T10:00" and merged[0]["status"] == "На рассмотрении"
+    assert merged[0]["hearing_at"] == "2026-12-15T10:00" and merged[0]["state_code"] == 1

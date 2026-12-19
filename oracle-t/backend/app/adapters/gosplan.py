@@ -643,14 +643,11 @@ def _history_row(item: dict, law: str, contracts: list[dict]) -> dict | None:
     }
 
 
-# Состояние жалобы 44-ФЗ в открытых данных (`state`) — как в реестре жалоб ЕИС.
-_COMPLAINT_STATES = {
-    0: "Размещена",
-    1: "На рассмотрении",
-    2: "Рассмотрена",
-    3: "Отозвана",
-    4: "Возвращена",
-}
+# Состояние жалобы 44-ФЗ в открытых данных — код `state` (0–4). Что значит каждый код, Госплан не
+# описывает, а проверить на живых ответах 19.12.2026 не удалось (бесплатный контур отвечал 429).
+# Поэтому код хранится как есть (`state_code`), а подпись состояния не выдумывается: «статус не
+# указан» отправляет строку «Обжалование, приостановка…» на проверку человеку — это безопаснее,
+# чем по догадке назвать жалобу рассмотренной.
 
 
 def _first(node: dict, *keys: str):
@@ -680,7 +677,8 @@ def _complaint_entry(item: dict, number: str) -> dict | None:
     url = f"https://zakupki.gov.ru/epz/complaint/card/complaint-information.html?complaintNumber={reg}"
     return {
         "number": str(reg),
-        "status": _COMPLAINT_STATES.get(state) if state is not None else _first(item, "status"),
+        "status": _first(item, "status"),
+        "state_code": state,
         "outcome": _first(item, "result", "decision"),
         "prescription": None,
         "control_body": body if isinstance(body, str) else (_first(body, "fullName", "name") if isinstance(body, dict) else None),
